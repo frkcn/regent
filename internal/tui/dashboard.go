@@ -285,6 +285,11 @@ func (m dashModel) View() string {
 				ep = r.TailnetURL + "  " + t.Dim(t.G(ui.GArrow)) + "  " + ep
 			}
 			kv("Endpoints", ep)
+			add := "ssh://" + store.ContainerName(r.Name) + t.Dim("  (this Mac only)")
+			if r.TailnetURL != "" {
+				add = r.TailnetURL
+			}
+			kv("Rex.app", "Add Remote Host… "+add)
 			if r.IP != "" {
 				kv("IP", r.IP)
 			}

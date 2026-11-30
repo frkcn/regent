@@ -352,29 +352,35 @@ func (a *app) sshCmd() *cobra.Command {
 	}
 }
 
+// rexAddress is what to enter in Rex.app's Add Remote Host for an environment, and a
+// note when it isn't usable yet.
+func rexAddress(r *env.Result) (addr, note string) {
+	e := r.Env
+	switch {
+	case e.TailnetURL != "":
+		return e.TailnetURL, ""
+	case e.Tailscale && e.TailnetName != "":
+		return "https://" + e.TailnetName, "works in about a minute, once its certificate is issued"
+	default:
+		return "ssh://" + e.ContainerName(), "this Mac only"
+	}
+}
+
 // printResult writes the result to stdout: the full block (design option A) or one line
-// plus the next commands (option C, --quiet).
+// plus the next commands (option C, --quiet). Both always say what to add in Rex.app.
 func (a *app) printResult(r *env.Result, took time.Duration) {
 	t, e := ui.Stdout, r.Env
+	addr, note := rexAddress(r)
+	if note != "" {
+		note = "  " + t.Dim("("+note+")")
+	}
 	if a.quiet {
-		where := ""
-		if e.TailnetURL != "" {
-			where = " " + t.Dim("·") + " " + e.TailnetURL
-		}
-		if r.HTTPSPending {
-			where = " " + t.Dim("· tailnet certificate pending")
-		}
-		fmt.Printf("%s %s ready %s%s\n", t.Paint(ui.Success, t.G(ui.GDone)), t.Bold(e.Name), t.Dim("("+took.Round(100*time.Millisecond).String()+")"), where)
+		fmt.Printf("%s %s ready %s %s %s%s\n", t.Paint(ui.Success, t.G(ui.GDone)), t.Bold(e.Name), t.Dim("("+took.Round(100*time.Millisecond).String()+")"), t.Dim("·"), addr, note)
 		fmt.Printf("  %s   %s\n", t.Paint(ui.Accent, "regent ssh "+e.Name), t.Dim("rex -S "+e.Name+" ls"))
 		return
 	}
 	fmt.Printf("\n%s  %s is a Rex host\n", t.Paint(ui.Success, t.Bold("Ready")), t.Bold(e.Name))
-	if e.TailnetURL != "" {
-		fmt.Printf("  %s  Add Remote Host… %s\n", t.Dim("Rex.app"), e.TailnetURL)
-	}
-	if r.HTTPSPending {
-		fmt.Printf("  %s  %s\n", t.Dim("Tailnet"), "certificate pending; Rex uses ssh here, and the tailnet address is added when it's issued (about a minute)")
-	}
+	fmt.Printf("  %s  Add Remote Host… %s%s\n", t.Dim("Rex.app"), t.Bold(addr), note)
 	fmt.Printf("  %s  %s\n", t.Dim("CLI    "), t.Paint(ui.Accent, "rex -S "+e.Name+" ls"))
 	fmt.Printf("  %s  regent ssh %s\n", t.Dim("Shell  "), e.Name)
 	if len(r.Versions) > 0 {
