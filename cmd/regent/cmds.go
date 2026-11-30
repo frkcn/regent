@@ -22,6 +22,7 @@ func (a *app) createCmd() *cobra.Command {
 	var (
 		o           env.CreateOptions
 		noTailscale bool
+		network     string
 		agents      string
 	)
 	cmd := &cobra.Command{
@@ -30,7 +31,10 @@ func (a *app) createCmd() *cobra.Command {
 		Example: "  regent create dev\n  regent create api --agents claude,codex --mount ~/code/api:ro",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o.Name, o.Tailscale = args[0], !noTailscale
+			o.Name = args[0]
+			if noTailscale {
+				network = netSSH
+			}
 			var err error
 			if o.Volumes, err = parseMounts(o.Mounts); err != nil {
 				return err
@@ -38,9 +42,11 @@ func (a *app) createCmd() *cobra.Command {
 			if !a.quiet {
 				ui.Header("create "+o.Name, fmt.Sprintf("%s · %d CPU · %s", o.Profile, o.CPUs, o.Memory))
 			}
-			if o.Agents, err = a.chooseAgents(agents, cmd.Flags().Changed("agents"), o.Name); err != nil {
+			c, err := a.chooseForCreate(cmd.Context(), cmd, o.Name, network, agents)
+			if err != nil {
 				return err
 			}
+			o.Tailscale, o.Agents = c.network == netTailnet, c.agents
 			if !a.quiet {
 				fmt.Fprintln(os.Stderr)
 			}
@@ -62,7 +68,8 @@ func (a *app) createCmd() *cobra.Command {
 	f.StringVar(&o.Memory, "memory", "8G", "memory, e.g. 8G")
 	f.StringVar(&o.DNS, "dns", "1.1.1.1", "DNS server for the guest and image builds")
 	f.StringArrayVar(&o.Mounts, "mount", nil, "share a host directory: PATH[:GUEST_PATH][:ro] (agents can change a writable mount's files)")
-	f.BoolVar(&noTailscale, "no-tailscale", false, "don't join the tailnet; reach the environment over ssh only")
+	f.StringVar(&network, "network", "", "how Rex reaches it: tailnet (Tailscale, ssh as backup) or ssh (this Mac only); default: your saved default, else ask")
+	f.BoolVar(&noTailscale, "no-tailscale", false, "same as --network ssh")
 	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate (up to 5 minutes) instead of finishing it in the background")
 	f.StringVar(&agents, "agents", "", "agents to install: IDs separated by commas, \"detected\" (those on this Mac) or \"none\"; default: your saved default, else ask (see regent agents ls)")
 	return cmd

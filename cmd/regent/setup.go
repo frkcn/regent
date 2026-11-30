@@ -64,7 +64,7 @@ func (a *app) tailnetSetupCmd() *cobra.Command {
 			if err := checkSetup(ctx, in); err != nil {
 				return err
 			}
-			return saveSetup(in)
+			return saveSetup(in, false)
 		},
 	}
 	f := cmd.Flags()
@@ -263,7 +263,8 @@ func checkSetup(ctx context.Context, in setupInput) error {
 	return nil
 }
 
-func saveSetup(in setupInput) error {
+// saveSetup writes the references; inline is true when it runs inside regent create.
+func saveSetup(in setupInput, inline bool) error {
 	cfg, err := store.LoadConfig()
 	if err != nil {
 		return err
@@ -288,7 +289,9 @@ func saveSetup(in setupInput) error {
 	} else {
 		fmt.Printf("  %s  %s\n", t.Dim("auth key"), in.authKey)
 	}
-	fmt.Printf("\nNext: %s\n", t.Paint(ui.Accent, "regent create NAME"))
+	if !inline {
+		fmt.Printf("\nNext: %s\n", t.Paint(ui.Accent, "regent create NAME"))
+	}
 	return nil
 }
 

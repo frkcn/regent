@@ -32,6 +32,9 @@ type Create struct {
 	// Agents installed in new environments. nil means "not chosen yet" (regent asks);
 	// an empty list means "none".
 	Agents *[]string `toml:"agents,omitempty"`
+	// Network is how Rex reaches new environments: "tailnet" (Tailscale, with ssh as the
+	// backup) or "ssh" (this Mac only). Empty means "not chosen yet" (regent asks).
+	Network string `toml:"network,omitempty"`
 }
 
 // ConfigPath is the config file location.

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 
@@ -53,7 +52,7 @@ environment (claude, codex login, ...).`,
 			}
 			ui.Table(os.Stdout, t, []string{"ID", "NAME", "ON THIS MAC", "DEFAULT"}, rows)
 			if cfg.Create.Agents == nil {
-				fmt.Println("\nNo default yet: regent create will ask. Set one with: regent agents default ID,ID|detected|none")
+				fmt.Println("\nNo default yet: regent create will ask. Set one with: regent config set agents ID,ID|detected|none")
 			}
 			return nil
 		},
@@ -88,101 +87,6 @@ environment (claude, codex login, ...).`,
 		},
 	})
 	return cmd
-}
-
-// chooseAgents decides which agents a new environment gets:
-// the --agents flag, else the saved default, else ask (in a terminal), else none.
-func (a *app) chooseAgents(flag string, flagSet bool, envName string) ([]string, error) {
-	if flagSet {
-		ids, err := profiles.ParseList(flag)
-		if err != nil {
-			return nil, &ui.Problem{What: err.Error(), Fix: "regent agents ls"}
-		}
-		a.agentsLine(ids, "")
-		return ids, nil
-	}
-	cfg, err := store.LoadConfig()
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Create.Agents != nil {
-		ids := *cfg.Create.Agents
-		a.agentsLine(ids, "your default")
-		return ids, nil
-	}
-	if !interactive() {
-		a.agentsLine(nil, "no default and no terminal to ask; use --agents")
-		return []string{}, nil
-	}
-	ids, err := promptAgents(envName)
-	if err != nil {
-		return nil, err
-	}
-	a.agentsLine(ids, "")
-	return ids, nil
-}
-
-// promptAgents shows a checklist: arrows (or j/k) move, space toggles, enter confirms.
-func promptAgents(envName string) ([]string, error) {
-	var options []huh.Option[string]
-	selected := []string{}
-	for _, f := range profiles.Agents() {
-		label := f.Name
-		if profiles.IsDetected(f) {
-			label += "  (on this Mac)"
-			selected = append(selected, f.ID)
-		}
-		options = append(options, huh.NewOption(label, f.ID))
-	}
-	remember := true
-	form := huh.NewForm(
-		huh.NewGroup(
-			huh.NewMultiSelect[string]().
-				Title("Agents to install in "+envName).
-				Description("↑/↓ move · space toggle · ctrl+a all · enter confirm. Agents found on this Mac are pre-selected.").
-				Options(options...).
-				Value(&selected),
-			huh.NewConfirm().
-				Title("Use this selection for future environments?").
-				Description("Saved in "+store.ConfigPath()+"; change it later with: regent agents default").
-				Affirmative("Yes").
-				Negative("No, just this once").
-				Value(&remember),
-		),
-	).WithOutput(os.Stderr).WithTheme(huhTheme())
-	if err := form.Run(); err != nil {
-		if errors.Is(err, huh.ErrUserAborted) {
-			return nil, errors.New("cancelled")
-		}
-		return nil, err
-	}
-	if selected == nil {
-		selected = []string{}
-	}
-	if remember {
-		cfg, err := store.LoadConfig()
-		if err != nil {
-			return nil, err
-		}
-		cfg.Create.Agents = &selected
-		if err := cfg.Save(); err != nil {
-			return nil, err
-		}
-	}
-	return selected, nil
-}
-
-// agentsLine reports the agent selection under the header.
-func (a *app) agentsLine(ids []string, note string) {
-	t := ui.Stderr
-	if note != "" {
-		note = "  " + t.Dim("("+note+")")
-	}
-	if a.quiet {
-		fmt.Fprintf(os.Stderr, "%s agents: %s%s\n", t.Paint(ui.Success, t.G(ui.GDone)), profiles.Names(ids), note)
-		return
-	}
-	fmt.Fprintf(os.Stderr, "  %s  %s%s\n", t.Dim("agents"), profiles.Names(ids), note)
 }
 
 // huhTheme styles the picker with Regent's roles (ANSI indexes, so it follows the
