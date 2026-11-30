@@ -24,6 +24,7 @@ type rig struct {
 	ssh       *fakeSSH
 	key       KeySource
 	enrolled  map[string]bool
+	pending   bool // the HTTPS certificate isn't issued yet
 	enrollIn  string
 	enrollErr error
 	deps      Deps
@@ -51,7 +52,11 @@ func (r *rig) exec(name, user, stdin string, argv []string) (string, error) {
 		if !r.enrolled[name] {
 			return "{}", nil
 		}
-		return `{"tailscale":{"state":"running","dns_name":"` + name + `.tail1234.ts.net","https":{"state":"available"}}}`, nil
+		https := "available"
+		if r.pending {
+			https = "pending"
+		}
+		return `{"tailscale":{"state":"running","dns_name":"` + name + `.tail1234.ts.net","https":{"state":"` + https + `"}}}`, nil
 	case strings.HasPrefix(line, "test -f"):
 		if r.enrolled[name] {
 			return "", nil
@@ -308,7 +313,7 @@ func TestStartRefreshesAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.vm.Machines["regent-dev"].IP = "192.168.64.99"
-	if _, err := Start(ctx, r.deps, "dev", progress.Nop{}); err != nil {
+	if _, err := Start(ctx, r.deps, "dev", false, progress.Nop{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.ssh.ips["dev"]; got != "192.168.64.99" || got == first {
@@ -319,14 +324,14 @@ func TestStartRefreshesAddress(t *testing.T) {
 func TestStartErrors(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
-	if _, err := Start(ctx, r.deps, "nope", progress.Nop{}); KindOf(err) != NotFound {
+	if _, err := Start(ctx, r.deps, "nope", false, progress.Nop{}); KindOf(err) != NotFound {
 		t.Errorf("unknown env: err = %v, want NotFound", err)
 	}
 	if _, err := Create(ctx, r.deps, opts("dev"), progress.Nop{}); err != nil {
 		t.Fatal(err)
 	}
 	delete(r.vm.Machines, "regent-dev")
-	if _, err := Start(ctx, r.deps, "dev", progress.Nop{}); KindOf(err) != Gone {
+	if _, err := Start(ctx, r.deps, "dev", false, progress.Nop{}); KindOf(err) != Gone {
 		t.Errorf("machine deleted outside regent: err = %v, want Gone", err)
 	}
 }
@@ -394,5 +399,55 @@ func TestEmptyAuthKeyFailsBeforeAnythingStarts(t *testing.T) {
 	}
 	if len(r.vm.Machines) != 0 || len(r.vm.Builds) != 0 {
 		t.Error("built or started something before the key was read")
+	}
+}
+
+func TestPendingCertificateRegistersSSHOnly(t *testing.T) {
+	r := newRig(t)
+	r.key = keyText("k")
+	r.pending = true
+	o := opts("dev")
+	o.Tailscale = true
+	res, err := Create(context.Background(), r.deps, o, progress.Nop{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.HTTPSPending {
+		t.Error("HTTPSPending not set")
+	}
+	if got := r.rex.hosts["dev"]; !reflect.DeepEqual(got, []string{"ssh://regent-dev"}) {
+		t.Errorf("endpoints = %v: Rex must not get a tailnet address without a certificate", got)
+	}
+	if e, _ := store.Load("dev"); e.TailnetURL != "" {
+		t.Errorf("TailnetURL = %q before the certificate", e.TailnetURL)
+	}
+
+	// The certificate arrives; the background step puts https first.
+	r.pending = false
+	if err := AwaitHTTPS(context.Background(), r.deps, "dev", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://regent-dev.tail1234.ts.net", "ssh://regent-dev"}
+	if got := r.rex.hosts["dev"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("after certificate: endpoints = %v, want %v", got, want)
+	}
+	if e, _ := store.Load("dev"); e.TailnetURL != want[0] {
+		t.Errorf("TailnetURL = %q", e.TailnetURL)
+	}
+}
+
+func TestAwaitHTTPSAfterRemoveDoesNothing(t *testing.T) {
+	r := newRig(t)
+	if _, err := Create(context.Background(), r.deps, opts("dev"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Remove(context.Background(), r.deps, "dev", progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := AwaitHTTPS(context.Background(), r.deps, "dev", time.Second); KindOf(err) != NotFound {
+		t.Fatalf("err = %v, want NotFound", err)
+	}
+	if _, ok := r.rex.hosts["dev"]; ok {
+		t.Error("Rex host re-added after rm")
 	}
 }

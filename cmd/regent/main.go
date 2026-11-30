@@ -91,7 +91,7 @@ func main() {
 	root.PersistentFlags().BoolVarP(&a.verbose, "verbose", "v", false, "print every command regent runs")
 	root.PersistentFlags().BoolVarP(&a.quiet, "quiet", "q", false, "one live line instead of every step")
 	root.AddCommand(a.createCmd(), a.startCmd(), a.stopCmd(), a.rmCmd(), a.lsCmd(), a.sshCmd(),
-		a.agentsCmd(), a.doctorCmd(), a.traceCmd())
+		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd())
 
 	err := root.ExecuteContext(ctx)
 	if a.trace != nil {

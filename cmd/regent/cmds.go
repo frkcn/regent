@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -49,6 +51,7 @@ func (a *app) createCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
 			return nil
 		},
@@ -60,12 +63,14 @@ func (a *app) createCmd() *cobra.Command {
 	f.StringVar(&o.DNS, "dns", "1.1.1.1", "DNS server for the guest and image builds")
 	f.StringArrayVar(&o.Mounts, "mount", nil, "share a host directory: PATH[:GUEST_PATH][:ro] (agents can change a writable mount's files)")
 	f.BoolVar(&noTailscale, "no-tailscale", false, "don't join the tailnet; reach the environment over ssh only")
+	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate (up to 5 minutes) instead of finishing it in the background")
 	f.StringVar(&agents, "agents", "", "agents to install: IDs separated by commas, \"detected\" (those on this Mac) or \"none\"; default: your saved default, else ask (see regent agents ls)")
 	return cmd
 }
 
 func (a *app) startCmd() *cobra.Command {
-	return &cobra.Command{
+	var wait bool
+	cmd := &cobra.Command{
 		Use:   "start NAME",
 		Short: "Start a stopped environment and refresh its ssh and Rex host entries",
 		Args:  cobra.ExactArgs(1),
@@ -78,13 +83,54 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			began := time.Now()
 			p, rep := a.progress()
-			res, err := env.Start(cmd.Context(), a.deps(), args[0], rep)
+			res, err := env.Start(cmd.Context(), a.deps(), args[0], wait, rep)
 			p.Stop()
 			if err != nil {
 				return err
 			}
+			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
 			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the tailnet HTTPS certificate (up to 5 minutes)")
+	return cmd
+}
+
+// finishInBackground starts "regent tailnet-wait NAME" detached when the tailnet
+// certificate is still pending, so the https endpoint is added once it's issued.
+func (a *app) finishInBackground(r *env.Result) {
+	if r == nil || !r.HTTPSPending {
+		return
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	logf, err := os.OpenFile(filepath.Join(store.Dir(r.Env.Name), "tailnet-wait.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer logf.Close()
+	c := exec.Command(self, "tailnet-wait", r.Env.Name)
+	c.Stdout, c.Stderr = logf, logf
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // outlives this terminal
+	if c.Start() == nil {
+		_ = c.Process.Release()
+	}
+}
+
+// tailnetWaitCmd is the background half of a create or start with a pending certificate.
+func (a *app) tailnetWaitCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "tailnet-wait NAME",
+		Short:  "Add the tailnet endpoint once its HTTPS certificate is issued (runs in the background)",
+		Hidden: true,
+		Args:   cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			err := env.AwaitHTTPS(cmd.Context(), a.deps(), args[0], 15*time.Minute)
+			fmt.Printf("%s tailnet-wait %s: %v\n", time.Now().Format(time.RFC3339), args[0], err)
+			return err
 		},
 	}
 }
@@ -189,6 +235,9 @@ func (a *app) printResult(r *env.Result, took time.Duration) {
 		if e.TailnetURL != "" {
 			where = " " + t.Dim("·") + " " + e.TailnetURL
 		}
+		if r.HTTPSPending {
+			where = " " + t.Dim("· tailnet certificate pending")
+		}
 		fmt.Printf("%s %s ready %s%s\n", t.Paint(ui.Success, t.G(ui.GDone)), t.Bold(e.Name), t.Dim("("+took.Round(100*time.Millisecond).String()+")"), where)
 		fmt.Printf("  %s   %s\n", t.Paint(ui.Accent, "regent ssh "+e.Name), t.Dim("rex -S "+e.Name+" ls"))
 		return
@@ -196,6 +245,9 @@ func (a *app) printResult(r *env.Result, took time.Duration) {
 	fmt.Printf("\n%s  %s is a Rex host\n", t.Paint(ui.Success, t.Bold("Ready")), t.Bold(e.Name))
 	if e.TailnetURL != "" {
 		fmt.Printf("  %s  Add Remote Host… %s\n", t.Dim("Rex.app"), e.TailnetURL)
+	}
+	if r.HTTPSPending {
+		fmt.Printf("  %s  %s\n", t.Dim("Tailnet"), "certificate pending; Rex uses ssh here, and the tailnet address is added when it's issued (about a minute)")
 	}
 	fmt.Printf("  %s  %s\n", t.Dim("CLI    "), t.Paint(ui.Accent, "rex -S "+e.Name+" ls"))
 	fmt.Printf("  %s  regent ssh %s\n", t.Dim("Shell  "), e.Name)

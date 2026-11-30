@@ -108,6 +108,10 @@ type CreateOptions struct {
 	Volumes   []string // backend volume specs for Mounts
 	Agents    []string // feature IDs
 	Tailscale bool
+	// WaitHTTPS waits for the tailnet HTTPS certificate before returning. Otherwise the
+	// environment is registered with ssh only and Result.HTTPSPending is set; call
+	// AwaitHTTPS (in the background) to add the tailnet endpoint once it's ready.
+	WaitHTTPS bool
 }
 
 // Result is a reachable environment.
@@ -116,7 +120,18 @@ type Result struct {
 	SessionID string
 	Endpoints []string
 	Versions  []AgentVersion
+	// HTTPSPending means the tailnet certificate isn't issued yet: Rex only has the ssh
+	// endpoint until AwaitHTTPS adds the https one. Rex is never given a tailnet address
+	// without a valid certificate.
+	HTTPSPending bool
 }
+
+// How long create and start look for the certificate when not asked to wait: enough for
+// a node whose certificate is already cached, not enough to block on a new one.
+const (
+	quickHTTPS = 3 * time.Second
+	fullHTTPS  = 5 * time.Minute
+)
 
 // AgentVersion is an installed agent's version check.
 type AgentVersion struct {
@@ -206,7 +221,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		return fail(Other, err)
 	}
 	st.Done("")
-	res, err := connect(ctx, d, e, keyBytes, key, 5*time.Minute, ph, rep, true)
+	res, err := connect(ctx, d, e, keyBytes, key, httpsWait(o.WaitHTTPS), ph, rep, true)
 	if err != nil {
 		return res, wrap("create", o.Name, err)
 	}
@@ -214,7 +229,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 }
 
 // Start starts a stopped environment and makes it reachable again (its IP changes).
-func Start(ctx context.Context, d Deps, name string, rep progress.Reporter) (*Result, error) {
+func Start(ctx context.Context, d Deps, name string, waitHTTPS bool, rep progress.Reporter) (*Result, error) {
 	e, err := load("start", name)
 	if err != nil {
 		return nil, err
@@ -240,11 +255,18 @@ func Start(ctx context.Context, d Deps, name string, rep progress.Reporter) (*Re
 	if e.Tailscale {
 		key, _ = d.FindKey(ctx) // only needed if the guest never joined
 	}
-	res, err := connect(ctx, d, e, nil, key, 2*time.Minute, ph, rep, false)
+	res, err := connect(ctx, d, e, nil, key, httpsWait(waitHTTPS), ph, rep, false)
 	if err != nil {
 		return res, wrap("start", name, err)
 	}
 	return res, nil
+}
+
+func httpsWait(wait bool) time.Duration {
+	if wait {
+		return fullHTTPS
+	}
+	return quickHTTPS
 }
 
 func load(op, name string) (*store.Env, error) {
@@ -310,6 +332,9 @@ func connect(ctx context.Context, d Deps, e *store.Env, keyBytes []byte, key Key
 	}
 	// A tailnet failure leaves the environment usable over ssh: register that, then report.
 	netErr := errs[1]
+	if errors.Is(netErr, errHTTPSPending) {
+		res.HTTPSPending, netErr = true, nil
+	}
 
 	if e.TailnetURL != "" {
 		res.Endpoints = append(res.Endpoints, e.TailnetURL)
@@ -408,16 +433,21 @@ func joinTailnet(ctx context.Context, g guest.Guest, e *store.Env, keyBytes []by
 	https.Start()
 	st, err := g.WaitHTTPS(ctx, httpsTimeout, https.Detail)
 	if err != nil {
-		https.Skip("not ready yet; Rex uses ssh until it is")
-	} else {
-		https.Done(st.DNSName)
+		if errors.Is(err, guest.ErrHTTPSTimeout) {
+			https.Skip("pending; Rex uses ssh until it's issued")
+			e.TailnetURL = ""
+			return errHTTPSPending
+		}
+		https.Fail("")
+		return err
 	}
-	if st != nil && st.DNSName != "" {
-		e.TailnetURL = "https://" + st.DNSName
-		return e.Save()
-	}
-	return nil
+	https.Done(st.DNSName)
+	e.TailnetURL = "https://" + st.DNSName
+	return e.Save()
 }
+
+// errHTTPSPending is joinTailnet's way of saying "joined, certificate still coming".
+var errHTTPSPending = errors.New("tailnet HTTPS certificate pending")
 
 // readKey reads the auth key as a visible step.
 func readKey(ctx context.Context, key KeySource, rep progress.Reporter) ([]byte, error) {
@@ -504,6 +534,30 @@ func waitIP(ctx context.Context, b vm.Backend, name string, timeout time.Duratio
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// AwaitHTTPS waits for the tailnet certificate of a running environment and then puts
+// the https endpoint in front of ssh in its Rex host. It's meant to run in the
+// background after Create or Start returned with HTTPSPending.
+func AwaitHTTPS(ctx context.Context, d Deps, name string, timeout time.Duration) error {
+	e, err := load("tailnet", name)
+	if err != nil {
+		return err
+	}
+	g := guest.Guest{VM: d.VM, Name: e.ContainerName()}
+	st, err := g.WaitHTTPS(ctx, timeout, nil)
+	if err != nil {
+		return &Error{Op: "tailnet", Env: name, Err: err}
+	}
+	// Reload: the environment may have been removed while we waited.
+	if e, err = load("tailnet", name); err != nil {
+		return err
+	}
+	e.TailnetURL = "https://" + st.DNSName
+	if err := e.Save(); err != nil {
+		return &Error{Op: "tailnet", Env: name, Err: err}
+	}
+	return d.Rex.AddHost(ctx, e.Name, e.TailnetURL, "ssh://"+e.ContainerName())
 }
 
 // Stop stops an environment. Its disk, Rex sessions and tailnet node are kept.
