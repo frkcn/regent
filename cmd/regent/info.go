@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 
@@ -61,35 +62,60 @@ func doctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
 		Short: "Check that everything regent needs is installed and set up",
-		Args:  cobra.NoArgs,
+		Long: `Check that everything regent needs is installed and set up.
+
+Missing requirements (container, rex, ssh) make doctor fail. Tailscale checks are
+warnings, because environments created with --no-tailscale work without them.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			bad := 0
+			failed, warned := 0, 0
 			check := func(ok bool, label, fix string) {
 				if ok {
 					fmt.Printf("  \033[32m✓\033[0m %s\n", label)
 					return
 				}
-				bad++
+				failed++
 				fmt.Printf("  \033[31m✗\033[0m %s\n      %s\n", label, fix)
 			}
+			advise := func(ok bool, label, fix string) {
+				if ok {
+					fmt.Printf("  \033[32m✓\033[0m %s\n", label)
+					return
+				}
+				warned++
+				fmt.Printf("  \033[33m!\033[0m %s\n      %s\n", label, strings.ReplaceAll(fix, "\n", "\n      "))
+			}
+
+			fmt.Println("Required")
 			check(execx.Has("container"), "Apple container CLI installed", "brew install container")
 			check(container.SystemRunning(ctx), "container services running", "container system start")
 			check(execx.Has("rex"), "rex CLI installed", "install Rex from https://www.superlogical.com/rex")
 			check(execx.Has("ssh") && execx.Has("ssh-keygen"), "ssh and ssh-keygen available", "install OpenSSH")
-			check(sshx.HasInclude(), "~/.ssh/config includes regent's host entries", "added automatically on the first regent create")
+			advise(sshx.HasInclude(), "~/.ssh/config includes regent's host entries", "added automatically by the first regent create")
 
-			src, ok := authkey.Find(ctx)
-			check(ok, "Tailscale auth key configured: "+src.String(), "see: regent create --help (or use --no-tailscale)")
-			if ok && src.Kind == "1password" {
-				check(opWorks(ctx), "1Password CLI can reach the 1Password app", "turn on Settings → Developer → Integrate with 1Password CLI; the terminal app needs access to 1Password's data (Privacy & Security); set OP_ACCOUNT if you have several accounts")
+			fmt.Println("Tailscale (optional; skip with regent create --no-tailscale)")
+			if src, ok := authkey.Find(ctx); ok {
+				advise(true, "auth key from "+src.String(), "")
+				if src.Kind == "1password" {
+					advise(opWorks(ctx), "1Password CLI can reach the 1Password app",
+						"turn on 1Password → Settings → Developer → Integrate with 1Password CLI,\n"+
+							"allow your terminal app to access 1Password's data (Privacy & Security),\n"+
+							"and set OP_ACCOUNT if you have several accounts")
+				}
+			} else {
+				advise(false, "no auth key configured", strings.TrimPrefix(authkey.Help, "No Tailscale auth key is configured. "))
 			}
-			check(tailscaleRunning(ctx), "Tailscale running on this Mac", "install and log in to Tailscale, or Rex here will use the ssh endpoint")
+			advise(tailscaleRunning(ctx), "Tailscale running on this Mac", "install and log in to Tailscale; until then Rex here uses the ssh endpoint")
 
-			if bad > 0 {
-				return fmt.Errorf("%d check(s) failed", bad)
+			switch {
+			case failed > 0:
+				return fmt.Errorf("%d required check(s) failed", failed)
+			case warned > 0:
+				fmt.Printf("Ready, with %d warning(s).\n", warned)
+			default:
+				fmt.Println("All good.")
 			}
-			fmt.Println("All good.")
 			return nil
 		},
 	}
