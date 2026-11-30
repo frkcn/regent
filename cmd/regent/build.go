@@ -64,8 +64,9 @@ var (
 
 func newBuildTracker(p *ui.Progress, features []profiles.Feature) *buildTracker {
 	b := &buildTracker{tasks: map[string]*ui.Task{}, headers: map[string]string{}, stepKey: map[string]string{}, active: map[string][]string{}}
+	g := p.Group("Image", "Image built", true)
 	add := func(key, label string) {
-		b.tasks[key] = p.Add(label)
+		b.tasks[key] = g.Add(label)
 		b.order = append(b.order, key)
 	}
 	add("base", "Base image (Debian)")

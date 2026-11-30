@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/charmbracelet/huh"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 
 	"github.com/frkcn/regent/internal/config"
@@ -42,14 +42,19 @@ environment (claude, codex login, ...).`,
 					def[id] = true
 				}
 			}
-			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tNAME\tON THIS MAC\tDEFAULT")
+			t := ui.Stdout
+			var rows [][]string
 			for _, f := range profiles.Agents() {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", f.ID, f.Name, yes(profiles.IsDetected(f)), yes(def[f.ID]))
+				on, d := t.Dim("–"), t.Dim("–")
+				if profiles.IsDetected(f) {
+					on = t.Paint(ui.Success, t.G(ui.GDone))
+				}
+				if def[f.ID] {
+					d = t.Paint(ui.Success, t.G(ui.GDone))
+				}
+				rows = append(rows, []string{t.Bold(f.ID), f.Name, on, d})
 			}
-			if err := tw.Flush(); err != nil {
-				return err
-			}
+			ui.Table(os.Stdout, t, []string{"ID", "NAME", "ON THIS MAC", "DEFAULT"}, rows)
 			if cfg.Create.Agents == nil {
 				fmt.Println("\nNo default yet: regent create will ask. Set one with: regent agents default ID,ID|detected|none")
 			}
@@ -88,18 +93,16 @@ environment (claude, codex login, ...).`,
 	return cmd
 }
 
-func yes(b bool) string {
-	if b {
-		return "yes"
-	}
-	return "-"
-}
-
 // chooseAgents decides which agents a new environment gets:
 // the --agents flag, else the saved default, else ask (in a terminal), else none.
 func chooseAgents(flag string, flagSet bool, envName string) ([]string, error) {
 	if flagSet {
-		return profiles.ParseList(flag)
+		ids, err := profiles.ParseList(flag)
+		if err != nil {
+			return nil, &ui.Problem{What: err.Error(), Fix: "regent agents ls"}
+		}
+		agentsLine(ids, "")
+		return ids, nil
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -107,18 +110,18 @@ func chooseAgents(flag string, flagSet bool, envName string) ([]string, error) {
 	}
 	if cfg.Create.Agents != nil {
 		ids := *cfg.Create.Agents
-		step("agents: %s (your default; change with --agents or regent agents default)", profiles.Names(ids))
+		agentsLine(ids, "your default")
 		return ids, nil
 	}
 	if !interactive() {
-		step("agents: none (no default set and no terminal to ask; use --agents or regent agents default)")
+		agentsLine(nil, "no default and no terminal to ask; use --agents")
 		return []string{}, nil
 	}
 	ids, err := promptAgents(envName)
 	if err != nil {
 		return nil, err
 	}
-	step("agents: %s", profiles.Names(ids))
+	agentsLine(ids, "")
 	return ids, nil
 }
 
@@ -159,7 +162,7 @@ func promptAgents(envName string) ([]string, error) {
 				Negative("No, just this once").
 				Value(&remember),
 		),
-	).WithOutput(os.Stderr)
+	).WithOutput(os.Stderr).WithTheme(huhTheme())
 	if err := form.Run(); err != nil {
 		if errors.Is(err, huh.ErrUserAborted) {
 			return nil, errors.New("cancelled")
@@ -215,4 +218,42 @@ func checkAgents(ctx context.Context, p *ui.Progress, env *state.Env) [][2]strin
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(s, "\n")
 	return s
+}
+
+// agentsLine reports the agent selection under the header.
+func agentsLine(ids []string, note string) {
+	t := ui.Stderr
+	if note != "" {
+		note = "  " + t.Dim("("+note+")")
+	}
+	if quiet {
+		fmt.Fprintf(os.Stderr, "%s agents: %s%s\n", t.Paint(ui.Success, t.G(ui.GDone)), profiles.Names(ids), note)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "  %s  %s%s\n", t.Dim("agents"), profiles.Names(ids), note)
+}
+
+// huhTheme styles the picker with Regent's roles (ANSI indexes, so it follows the
+// terminal's palette like the rest of the output).
+func huhTheme() *huh.Theme {
+	th := huh.ThemeBase()
+	accent := lipgloss.Color(ui.ANSIIndex(ui.Accent))
+	success := lipgloss.Color(ui.ANSIIndex(ui.Success))
+	muted := lipgloss.Color(ui.ANSIIndex(ui.Muted))
+	th.Focused.Base = th.Focused.Base.BorderForeground(accent)
+	th.Focused.Title = th.Focused.Title.Foreground(accent).Bold(true)
+	th.Focused.Description = th.Focused.Description.Foreground(muted)
+	th.Focused.MultiSelectSelector = th.Focused.MultiSelectSelector.Foreground(accent).SetString("› ")
+	th.Focused.SelectSelector = th.Focused.SelectSelector.Foreground(accent).SetString("› ")
+	th.Focused.SelectedPrefix = th.Focused.SelectedPrefix.Foreground(success).SetString("✓ ")
+	th.Focused.UnselectedPrefix = th.Focused.UnselectedPrefix.Foreground(muted).SetString("○ ")
+	th.Focused.UnselectedOption = th.Focused.UnselectedOption.Foreground(muted)
+	th.Focused.FocusedButton = th.Focused.FocusedButton.Background(accent).Foreground(lipgloss.Color("0"))
+	th.Focused.BlurredButton = th.Focused.BlurredButton.Foreground(muted)
+	th.Blurred = th.Focused
+	th.Blurred.Base = th.Blurred.Base.BorderForeground(muted)
+	th.Blurred.Title = th.Blurred.Title.Foreground(muted)
+	th.Help.ShortKey = th.Help.ShortKey.Foreground(muted)
+	th.Help.ShortDesc = th.Help.ShortDesc.Foreground(muted)
+	return th
 }

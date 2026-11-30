@@ -1,5 +1,3 @@
-// Package ui renders task progress: a live checklist with spinners and timers in a
-// terminal, plain lines otherwise.
 package ui
 
 import (
@@ -15,6 +13,18 @@ import (
 	"golang.org/x/term"
 )
 
+// Mode is how much a Progress shows.
+type Mode int
+
+const (
+	// Full shows every step as a line (design option A). A folding group collapses to
+	// one line when it completes.
+	Full Mode = iota
+	// Quiet shows one live line; each finished group or step leaves one line behind
+	// (design option C).
+	Quiet
+)
+
 type state int
 
 const (
@@ -26,38 +36,48 @@ const (
 	skipped
 )
 
-// Task is one line of a Progress.
+// Task is one step of a Progress.
 type Task struct {
 	p      *Progress
+	group  *Group
 	label  string
 	state  state
 	start  time.Time
 	end    time.Time
-	note   string // shown after the label when finished, e.g. "cached" or a version
-	detail string // latest activity, shown dimmed while running
+	note   string // shown after the label when finished
+	detail string // latest activity, shown dimmed under a running task
 }
 
-// Progress is a list of tasks drawn to a writer (normally stderr).
+// Group is a phase made of several tasks, such as the image build stages.
+type Group struct {
+	p         *Progress
+	label     string // while running, e.g. "Image"
+	doneLabel string // when complete, e.g. "Image built"
+	fold      bool   // in Full mode, collapse to one line when complete
+	tasks     []*Task
+	committed bool // Quiet mode: its line has been printed
+}
+
+// Progress is a list of tasks drawn to stderr.
 type Progress struct {
 	mu      sync.Mutex
 	out     io.Writer
-	tty     bool
+	theme   Theme
+	mode    Mode
 	tasks   []*Task
-	drawn   int // lines drawn last time (tty only)
+	drawn   int
 	stopped bool
 	ticker  *time.Ticker
 	quit    chan struct{}
 	wg      sync.WaitGroup
 }
 
-var ansi = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
-
-var frames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+var ansiRE = regexp.MustCompile("\x1b\\[[0-9;]*[A-Za-z]")
 
 // New starts a progress display on stderr.
-func New() *Progress {
-	p := &Progress{out: os.Stderr, tty: term.IsTerminal(int(os.Stderr.Fd())) && os.Getenv("TERM") != "dumb"}
-	if p.tty {
+func New(mode Mode) *Progress {
+	p := &Progress{out: os.Stderr, theme: Stderr, mode: mode}
+	if p.theme.TTY {
 		p.ticker = time.NewTicker(100 * time.Millisecond)
 		p.quit = make(chan struct{})
 		p.wg.Add(1)
@@ -78,7 +98,7 @@ func New() *Progress {
 	return p
 }
 
-// Add appends a pending task.
+// Add appends a task outside any group.
 func (p *Progress) Add(label string) *Task {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -87,9 +107,24 @@ func (p *Progress) Add(label string) *Task {
 	return t
 }
 
+// Group starts a phase. fold collapses it to one line in Full mode once complete.
+func (p *Progress) Group(label, doneLabel string, fold bool) *Group {
+	return &Group{p: p, label: label, doneLabel: doneLabel, fold: fold}
+}
+
+// Add appends a task to the group.
+func (g *Group) Add(label string) *Task {
+	t := g.p.Add(label)
+	g.p.mu.Lock()
+	t.group = g
+	g.tasks = append(g.tasks, t)
+	g.p.mu.Unlock()
+	return t
+}
+
 // Stop draws the final state and stops animating. Safe to call more than once.
 func (p *Progress) Stop() {
-	if p.tty && p.quit != nil {
+	if p.quit != nil {
 		close(p.quit)
 		p.wg.Wait()
 		p.ticker.Stop()
@@ -100,41 +135,33 @@ func (p *Progress) Stop() {
 	if p.stopped {
 		return
 	}
-	if p.tty {
+	if p.theme.TTY {
 		p.redraw()
-		p.drawn = 0 // keep what's on screen
+		p.drawn = 0
 	}
 	p.stopped = true
 }
 
-// Logf prints a message above the task list.
+// Logf prints a message above the live lines.
 func (p *Progress) Logf(format string, a ...any) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.stopped {
-		p.clear()
-	}
+	p.clear()
 	fmt.Fprintf(p.out, format+"\n", a...)
 	p.redraw()
 }
 
-// Start marks the task running.
+// Start marks the task running. A finished task stays finished.
 func (t *Task) Start() *Task {
-	t.p.mu.Lock()
-	defer t.p.mu.Unlock()
-	if t.state != pending && t.state != running {
-		return t // finished stages don't restart
-	}
-	if t.state == running {
+	p := t.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if t.state != pending {
 		return t
 	}
-	wasPending := t.state == pending
-	if wasPending {
-		t.start = time.Now()
-	}
-	t.state = running
-	if !t.p.tty && wasPending {
-		fmt.Fprintf(t.p.out, "… %s\n", t.label)
+	t.state, t.start = running, time.Now()
+	if !p.theme.TTY && p.mode == Full {
+		fmt.Fprintf(p.out, "%s %s\n", p.theme.Dim("…"), t.label)
 	}
 	return t
 }
@@ -166,31 +193,91 @@ func (t *Task) Running() bool {
 }
 
 func (t *Task) finish(s state, note string) {
-	t.p.mu.Lock()
-	defer t.p.mu.Unlock()
-	if t.state != running {
-		if t.state != pending {
-			return // already finished (e.g. a stage BuildKit reports twice)
-		}
+	p := t.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if t.state != running && t.state != pending {
+		return
+	}
+	if t.state == pending {
 		t.start = time.Now()
 	}
 	t.state, t.end, t.note, t.detail = s, time.Now(), note, ""
-	if !t.p.tty {
-		fmt.Fprintln(t.p.out, ansi.ReplaceAllString(t.line(0), ""))
-	} else {
-		t.p.redraw()
+	switch {
+	case p.mode == Quiet:
+		p.commitQuiet(t)
+	case !p.theme.TTY:
+		fmt.Fprintln(p.out, p.taskLine(t, 0))
+	default:
+		p.redraw()
 	}
 }
 
-const (
-	dim   = "\033[2m"
-	green = "\033[32m"
-	red   = "\033[31m"
-	cyan  = "\033[36m"
-	reset = "\033[0m"
-)
+// commitQuiet prints the permanent line for a finished task or group in Quiet mode.
+func (p *Progress) commitQuiet(t *Task) {
+	var line string
+	if g := t.group; g != nil {
+		if t.state == failed {
+			line = p.taskLine(t, 0)
+		} else if g.complete() && !g.committed {
+			g.committed = true
+			line = p.groupLine(g)
+		}
+	} else {
+		line = p.taskLine(t, 0)
+	}
+	if line == "" {
+		return
+	}
+	p.clear()
+	if !p.theme.Color {
+		line = ansiRE.ReplaceAllString(line, "")
+	}
+	fmt.Fprintln(p.out, strings.TrimPrefix(line, "  "))
+	p.redraw()
+}
 
-func (t *Task) line(frame int) string {
+func (g *Group) complete() bool {
+	for _, t := range g.tasks {
+		if t.state != done && t.state != cached && t.state != skipped {
+			return false
+		}
+	}
+	return len(g.tasks) > 0
+}
+
+func (g *Group) span() (time.Duration, bool) {
+	var first, last time.Time
+	work := false
+	for _, t := range g.tasks {
+		if t.state == done {
+			work = true
+		}
+		if first.IsZero() || t.start.Before(first) {
+			first = t.start
+		}
+		if t.end.After(last) {
+			last = t.end
+		}
+	}
+	return last.Sub(first), work
+}
+
+func (p *Progress) groupLine(g *Group) string {
+	th := p.theme
+	d, work := g.span()
+	note := "cached"
+	if work {
+		note = fmtDur(d)
+		if g.fold {
+			note = fmt.Sprintf("%s, %d stages", fmtDur(d), len(g.tasks))
+		}
+	}
+	return "  " + th.Paint(Success, th.G(GDone)) + " " + g.doneLabel + " " + th.Dim("("+note+")")
+}
+
+func (p *Progress) taskLine(t *Task, tick int) string {
+	th := p.theme
 	el := ""
 	switch t.state {
 	case running:
@@ -205,21 +292,19 @@ func (t *Task) line(frame int) string {
 		note = el
 	}
 	if note != "" {
-		note = " " + dim + "(" + note + ")" + reset
+		note = " " + th.Dim("("+note+")")
 	}
 	switch t.state {
 	case pending:
-		return "  " + dim + "○ " + t.label + reset
+		return "  " + th.Dim(th.G(GPending)+" "+t.label)
 	case running:
-		return "  " + cyan + frames[frame%len(frames)] + reset + " " + t.label + note
-	case done:
-		return "  " + green + "✓" + reset + " " + t.label + note
-	case cached:
-		return "  " + green + "✓" + reset + " " + t.label + note
+		return "  " + th.Paint(Info, th.Spinner(tick)) + " " + t.label + note
+	case done, cached:
+		return "  " + th.Paint(Success, th.G(GDone)) + " " + t.label + note
 	case skipped:
-		return "  " + dim + "– " + t.label + note + reset
+		return "  " + th.Dim(th.G(GSkipped)+" "+t.label) + note
 	default:
-		return "  " + red + "✗" + reset + " " + t.label + note
+		return "  " + th.Paint(Error, th.G(GFailed)) + " " + t.label + note
 	}
 }
 
@@ -231,53 +316,94 @@ func fmtDur(d time.Duration) string {
 }
 
 func (p *Progress) clear() {
-	if !p.tty || p.drawn == 0 {
+	if !p.theme.TTY || p.drawn == 0 {
 		return
 	}
 	fmt.Fprintf(p.out, "\033[%dA\033[J", p.drawn)
 	p.drawn = 0
 }
 
+// lines returns what the live area shows now.
+func (p *Progress) lines(tick, width int) []string {
+	var out []string
+	if p.mode == Quiet {
+		for _, t := range p.tasks {
+			if t.state != running {
+				continue
+			}
+			th := p.theme
+			if g := t.group; g != nil {
+				n := 0
+				for _, x := range g.tasks {
+					if x.state != pending && x.state != running {
+						n++
+					}
+				}
+				out = append(out, truncate(fmt.Sprintf("%s %s %s %d/%d %s %s %s", th.Paint(Info, th.Spinner(tick)), g.label, th.Bar(n, len(g.tasks), 20), n, len(g.tasks), th.Dim("·"), t.label, th.Dim(fmtDur(time.Since(g.tasks[0].start)))), width))
+			} else {
+				out = append(out, truncate(fmt.Sprintf("%s %s %s", th.Paint(Info, th.Spinner(tick)), t.label, th.Dim(fmtDur(time.Since(t.start)))), width))
+			}
+			break
+		}
+		return out
+	}
+	shown := map[*Group]bool{}
+	for _, t := range p.tasks {
+		if g := t.group; g != nil && g.fold && g.complete() {
+			if !shown[g] {
+				shown[g] = true
+				out = append(out, p.groupLine(g))
+			}
+			continue
+		}
+		out = append(out, p.taskLine(t, tick))
+		if t.state == running && t.detail != "" {
+			out = append(out, "      "+p.theme.Dim(truncate(t.detail, width-8)))
+		}
+	}
+	return out
+}
+
 func (p *Progress) redraw() {
-	if !p.tty || p.stopped {
+	if !p.theme.TTY || p.stopped {
 		return
 	}
 	width := 100
 	if w, _, err := term.GetSize(int(os.Stderr.Fd())); err == nil && w > 20 {
 		width = w
 	}
-	frame := int(time.Now().UnixMilli() / 100)
+	ls := p.lines(int(time.Now().UnixMilli()/100), width)
 	var b strings.Builder
-	n := 0
-	for _, t := range p.tasks {
-		b.WriteString(t.line(frame))
-		b.WriteString("\033[K\n")
-		n++
-		if t.state == running && t.detail != "" {
-			b.WriteString("      " + dim + truncate(t.detail, width-8) + reset + "\033[K\n")
-			n++
-		}
-	}
 	if p.drawn > 0 {
-		fmt.Fprintf(p.out, "\033[%dA", p.drawn)
+		fmt.Fprintf(&b, "\033[%dA", p.drawn)
+	}
+	for _, l := range ls {
+		b.WriteString(l)
+		b.WriteString("\033[K\n")
+	}
+	if len(ls) < p.drawn {
+		b.WriteString("\033[J")
 	}
 	fmt.Fprint(p.out, b.String())
-	if n < p.drawn {
-		fmt.Fprint(p.out, "\033[J")
-	}
-	p.drawn = n
+	p.drawn = len(ls)
 }
 
+// truncate shortens s to n visible characters (ANSI sequences don't count).
 func truncate(s string, n int) string {
+	plain := ansiRE.ReplaceAllString(s, "")
+	if n < 1 || utf8.RuneCountInString(plain) <= n {
+		return s
+	}
+	if plain != s {
+		// Colored text: drop color rather than cut inside an escape sequence.
+		s = plain
+	}
 	s = strings.Map(func(r rune) rune {
 		if r < 0x20 {
 			return ' '
 		}
 		return r
 	}, s)
-	if n < 1 || utf8.RuneCountInString(s) <= n {
-		return s
-	}
 	r := []rune(s)
 	return string(r[:n-1]) + "…"
 }

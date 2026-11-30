@@ -30,8 +30,12 @@ export REGENT_TS_AUTHKEY_REF='op://Vault/Item/field'   # or REGENT_TS_AUTHKEY_FI
 ./bin/regent ls
 ./bin/regent ssh dev                       # or: rex -S dev ls, or add the tailnet URL in Rex.app
 ./bin/regent stop dev && ./bin/regent start dev
-./bin/regent rm dev
+./bin/regent rm dev                        # asks you to type the name; --yes for scripts
+./bin/regent                               # dashboard: every environment, enter opens a shell
 ```
+
+`-q` shows one live line instead of every step. `ls` and `doctor` take `--json` for scripts and agents.
+Results go to stdout and progress to stderr. Output follows `NO_COLOR`, `TERM=dumb` and `REGENT_ASCII=1`.
 
 Inside, you are `regent` with passwordless sudo. The image has git, build tools, Python, ripgrep, jq,
 and [mise](https://mise.jdx.dev) for any language runtime.
