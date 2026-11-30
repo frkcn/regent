@@ -1,0 +1,254 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
+	"github.com/frkcn/regent/internal/env"
+	"github.com/frkcn/regent/internal/store"
+	"github.com/frkcn/regent/internal/ui"
+)
+
+func (a *app) createCmd() *cobra.Command {
+	var (
+		o           env.CreateOptions
+		noTailscale bool
+		agents      string
+	)
+	cmd := &cobra.Command{
+		Use:     "create NAME",
+		Short:   "Create an environment, enroll it in the tailnet and register it as a Rex host",
+		Example: "  regent create dev\n  regent create api --agents claude,codex --mount ~/code/api:ro",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			o.Name, o.Tailscale = args[0], !noTailscale
+			var err error
+			if o.Volumes, err = parseMounts(o.Mounts); err != nil {
+				return err
+			}
+			if !a.quiet {
+				ui.Header("create "+o.Name, fmt.Sprintf("%s · %d CPU · %s", o.Profile, o.CPUs, o.Memory))
+			}
+			if o.Agents, err = a.chooseAgents(agents, cmd.Flags().Changed("agents"), o.Name); err != nil {
+				return err
+			}
+			if !a.quiet {
+				fmt.Fprintln(os.Stderr)
+			}
+			began := time.Now()
+			p, rep := a.progress()
+			res, err := env.Create(cmd.Context(), a.deps(), o, rep)
+			p.Stop()
+			if err != nil {
+				return err
+			}
+			a.printResult(res, time.Since(began))
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.Profile, "profile", "linux", "environment profile")
+	f.IntVar(&o.CPUs, "cpus", 4, "virtual CPUs")
+	f.StringVar(&o.Memory, "memory", "8G", "memory, e.g. 8G")
+	f.StringVar(&o.DNS, "dns", "1.1.1.1", "DNS server for the guest and image builds")
+	f.StringArrayVar(&o.Mounts, "mount", nil, "share a host directory: PATH[:GUEST_PATH][:ro] (agents can change a writable mount's files)")
+	f.BoolVar(&noTailscale, "no-tailscale", false, "don't join the tailnet; reach the environment over ssh only")
+	f.StringVar(&agents, "agents", "", "agents to install: IDs separated by commas, \"detected\" (those on this Mac) or \"none\"; default: your saved default, else ask (see regent agents ls)")
+	return cmd
+}
+
+func (a *app) startCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "start NAME",
+		Short: "Start a stopped environment and refresh its ssh and Rex host entries",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !a.quiet {
+				if e, err := store.Load(args[0]); err == nil {
+					ui.Header("start "+e.Name, fmt.Sprintf("%s · %d CPU · %s", e.Profile, e.CPUs, e.Memory))
+					fmt.Fprintln(os.Stderr)
+				}
+			}
+			began := time.Now()
+			p, rep := a.progress()
+			res, err := env.Start(cmd.Context(), a.deps(), args[0], rep)
+			p.Stop()
+			if err != nil {
+				return err
+			}
+			a.printResult(res, time.Since(began))
+			return nil
+		},
+	}
+}
+
+func (a *app) stopCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop NAME",
+		Short: "Stop an environment (its disk, Rex sessions and tailnet node are kept)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, rep := a.progress()
+			defer p.Stop()
+			return env.Stop(cmd.Context(), a.deps(), args[0], rep)
+		},
+	}
+}
+
+func (a *app) rmCmd() *cobra.Command {
+	var yes bool
+	cmd := &cobra.Command{
+		Use:   "rm NAME",
+		Short: "Delete an environment, its tailnet node, Rex host, ssh config and keys",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			if !yes {
+				if _, err := store.Load(name); err != nil {
+					return &env.Error{Op: "rm", Env: name, Kind: env.NotFound}
+				}
+				if err := confirmByName(name); err != nil {
+					return err
+				}
+			}
+			p, rep := a.progress()
+			out, err := env.Remove(cmd.Context(), a.deps(), name, rep)
+			p.Stop()
+			if err != nil {
+				return err
+			}
+			if out.Env.Tailscale {
+				// Logging out expires the node key but leaves the device listed; deleting it
+				// needs the Tailscale API (planned: OAuth client).
+				msg := fmt.Sprintf("The tailnet device %s is still listed", out.Env.ContainerName())
+				if !out.LoggedOut {
+					msg = fmt.Sprintf("Couldn't sign %s out of the tailnet", out.Env.ContainerName())
+				}
+				ui.Callout(ui.Warning, msg, "delete it at https://login.tailscale.com/admin/machines, or a new "+name+" gets a -1 suffix")
+			}
+			if out.Env.TailnetURL != "" {
+				ui.Callout(ui.Info, "If you added "+out.Env.TailnetURL+" in Rex.app, remove that host there too.", "")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask for confirmation (for scripts)")
+	return cmd
+}
+
+// confirmByName asks the user to type the environment's name before deleting it.
+func confirmByName(name string) error {
+	if !interactive() {
+		return &ui.Problem{What: "Deleting an environment needs confirmation", Fix: fmt.Sprintf("regent rm %s --yes", name)}
+	}
+	t := ui.Stderr
+	fmt.Fprintf(os.Stderr, "%s This deletes %s: its disk, Rex host and ssh keys.\n", t.Paint(ui.Warning, t.Bold(t.G(ui.GWarning))), t.Bold(name))
+	fmt.Fprintln(os.Stderr, "  Agent logins inside it are lost.")
+	fmt.Fprintf(os.Stderr, "\nType %s to confirm: ", t.Bold(name))
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != name {
+		return &ui.Problem{What: "Not deleted", Why: "The name didn't match."}
+	}
+	fmt.Fprintln(os.Stderr)
+	return nil
+}
+
+func (a *app) sshCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "ssh NAME [-- COMMAND...]",
+		Short: "Open a shell (or run a command) in an environment over ssh",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			e, err := store.Load(args[0])
+			if err != nil {
+				return &env.Error{Op: "ssh", Env: args[0], Kind: env.NotFound}
+			}
+			argv := []string{"ssh"}
+			if term.IsTerminal(int(os.Stdin.Fd())) { // /dev/null is a char device, not a terminal
+				argv = append(argv, "-t")
+			}
+			argv = append(argv, e.ContainerName())
+			return execProcess(append(argv, args[1:]...))
+		},
+	}
+}
+
+// printResult writes the result to stdout: the full block (design option A) or one line
+// plus the next commands (option C, --quiet).
+func (a *app) printResult(r *env.Result, took time.Duration) {
+	t, e := ui.Stdout, r.Env
+	if a.quiet {
+		where := ""
+		if e.TailnetURL != "" {
+			where = " " + t.Dim("·") + " " + e.TailnetURL
+		}
+		fmt.Printf("%s %s ready %s%s\n", t.Paint(ui.Success, t.G(ui.GDone)), t.Bold(e.Name), t.Dim("("+took.Round(100*time.Millisecond).String()+")"), where)
+		fmt.Printf("  %s   %s\n", t.Paint(ui.Accent, "regent ssh "+e.Name), t.Dim("rex -S "+e.Name+" ls"))
+		return
+	}
+	fmt.Printf("\n%s  %s is a Rex host\n", t.Paint(ui.Success, t.Bold("Ready")), t.Bold(e.Name))
+	if e.TailnetURL != "" {
+		fmt.Printf("  %s  Add Remote Host… %s\n", t.Dim("Rex.app"), e.TailnetURL)
+	}
+	fmt.Printf("  %s  %s\n", t.Dim("CLI    "), t.Paint(ui.Accent, "rex -S "+e.Name+" ls"))
+	fmt.Printf("  %s  regent ssh %s\n", t.Dim("Shell  "), e.Name)
+	if len(r.Versions) > 0 {
+		fmt.Printf("\n%s  %s\n", t.Bold("Agents"), t.Dim("log in inside the environment; regent never copies logins from your Mac"))
+		for _, v := range r.Versions {
+			out := v.Output
+			if !v.OK {
+				out = t.Paint(ui.Error, "not working: ") + out
+			}
+			fmt.Printf("  %s %s\n", ui.Pad(v.Name, 16), out)
+		}
+	}
+}
+
+// parseMounts turns PATH[:GUEST_PATH][:ro] into backend volume specs.
+func parseMounts(specs []string) ([]string, error) {
+	var out []string
+	for _, s := range specs {
+		parts := strings.Split(s, ":")
+		ro := false
+		if n := len(parts); n > 1 && parts[n-1] == "ro" {
+			ro, parts = true, parts[:n-1]
+		}
+		if len(parts) > 2 || parts[0] == "" {
+			return nil, &ui.Problem{What: fmt.Sprintf("Invalid --mount %q", s), Fix: "--mount PATH[:GUEST_PATH][:ro]"}
+		}
+		host, err := filepath.Abs(expandHome(parts[0]))
+		if err != nil {
+			return nil, err
+		}
+		if fi, err := os.Stat(host); err != nil || !fi.IsDir() {
+			return nil, &ui.Problem{What: fmt.Sprintf("--mount %q is not a directory", s)}
+		}
+		guest := "/home/regent/" + filepath.Base(host)
+		if len(parts) == 2 {
+			guest = parts[1]
+		}
+		spec := host + ":" + guest
+		if ro {
+			spec += ":ro"
+		} else {
+			ui.Callout(ui.Warning, host+" is mounted read-write", "anything in the environment can change those files on your Mac; add :ro to prevent it")
+		}
+		out = append(out, spec)
+	}
+	return out, nil
+}
+
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, strings.TrimPrefix(p, "~"))
+	}
+	return p
+}

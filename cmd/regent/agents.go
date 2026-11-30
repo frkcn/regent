@@ -1,23 +1,20 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 
-	"github.com/frkcn/regent/internal/config"
-	"github.com/frkcn/regent/internal/state"
+	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/profiles"
 )
 
-func agentsCmd() *cobra.Command {
+func (a *app) agentsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agents",
 		Short: "List the agents regent can install, and set the default selection",
@@ -32,7 +29,7 @@ environment (claude, codex login, ...).`,
 		Short: "List available agents, which are on this Mac, and the default selection",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load()
+			cfg, err := store.LoadConfig()
 			if err != nil {
 				return err
 			}
@@ -66,7 +63,7 @@ environment (claude, codex login, ...).`,
 		Short: "Show or set the agents installed in new environments",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load()
+			cfg, err := store.LoadConfig()
 			if err != nil {
 				return err
 			}
@@ -86,7 +83,7 @@ environment (claude, codex login, ...).`,
 			if err := cfg.Save(); err != nil {
 				return err
 			}
-			fmt.Printf("Default agents: %s (saved in %s)\n", profiles.Names(ids), config.Path())
+			fmt.Printf("Default agents: %s (saved in %s)\n", profiles.Names(ids), store.ConfigPath())
 			return nil
 		},
 	})
@@ -95,44 +92,34 @@ environment (claude, codex login, ...).`,
 
 // chooseAgents decides which agents a new environment gets:
 // the --agents flag, else the saved default, else ask (in a terminal), else none.
-func chooseAgents(flag string, flagSet bool, envName string) ([]string, error) {
+func (a *app) chooseAgents(flag string, flagSet bool, envName string) ([]string, error) {
 	if flagSet {
 		ids, err := profiles.ParseList(flag)
 		if err != nil {
 			return nil, &ui.Problem{What: err.Error(), Fix: "regent agents ls"}
 		}
-		agentsLine(ids, "")
+		a.agentsLine(ids, "")
 		return ids, nil
 	}
-	cfg, err := config.Load()
+	cfg, err := store.LoadConfig()
 	if err != nil {
 		return nil, err
 	}
 	if cfg.Create.Agents != nil {
 		ids := *cfg.Create.Agents
-		agentsLine(ids, "your default")
+		a.agentsLine(ids, "your default")
 		return ids, nil
 	}
 	if !interactive() {
-		agentsLine(nil, "no default and no terminal to ask; use --agents")
+		a.agentsLine(nil, "no default and no terminal to ask; use --agents")
 		return []string{}, nil
 	}
 	ids, err := promptAgents(envName)
 	if err != nil {
 		return nil, err
 	}
-	agentsLine(ids, "")
+	a.agentsLine(ids, "")
 	return ids, nil
-}
-
-func interactive() bool {
-	for _, f := range []*os.File{os.Stdin, os.Stderr} {
-		fi, err := f.Stat()
-		if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // promptAgents shows a checklist: arrows (or j/k) move, space toggles, enter confirms.
@@ -157,7 +144,7 @@ func promptAgents(envName string) ([]string, error) {
 				Value(&selected),
 			huh.NewConfirm().
 				Title("Use this selection for future environments?").
-				Description("Saved in "+config.Path()+"; change it later with: regent agents default").
+				Description("Saved in "+store.ConfigPath()+"; change it later with: regent agents default").
 				Affirmative("Yes").
 				Negative("No, just this once").
 				Value(&remember),
@@ -173,7 +160,7 @@ func promptAgents(envName string) ([]string, error) {
 		selected = []string{}
 	}
 	if remember {
-		cfg, err := config.Load()
+		cfg, err := store.LoadConfig()
 		if err != nil {
 			return nil, err
 		}
@@ -185,48 +172,13 @@ func promptAgents(envName string) ([]string, error) {
 	return selected, nil
 }
 
-// checkAgents runs each installed agent's version command in the environment, as one
-// progress task, and returns (name, version) pairs.
-func checkAgents(ctx context.Context, p *ui.Progress, env *state.Env) [][2]string {
-	feats, err := profiles.Resolve(env.Agents)
-	if err != nil || len(env.Agents) == 0 {
-		return nil
-	}
-	t := p.Add("Check agents").Start()
-	var out [][2]string
-	bad := 0
-	for _, f := range feats {
-		if f.Hidden {
-			continue
-		}
-		t.Detail(f.Name)
-		v, err := sshExecLogin(ctx, env.Name, f.Version)
-		if err != nil {
-			bad++
-			v = "not working: " + firstLine(err.Error())
-		}
-		out = append(out, [2]string{f.Name, firstLine(v)})
-	}
-	if bad > 0 {
-		t.Fail(fmt.Sprintf("%d not working", bad))
-	} else {
-		t.Done(fmt.Sprintf("%d ready", len(out)))
-	}
-	return out
-}
-
-func firstLine(s string) string {
-	s, _, _ = strings.Cut(s, "\n")
-	return s
-}
-
 // agentsLine reports the agent selection under the header.
-func agentsLine(ids []string, note string) {
+func (a *app) agentsLine(ids []string, note string) {
 	t := ui.Stderr
 	if note != "" {
 		note = "  " + t.Dim("("+note+")")
 	}
-	if quiet {
+	if a.quiet {
 		fmt.Fprintf(os.Stderr, "%s agents: %s%s\n", t.Paint(ui.Success, t.G(ui.GDone)), profiles.Names(ids), note)
 		return
 	}

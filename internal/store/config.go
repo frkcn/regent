@@ -1,5 +1,4 @@
-// Package config reads and writes ~/.config/regent/config.toml.
-package config
+package store
 
 import (
 	"errors"
@@ -7,8 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/BurntSushi/toml"
-
-	"github.com/frkcn/regent/internal/state"
 )
 
 // Config is the user's regent configuration.
@@ -23,13 +20,13 @@ type Create struct {
 	Agents *[]string `toml:"agents,omitempty"`
 }
 
-// Path is the config file location.
-func Path() string { return filepath.Join(state.ConfigRoot(), "config.toml") }
+// ConfigPath is the config file location.
+func ConfigPath() string { return filepath.Join(ConfigRoot(), "config.toml") }
 
-// Load reads the config; a missing file is an empty config.
-func Load() (*Config, error) {
+// LoadConfig reads the config; a missing file is an empty config.
+func LoadConfig() (*Config, error) {
 	var c Config
-	_, err := toml.DecodeFile(Path(), &c)
+	_, err := toml.DecodeFile(ConfigPath(), &c)
 	if errors.Is(err, os.ErrNotExist) {
 		return &Config{}, nil
 	}
@@ -38,10 +35,10 @@ func Load() (*Config, error) {
 
 // Save writes the config.
 func (c *Config) Save() error {
-	if err := os.MkdirAll(filepath.Dir(Path()), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(ConfigPath()), 0o755); err != nil {
 		return err
 	}
-	f, err := os.Create(Path())
+	f, err := os.Create(ConfigPath())
 	if err != nil {
 		return err
 	}

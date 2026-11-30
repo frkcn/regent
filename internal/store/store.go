@@ -1,5 +1,5 @@
-// Package state stores regent's per-environment metadata, keys and generated config.
-package state
+// Package store keeps regent's per-environment metadata, keys and generated config.
+package store
 
 import (
 	"encoding/json"
@@ -15,6 +15,7 @@ import (
 // Env is one regent environment.
 type Env struct {
 	Name       string    `json:"name"`
+	Container  string    `json:"container,omitempty"` // backend machine name; default regent-<name>
 	Profile    string    `json:"profile"`
 	Backend    string    `json:"backend"`
 	Image      string    `json:"image"`
@@ -40,7 +41,12 @@ func ValidName(name string) error {
 }
 
 // ContainerName is the backend resource name and ssh alias for an environment.
-func (e *Env) ContainerName() string { return ContainerName(e.Name) }
+func (e *Env) ContainerName() string {
+	if e.Container != "" {
+		return e.Container
+	}
+	return ContainerName(e.Name)
+}
 
 // ContainerName is the backend resource name and ssh alias for an environment name.
 func ContainerName(name string) string { return "regent-" + name }

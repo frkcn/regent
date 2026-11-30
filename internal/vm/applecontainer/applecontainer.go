@@ -1,0 +1,160 @@
+// Package applecontainer implements vm.Backend with Apple's container CLI.
+package applecontainer
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+
+	"github.com/frkcn/regent/internal/run"
+	"github.com/frkcn/regent/internal/vm"
+)
+
+const bin = "container"
+
+// Backend drives the container CLI through a Runner.
+type Backend struct {
+	R run.Runner
+}
+
+func (b Backend) out(ctx context.Context, args ...string) (string, error) {
+	return b.R.Output(ctx, run.Command(bin, args...))
+}
+
+// Ready implements vm.Backend.
+func (b Backend) Ready(ctx context.Context) bool {
+	_, err := b.out(ctx, "system", "status")
+	return err == nil
+}
+
+// ImageExists implements vm.Backend.
+func (b Backend) ImageExists(ctx context.Context, ref string) bool {
+	_, err := b.out(ctx, "image", "inspect", ref)
+	return err == nil
+}
+
+// Build implements vm.Backend.
+func (b Backend) Build(ctx context.Context, s vm.BuildSpec, line func(string)) error {
+	args := []string{"build", "--progress", "plain", "-t", s.Tag}
+	if s.DNS != "" {
+		args = append(args, "--dns", s.DNS)
+	}
+	return b.R.Stream(ctx, run.Command(bin, append(args, s.Dir)...), line)
+}
+
+// RunArgs is the container command line for a RunSpec (exported for tests).
+func RunArgs(s vm.RunSpec) []string {
+	args := []string{"run", "-d", "--name", s.Name}
+	if s.DNS != "" {
+		args = append(args, "--dns", s.DNS)
+	}
+	network := "default"
+	if s.MTU > 0 {
+		network = fmt.Sprintf("default,mtu=%d", s.MTU)
+	}
+	args = append(args, "--network", network)
+	if s.CPUs > 0 {
+		args = append(args, "-c", fmt.Sprint(s.CPUs))
+	}
+	if s.Memory != "" {
+		args = append(args, "-m", s.Memory)
+	}
+	for _, k := range sortedKeys(s.Env) {
+		args = append(args, "-e", k+"="+s.Env[k])
+	}
+	for _, k := range sortedKeys(s.Labels) {
+		args = append(args, "-l", k+"="+s.Labels[k])
+	}
+	for _, v := range s.Volumes {
+		args = append(args, "-v", v)
+	}
+	return append(args, s.Image)
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// Run implements vm.Backend.
+func (b Backend) Run(ctx context.Context, s vm.RunSpec) error {
+	_, err := b.out(ctx, RunArgs(s)...)
+	return err
+}
+
+// Start implements vm.Backend.
+func (b Backend) Start(ctx context.Context, name string) error {
+	_, err := b.out(ctx, "start", name)
+	return err
+}
+
+// Stop implements vm.Backend.
+func (b Backend) Stop(ctx context.Context, name string) error {
+	_, err := b.out(ctx, "stop", name)
+	return err
+}
+
+// Delete implements vm.Backend.
+func (b Backend) Delete(ctx context.Context, name string) error {
+	_, err := b.out(ctx, "delete", "--force", name)
+	return err
+}
+
+type inspectJSON struct {
+	Status struct {
+		State    string `json:"state"`
+		Networks []struct {
+			IPv4Address string `json:"ipv4Address"`
+		} `json:"networks"`
+	} `json:"status"`
+}
+
+// ParseInspect reads container inspect output (exported for tests).
+func ParseInspect(out string) (vm.Info, error) {
+	var res []inspectJSON
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		return vm.Info{}, fmt.Errorf("parse container inspect: %w", err)
+	}
+	if len(res) == 0 {
+		return vm.Info{}, fmt.Errorf("parse container inspect: empty result")
+	}
+	info := vm.Info{State: res[0].Status.State}
+	if n := res[0].Status.Networks; len(n) > 0 {
+		info.IP, _, _ = strings.Cut(n[0].IPv4Address, "/")
+	}
+	return info, nil
+}
+
+// Inspect implements vm.Backend.
+func (b Backend) Inspect(ctx context.Context, name string) (vm.Info, bool, error) {
+	out, err := b.out(ctx, "inspect", name)
+	if err != nil {
+		return vm.Info{}, false, nil // the CLI fails for an unknown name
+	}
+	info, err := ParseInspect(out)
+	return info, err == nil, err
+}
+
+// Exec implements vm.Backend. The process runs as user with HOME set to their home.
+func (b Backend) Exec(ctx context.Context, name, user string, stdin io.Reader, argv ...string) (string, error) {
+	args := []string{"exec"}
+	if stdin != nil {
+		args = append(args, "-i")
+	}
+	if user != "" {
+		args = append(args, "-u", user)
+		if user != "root" {
+			args = append(args, "-w", "/home/"+user)
+		}
+	}
+	args = append(args, name)
+	args = append(args, argv...)
+	return b.R.Output(ctx, run.Command(bin, args...).WithStdin(stdin))
+}

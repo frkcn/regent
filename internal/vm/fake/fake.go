@@ -1,0 +1,140 @@
+// Package fake is an in-memory vm.Backend for tests.
+package fake
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+
+	"github.com/frkcn/regent/internal/vm"
+)
+
+// Backend keeps machines in memory. Exec is answered by ExecFunc.
+type Backend struct {
+	mu       sync.Mutex
+	Machines map[string]*Machine
+	Images   map[string]bool
+	NotReady bool
+	// Fail makes the named operation ("run", "start", "build", ...) return an error.
+	Fail map[string]error
+	// ExecFunc answers Exec; nil returns "".
+	ExecFunc func(name, user, stdin string, argv []string) (string, error)
+	Builds   []vm.BuildSpec
+	nextIP   int
+}
+
+// Machine is a fake machine.
+type Machine struct {
+	Spec  vm.RunSpec
+	State string
+	IP    string
+}
+
+// New returns an empty backend.
+func New() *Backend {
+	return &Backend{Machines: map[string]*Machine{}, Images: map[string]bool{}, Fail: map[string]error{}}
+}
+
+func (b *Backend) fail(op string) error { return b.Fail[op] }
+
+func (b *Backend) Ready(context.Context) bool { return !b.NotReady }
+
+func (b *Backend) ImageExists(_ context.Context, ref string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Images[ref]
+}
+
+func (b *Backend) Build(_ context.Context, s vm.BuildSpec, line func(string)) error {
+	if err := b.fail("build"); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.Builds = append(b.Builds, s)
+	b.Images[s.Tag] = true
+	b.mu.Unlock()
+	line("#1 [internal] load build definition from Dockerfile")
+	line("#1 DONE 0.0s")
+	return nil
+}
+
+func (b *Backend) Run(_ context.Context, s vm.RunSpec) error {
+	if err := b.fail("run"); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.Machines[s.Name]; ok {
+		return fmt.Errorf("fake: %s exists", s.Name)
+	}
+	b.nextIP++
+	b.Machines[s.Name] = &Machine{Spec: s, State: "running", IP: fmt.Sprintf("192.168.64.%d", b.nextIP+1)}
+	return nil
+}
+
+func (b *Backend) set(name, state string, op string) error {
+	if err := b.fail(op); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	m, ok := b.Machines[name]
+	if !ok {
+		return fmt.Errorf("fake: no machine %s", name)
+	}
+	m.State = state
+	return nil
+}
+
+func (b *Backend) Start(_ context.Context, name string) error { return b.set(name, "running", "start") }
+func (b *Backend) Stop(_ context.Context, name string) error  { return b.set(name, "stopped", "stop") }
+
+func (b *Backend) Delete(_ context.Context, name string) error {
+	if err := b.fail("delete"); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.Machines, name)
+	return nil
+}
+
+func (b *Backend) Inspect(_ context.Context, name string) (vm.Info, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	m, ok := b.Machines[name]
+	if !ok {
+		return vm.Info{}, false, nil
+	}
+	info := vm.Info{State: m.State}
+	if m.State == "running" {
+		info.IP = m.IP
+	}
+	return info, true, nil
+}
+
+func (b *Backend) Exec(_ context.Context, name, user string, stdin io.Reader, argv ...string) (string, error) {
+	if err := b.fail("exec"); err != nil {
+		return "", err
+	}
+	b.mu.Lock()
+	m, ok := b.Machines[name]
+	b.mu.Unlock()
+	if !ok || m.State != "running" {
+		return "", fmt.Errorf("fake: %s not running", name)
+	}
+	in := ""
+	if stdin != nil {
+		bs, _ := io.ReadAll(stdin)
+		in = string(bs)
+	}
+	if b.ExecFunc == nil {
+		return "", nil
+	}
+	return b.ExecFunc(name, user, in, argv)
+}
+
+// Line joins argv for matching in ExecFunc.
+func Line(argv []string) string { return strings.Join(argv, " ") }

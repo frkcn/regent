@@ -1,4 +1,5 @@
-package main
+// Package tui is regent's full-screen dashboard (regent with no arguments).
+package tui
 
 import (
 	"context"
@@ -10,13 +11,15 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/frkcn/regent/internal/state"
+	"github.com/frkcn/regent/internal/env"
+	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/ui"
 )
 
-// runDashboard opens the full-screen view of every environment (regent with no arguments).
-func runDashboard(ctx context.Context) error {
-	m := dashModel{ctx: ctx, t: ui.Stdout}
+// Run opens the dashboard. list returns the environments to show; it is called again
+// every few seconds and after each action.
+func Run(ctx context.Context, list func(context.Context) ([]env.Row, error)) error {
+	m := dashModel{ctx: ctx, t: ui.Stdout, list: list}
 	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
 	if err == tea.ErrProgramKilled {
 		return nil
@@ -34,8 +37,9 @@ const (
 
 type dashModel struct {
 	ctx      context.Context
+	list     func(context.Context) ([]env.Row, error)
 	t        ui.Theme
-	rows     []envRow
+	rows     []env.Row
 	loaded   bool
 	cursor   int
 	width    int
@@ -47,7 +51,7 @@ type dashModel struct {
 }
 
 type rowsMsg struct {
-	rows []envRow
+	rows []env.Row
 	err  error
 }
 type tickMsg struct{}
@@ -58,7 +62,7 @@ type execDoneMsg struct {
 
 func (m dashModel) load() tea.Cmd {
 	return func() tea.Msg {
-		rows, err := listRows(m.ctx)
+		rows, err := m.list(m.ctx)
 		return rowsMsg{rows, err}
 	}
 }
@@ -69,7 +73,7 @@ func tick() tea.Cmd {
 
 func (m dashModel) Init() tea.Cmd { return tea.Batch(m.load(), tick()) }
 
-func (m dashModel) selected() *envRow {
+func (m dashModel) selected() *env.Row {
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
 		return &m.rows[m.cursor]
 	}
@@ -151,12 +155,12 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // open starts a shell in the environment: in a new Rex tab when the dashboard runs in
 // Rex, otherwise in this terminal.
-func (m dashModel) open(r *envRow) (tea.Model, tea.Cmd) {
+func (m dashModel) open(r *env.Row) (tea.Model, tea.Cmd) {
 	if r.State != "running" {
 		m.status, m.statusOK = r.Name+" isn't running; press s to start it", false
 		return m, nil
 	}
-	alias := state.ContainerName(r.Name)
+	alias := store.ContainerName(r.Name)
 	if os.Getenv("REX_BLOCK") != "" {
 		err := exec.Command("rex", "window", "new", r.Name, "--", "ssh", "-t", alias).Run()
 		if err != nil {
@@ -182,7 +186,7 @@ func (m dashModel) updateInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode, m.input = modeBrowse, ""
 		switch mode {
 		case modeNew:
-			if err := state.ValidName(input); err != nil {
+			if err := store.ValidName(input); err != nil {
 				m.status, m.statusOK = err.Error(), false
 				return m, nil
 			}
@@ -237,7 +241,7 @@ func (m dashModel) View() string {
 			} else if ts == "" {
 				ts = "pending"
 			}
-			cells = append(cells, []string{r.Name, stateText(t, r.State), ag, ts, fmt.Sprint(r.CPUs), r.Memory})
+			cells = append(cells, []string{r.Name, ui.StateText(t, r.State), ag, ts, fmt.Sprint(r.CPUs), r.Memory})
 		}
 		widths := make([]int, len(cols))
 		for i, c := range cols {
@@ -272,7 +276,7 @@ func (m dashModel) View() string {
 			kv := func(k, v string) { b.WriteString("  " + t.Dim(ui.Pad(k, 10)) + v + "\n") }
 			b.WriteString("  " + t.Bold(r.Name) + "  " + t.Dim(r.Profile+" · created "+r.Created.Local().Format("2 Jan 15:04")) + "\n")
 			kv("Image", r.Image)
-			ep := "ssh://" + state.ContainerName(r.Name)
+			ep := "ssh://" + store.ContainerName(r.Name)
 			if r.TailnetURL != "" {
 				ep = r.TailnetURL + "  " + t.Dim(t.G(ui.GArrow)) + "  " + ep
 			}

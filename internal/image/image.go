@@ -1,4 +1,6 @@
-package main
+// Package image turns a profile and its add-ons into a machine image, reporting each
+// build stage as a progress step.
+package image
 
 import (
 	"context"
@@ -8,51 +10,57 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/frkcn/regent/internal/container"
-	"github.com/frkcn/regent/internal/ui"
+	"github.com/frkcn/regent/internal/progress"
+	"github.com/frkcn/regent/internal/vm"
 	"github.com/frkcn/regent/profiles"
 )
 
-// ensureImage builds the profile's image with the given add-ons unless it already exists,
-// showing one progress line per stage and per add-on.
-func ensureImage(ctx context.Context, p *ui.Progress, prof profiles.Profile, features []profiles.Feature, dns string) (string, error) {
+// Ensure returns the image for the profile with the given add-ons, building it if it
+// doesn't exist. Build contexts and logs go under cacheDir.
+func Ensure(ctx context.Context, b vm.Backend, rep progress.Reporter, prof profiles.Profile, features []profiles.Feature, dns, cacheDir string) (string, error) {
 	image, err := prof.Image(features)
 	if err != nil {
 		return "", err
 	}
-	if container.ImageExists(ctx, image) {
-		p.Add("Image " + image).Cached()
+	if b.ImageExists(ctx, image) {
+		rep.Step("Image " + image).Cached()
 		return image, nil
 	}
 	_, hash, _ := strings.Cut(image, ":")
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(cache, "regent", "build", prof.Name+"-"+hash)
+	dir := filepath.Join(cacheDir, prof.Name+"-"+hash)
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err
 	}
 	if err := prof.Extract(dir, features); err != nil {
 		return "", err
 	}
-
-	b := newBuildTracker(p, features)
-	err = container.BuildStream(ctx, dir, image, dns, dir+".log", b.line)
-	b.finish(err)
+	logf, err := os.Create(dir + ".log")
 	if err != nil {
-		return "", fmt.Errorf("%w\n%s", err, b.tail())
+		return "", err
+	}
+	defer logf.Close()
+
+	t := NewTracker(rep, features)
+	err = b.Build(ctx, vm.BuildSpec{Dir: dir, Tag: image, DNS: dns}, func(line string) {
+		fmt.Fprintln(logf, line)
+		t.Line(line)
+	})
+	t.Finish(err)
+	if err != nil {
+		return "", fmt.Errorf("image build failed: %w\n%s\nfull log: %s", err, t.Tail(), dir+".log")
 	}
 	return image, nil
 }
 
-// buildTracker turns BuildKit's plain progress output into per-stage tasks.
-type buildTracker struct {
-	tasks   map[string]*ui.Task
+// Tracker turns BuildKit's plain progress output into per-stage tasks.
+type Tracker struct {
+	tasks   map[string]progress.Step
 	order   []string
 	headers map[string]string   // step id -> header
 	stepKey map[string]string   // step id -> task key
 	active  map[string][]string // task key -> running step ids
+	started map[string]bool     // task key -> Start called
+	idle    map[string]bool     // finished stages not yet reported -> all cached
 	last    []string            // recent output lines, for errors
 }
 
@@ -62,11 +70,12 @@ var (
 	featureRE = regexp.MustCompile(`/opt/regent/features/([a-z0-9-]+)\.sh`)
 )
 
-func newBuildTracker(p *ui.Progress, features []profiles.Feature) *buildTracker {
-	b := &buildTracker{tasks: map[string]*ui.Task{}, headers: map[string]string{}, stepKey: map[string]string{}, active: map[string][]string{}}
-	g := p.Group("Image", "Image built", true)
+// NewTracker creates the steps for a build of the given add-ons.
+func NewTracker(rep progress.Reporter, features []profiles.Feature) *Tracker {
+	b := &Tracker{tasks: map[string]progress.Step{}, headers: map[string]string{}, stepKey: map[string]string{}, active: map[string][]string{}, started: map[string]bool{}, idle: map[string]bool{}}
+	g := rep.Phase("Image", "Image built", true)
 	add := func(key, label string) {
-		b.tasks[key] = g.Add(label)
+		b.tasks[key] = g.Step(label)
 		b.order = append(b.order, key)
 	}
 	add("base", "Base image (Debian)")
@@ -101,7 +110,8 @@ func classify(header string) string {
 	return ""
 }
 
-func (b *buildTracker) line(s string) {
+// Line consumes one line of build output.
+func (b *Tracker) Line(s string) {
 	b.last = append(b.last, s)
 	if len(b.last) > 40 {
 		b.last = b.last[len(b.last)-40:]
@@ -116,8 +126,13 @@ func (b *buildTracker) line(s string) {
 		key := classify(rest)
 		b.stepKey[id] = key
 		if t := b.tasks[key]; t != nil {
-			t.Start() // no-op for a stage that already finished
+			b.flush(key)
+			if !b.started[key] {
+				b.started[key] = true
+				t.Start()
+			}
 			b.active[key] = append(b.active[key], id)
+			delete(b.idle, key)
 		}
 		return
 	}
@@ -141,7 +156,7 @@ func (b *buildTracker) line(s string) {
 	}
 }
 
-func (b *buildTracker) stepFinished(key, id string, cached bool) {
+func (b *Tracker) stepFinished(key, id string, cached bool) {
 	ids := b.active[key]
 	for i, x := range ids {
 		if x == id {
@@ -153,15 +168,33 @@ func (b *buildTracker) stepFinished(key, id string, cached bool) {
 	if len(ids) > 0 {
 		return
 	}
-	if cached {
-		b.tasks[key].Cached()
-	} else {
-		b.tasks[key].Done("")
+	// A stage may have several BuildKit steps (the base image has two), so it only
+	// counts as finished once another stage starts or the build ends.
+	if prev, ok := b.idle[key]; ok {
+		cached = cached && prev
+	}
+	b.idle[key] = cached
+}
+
+// flush finishes stages that are idle, except key.
+func (b *Tracker) flush(except string) {
+	for _, k := range b.order {
+		cached, ok := b.idle[k]
+		if !ok || k == except {
+			continue
+		}
+		delete(b.idle, k)
+		if cached {
+			b.tasks[k].Cached()
+		} else {
+			b.tasks[k].Done("")
+		}
 	}
 }
 
-// finish settles tasks the build never reported on.
-func (b *buildTracker) finish(err error) {
+// Finish settles stages the build never reported on.
+func (b *Tracker) Finish(err error) {
+	b.flush("")
 	for _, key := range b.order {
 		t := b.tasks[key]
 		if t.Running() {
@@ -181,7 +214,7 @@ func (b *buildTracker) finish(err error) {
 	}
 }
 
-func (b *buildTracker) seen(key string) bool {
+func (b *Tracker) seen(key string) bool {
 	for _, k := range b.stepKey {
 		if k == key {
 			return true
@@ -190,7 +223,8 @@ func (b *buildTracker) seen(key string) bool {
 	return false
 }
 
-func (b *buildTracker) tail() string {
+// Tail is the last lines of build output, for error messages.
+func (b *Tracker) Tail() string {
 	n := len(b.last)
 	if n > 15 {
 		n = 15

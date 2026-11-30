@@ -1,0 +1,398 @@
+package env
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/frkcn/regent/internal/progress"
+	"github.com/frkcn/regent/internal/store"
+	"github.com/frkcn/regent/internal/vm/fake"
+)
+
+// rig is a regent with every collaborator faked.
+type rig struct {
+	vm        *fake.Backend
+	rex       *fakeRex
+	ssh       *fakeSSH
+	key       KeySource
+	enrolled  map[string]bool
+	enrollIn  string
+	enrollErr error
+	deps      Deps
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	r := &rig{vm: fake.New(), rex: &fakeRex{}, ssh: &fakeSSH{}, enrolled: map[string]bool{}}
+	r.vm.ExecFunc = r.exec
+	r.deps = Deps{
+		VM: r.vm, Rex: r.rex, SSH: r.ssh, CacheDir: filepath.Join(dir, "cache"),
+		FindKey: func(context.Context) (KeySource, bool) { return r.key, r.key != nil },
+	}
+	return r
+}
+
+// exec plays the guest: the Rex server, the enrollment marker and agent versions.
+func (r *rig) exec(name, user, stdin string, argv []string) (string, error) {
+	line := fake.Line(argv)
+	switch {
+	case line == "rex server status --json":
+		if !r.enrolled[name] {
+			return "{}", nil
+		}
+		return `{"tailscale":{"state":"running","dns_name":"` + name + `.tail1234.ts.net","https":{"state":"available"}}}`, nil
+	case strings.HasPrefix(line, "test -f"):
+		if r.enrolled[name] {
+			return "", nil
+		}
+		return "", errors.New("exit status 1")
+	case strings.HasPrefix(line, "rex server tailscale on"):
+		r.enrollIn = stdin
+		if r.enrollErr != nil {
+			return "", r.enrollErr
+		}
+		r.enrolled[name] = true
+		return "{}", nil
+	case strings.HasPrefix(line, "sh -c mkdir"), line == "rex server tailscale logout", strings.HasPrefix(line, "pkill"):
+		return "", nil
+	case strings.HasPrefix(line, "bash -lc"):
+		var out []string
+		for _, id := range []string{"claude-code", "codex"} {
+			if strings.Contains(line, "'"+id+"'") {
+				out = append(out, id+"\t0\t"+id+" 1.0.0")
+			}
+		}
+		return strings.Join(out, "\n"), nil
+	}
+	return "", errors.New("unexpected exec: " + line)
+}
+
+type fakeRex struct {
+	mu      sync.Mutex
+	hosts   map[string][]string
+	removed []string
+}
+
+func (f *fakeRex) AddHost(_ context.Context, label string, eps ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hosts == nil {
+		f.hosts = map[string][]string{}
+	}
+	f.hosts[label] = eps
+	return nil
+}
+
+func (f *fakeRex) RemoveHost(_ context.Context, label string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.hosts, label)
+	f.removed = append(f.removed, label)
+	return nil
+}
+
+func (f *fakeRex) EnsureSession(context.Context, string, string) (string, error) {
+	return "session:1", nil
+}
+
+type fakeSSH struct {
+	mu      sync.Mutex
+	ips     map[string]string
+	removed []string
+	notUp   bool
+}
+
+func (f *fakeSSH) EnsureInclude() (bool, error) { return false, nil }
+func (f *fakeSSH) Write(e *store.Env, ip string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ips == nil {
+		f.ips = map[string]string{}
+	}
+	f.ips[e.Name] = ip
+	return nil
+}
+func (f *fakeSSH) Remove(name string) error { f.removed = append(f.removed, name); return nil }
+func (f *fakeSSH) Keygen(context.Context, string) (string, error) {
+	return "ssh-ed25519 AAAA test", nil
+}
+func (f *fakeSSH) WaitReady(context.Context, string, time.Duration) error {
+	if f.notUp {
+		return errors.New("ssh: connection refused")
+	}
+	return nil
+}
+
+type keyText string
+
+func (k keyText) String() string { return "test" }
+func (k keyText) Open(context.Context) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader(string(k))), nil
+}
+
+func opts(name string) CreateOptions {
+	return CreateOptions{Name: name, Profile: "linux", CPUs: 2, Memory: "4G", Agents: []string{}}
+}
+
+func TestCreateWithoutTailscale(t *testing.T) {
+	r := newRig(t)
+	rec := &progress.Recorder{}
+	res, err := Create(context.Background(), r.deps, opts("dev"), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.rex.hosts["dev"], []string{"ssh://regent-dev"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Rex host endpoints = %v, want %v", got, want)
+	}
+	if r.ssh.ips["dev"] == "" {
+		t.Error("ssh entry not written")
+	}
+	if len(r.vm.Builds) != 1 {
+		t.Errorf("builds = %d, want 1", len(r.vm.Builds))
+	}
+	if _, err := store.Load("dev"); err != nil {
+		t.Errorf("not saved: %v", err)
+	}
+	if res.SessionID != "session:1" {
+		t.Errorf("session = %q", res.SessionID)
+	}
+	for _, want := range []string{"done Start regent-dev", "done Connect over ssh", "done Register Rex host: dev"} {
+		if !strings.Contains(rec.String(), want) {
+			t.Errorf("events missing %q:\n%s", want, rec)
+		}
+	}
+	if strings.Contains(rec.String(), "Join tailnet") {
+		t.Error("tailnet step shown without Tailscale")
+	}
+
+	// Same selection again: the image is reused.
+	if _, err := Create(context.Background(), r.deps, opts("two"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.vm.Builds) != 1 {
+		t.Errorf("image rebuilt for an identical selection")
+	}
+}
+
+func TestCreateWithTailscale(t *testing.T) {
+	r := newRig(t)
+	r.key = keyText("tskey-auth-secret")
+	o := opts("dev")
+	o.Tailscale = true
+	o.Agents = []string{"claude-code", "codex"}
+	res, err := Create(context.Background(), r.deps, o, progress.Nop{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://regent-dev.tail1234.ts.net", "ssh://regent-dev"}
+	if got := r.rex.hosts["dev"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("endpoints = %v, want tailnet first then ssh: %v", got, want)
+	}
+	if r.enrollIn != "tskey-auth-secret" {
+		t.Errorf("auth key must arrive on stdin, got %q", r.enrollIn)
+	}
+	for _, c := range r.vm.Machines["regent-dev"].Spec.Env {
+		if strings.Contains(c, "tskey") {
+			t.Error("auth key leaked into the machine environment")
+		}
+	}
+	e, _ := store.Load("dev")
+	if e.TailnetURL != want[0] {
+		t.Errorf("TailnetURL = %q", e.TailnetURL)
+	}
+	if len(res.Versions) != 2 || !res.Versions[0].OK {
+		t.Errorf("versions = %+v", res.Versions)
+	}
+}
+
+func TestCreateFailsEarly(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(r *rig, o *CreateOptions)
+		kind  Kind
+	}{
+		{"invalid name", func(r *rig, o *CreateOptions) { o.Name = "Bad_Name" }, Invalid},
+		{"backend down", func(r *rig, o *CreateOptions) { r.vm.NotReady = true }, BackendDown},
+		{"no auth key", func(r *rig, o *CreateOptions) { o.Tailscale = true }, NeedsAuthKey},
+		{"unknown agent", func(r *rig, o *CreateOptions) { o.Agents = []string{"nope"} }, Invalid},
+		{"unmanaged machine", func(r *rig, o *CreateOptions) {
+			r.vm.Machines["regent-dev"] = &fake.Machine{State: "running"}
+		}, Unmanaged},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			o := opts("dev")
+			c.setup(r, &o)
+			_, err := Create(context.Background(), r.deps, o, progress.Nop{})
+			if KindOf(err) != c.kind {
+				t.Fatalf("err = %v (kind %d), want kind %d", err, KindOf(err), c.kind)
+			}
+			if _, err := store.Load(o.Name); err == nil {
+				t.Error("state saved for a failed create")
+			}
+			if len(r.vm.Builds) != 0 {
+				t.Error("image built before the failure was detected")
+			}
+		})
+	}
+}
+
+func TestCreateExists(t *testing.T) {
+	r := newRig(t)
+	if _, err := Create(context.Background(), r.deps, opts("dev"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Create(context.Background(), r.deps, opts("dev"), progress.Nop{})
+	if KindOf(err) != Exists {
+		t.Fatalf("err = %v, want Exists", err)
+	}
+}
+
+func TestEnrollFailureKeepsSSH(t *testing.T) {
+	r := newRig(t)
+	r.key = keyText("tskey-auth-expired")
+	r.enrollErr = errors.New("invalid key: expired")
+	o := opts("dev")
+	o.Tailscale = true
+	res, err := Create(context.Background(), r.deps, o, progress.Nop{})
+	if KindOf(err) != Enroll {
+		t.Fatalf("err = %v, want Enroll", err)
+	}
+	if res == nil || r.rex.hosts["dev"] == nil {
+		t.Fatal("environment not registered over ssh after a tailnet failure")
+	}
+	if got := r.rex.hosts["dev"]; !reflect.DeepEqual(got, []string{"ssh://regent-dev"}) {
+		t.Errorf("endpoints = %v, want ssh only", got)
+	}
+	if r.vm.Machines["regent-dev"].State != "running" {
+		t.Error("machine not left running")
+	}
+}
+
+func TestSSHNeverUp(t *testing.T) {
+	r := newRig(t)
+	r.ssh.notUp = true
+	rec := &progress.Recorder{}
+	_, err := Create(context.Background(), r.deps, opts("dev"), rec)
+	if err == nil {
+		t.Fatal("create succeeded without ssh")
+	}
+	if !strings.Contains(rec.String(), "fail Connect over ssh") {
+		t.Errorf("ssh step not failed:\n%s", rec)
+	}
+	if _, ok := r.rex.hosts["dev"]; ok {
+		t.Error("Rex host registered without a working endpoint")
+	}
+}
+
+func TestStartRefreshesAddress(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := Create(ctx, r.deps, opts("dev"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	first := r.ssh.ips["dev"]
+	if err := Stop(ctx, r.deps, "dev", progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	r.vm.Machines["regent-dev"].IP = "192.168.64.99"
+	if _, err := Start(ctx, r.deps, "dev", progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.ssh.ips["dev"]; got != "192.168.64.99" || got == first {
+		t.Errorf("ssh entry IP = %q, want the new address", got)
+	}
+}
+
+func TestStartErrors(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := Start(ctx, r.deps, "nope", progress.Nop{}); KindOf(err) != NotFound {
+		t.Errorf("unknown env: err = %v, want NotFound", err)
+	}
+	if _, err := Create(ctx, r.deps, opts("dev"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	delete(r.vm.Machines, "regent-dev")
+	if _, err := Start(ctx, r.deps, "dev", progress.Nop{}); KindOf(err) != Gone {
+		t.Errorf("machine deleted outside regent: err = %v, want Gone", err)
+	}
+}
+
+func TestRemoveCleansUp(t *testing.T) {
+	r := newRig(t)
+	r.key = keyText("k")
+	ctx := context.Background()
+	o := opts("dev")
+	o.Tailscale = true
+	if _, err := Create(ctx, r.deps, o, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Remove(ctx, r.deps, "dev", progress.Nop{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.LoggedOut {
+		t.Error("tailnet node not signed out")
+	}
+	if _, ok := r.vm.Machines["regent-dev"]; ok {
+		t.Error("machine not deleted")
+	}
+	if _, err := store.Load("dev"); err == nil {
+		t.Error("state left behind")
+	}
+	if _, err := os.Stat(store.Dir("dev")); !os.IsNotExist(err) {
+		t.Error("state directory (keys) left behind")
+	}
+	if !reflect.DeepEqual(r.rex.removed, []string{"dev"}) || !reflect.DeepEqual(r.ssh.removed, []string{"dev"}) {
+		t.Errorf("Rex host / ssh entry not removed: %v %v", r.rex.removed, r.ssh.removed)
+	}
+}
+
+func TestListShowsMissingMachines(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	for _, n := range []string{"aa", "bb"} {
+		if _, err := Create(ctx, r.deps, opts(n), progress.Nop{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(r.vm.Machines, "regent-bb")
+	rows, err := List(ctx, r.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, row := range rows {
+		got[row.Name] = row.State
+	}
+	if want := map[string]string{"aa": "running", "bb": "missing"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("states = %v, want %v", got, want)
+	}
+}
+
+func TestEmptyAuthKeyFailsBeforeAnythingStarts(t *testing.T) {
+	r := newRig(t)
+	r.key = keyText("  \n")
+	o := opts("dev")
+	o.Tailscale = true
+	_, err := Create(context.Background(), r.deps, o, progress.Nop{})
+	if KindOf(err) != NeedsAuthKey || !strings.Contains(err.Error(), "empty") {
+		t.Fatalf("err = %v, want NeedsAuthKey about an empty key", err)
+	}
+	if len(r.vm.Machines) != 0 || len(r.vm.Builds) != 0 {
+		t.Error("built or started something before the key was read")
+	}
+}

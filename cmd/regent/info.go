@@ -8,70 +8,18 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/frkcn/regent/internal/authkey"
-	"github.com/frkcn/regent/internal/container"
-	"github.com/frkcn/regent/internal/execx"
-	"github.com/frkcn/regent/internal/sshx"
-	"github.com/frkcn/regent/internal/state"
+	"github.com/frkcn/regent/internal/env"
+	"github.com/frkcn/regent/internal/run"
+	"github.com/frkcn/regent/internal/sshconf"
+	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/ui"
+	"github.com/frkcn/regent/internal/vm/applecontainer"
 )
 
-// envRow is an environment plus its live container state: what ls, ls --json and the
-// dashboard show.
-type envRow struct {
-	Name       string    `json:"name"`
-	State      string    `json:"state"`
-	IP         string    `json:"ip,omitempty"`
-	Profile    string    `json:"profile"`
-	Agents     []string  `json:"agents"`
-	Tailscale  bool      `json:"tailscale"`
-	TailnetURL string    `json:"tailnet_url,omitempty"`
-	CPUs       int       `json:"cpus"`
-	Memory     string    `json:"memory"`
-	Image      string    `json:"image"`
-	Mounts     []string  `json:"mounts"`
-	Created    time.Time `json:"created"`
-}
-
-func listRows(ctx context.Context) ([]envRow, error) {
-	envs, err := state.List()
-	if err != nil {
-		return nil, err
-	}
-	rows := []envRow{}
-	for _, e := range envs {
-		r := envRow{Name: e.Name, State: "missing", Profile: e.Profile, Agents: e.Agents, Tailscale: e.Tailscale,
-			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Created: e.Created}
-		if r.Agents == nil {
-			r.Agents = []string{}
-		}
-		if r.Mounts == nil {
-			r.Mounts = []string{}
-		}
-		if info, ok, _ := container.Inspect(ctx, e.ContainerName()); ok {
-			r.State, r.IP = info.State, info.IP
-		}
-		rows = append(rows, r)
-	}
-	return rows, nil
-}
-
-func stateText(t ui.Theme, s string) string {
-	switch s {
-	case "running":
-		return t.Paint(ui.Success, "● running")
-	case "missing":
-		return t.Paint(ui.Error, t.G(ui.GFailed)+" missing")
-	default:
-		return t.Dim("○ " + s)
-	}
-}
-
-func lsCmd() *cobra.Command {
+func (a *app) lsCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:     "ls",
@@ -79,7 +27,7 @@ func lsCmd() *cobra.Command {
 		Short:   "List environments",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			rows, err := listRows(cmd.Context())
+			rows, err := env.List(cmd.Context(), a.deps())
 			if err != nil {
 				return err
 			}
@@ -111,7 +59,7 @@ func lsCmd() *cobra.Command {
 						ts = "pending"
 					}
 				}
-				table = append(table, []string{t.Bold(r.Name), stateText(t, r.State), ip, ag, ts, fmt.Sprint(r.CPUs), r.Memory})
+				table = append(table, []string{t.Bold(r.Name), ui.StateText(t, r.State), ip, ag, ts, fmt.Sprint(r.CPUs), r.Memory})
 			}
 			ui.Table(os.Stdout, t, []string{"NAME", "STATE", "IP", "AGENTS", "TAILNET", "CPU", "MEM"}, table)
 			return nil
@@ -129,7 +77,7 @@ type checkResult struct {
 	Fix      string `json:"fix,omitempty"`
 }
 
-func doctorCmd() *cobra.Command {
+func (a *app) doctorCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
@@ -140,25 +88,27 @@ func doctorCmd() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			r := a.runner()
+			vmb := applecontainer.Backend{R: r}
 			var checks []checkResult
 			add := func(group string, required, ok bool, label, fix string) {
 				checks = append(checks, checkResult{Group: group, Label: label, OK: ok, Required: required, Fix: fix})
 			}
-			add("Required", true, execx.Has("container"), "Apple container CLI installed", "brew install container")
-			add("Required", true, container.SystemRunning(ctx), "container services running", "container system start")
-			add("Required", true, execx.Has("rex"), "rex CLI installed", "install Rex from https://www.superlogical.com/rex")
-			add("Required", true, execx.Has("ssh") && execx.Has("ssh-keygen"), "ssh and ssh-keygen available", "install OpenSSH")
-			add("Required", false, sshx.HasInclude(), "~/.ssh/config includes regent's host entries", "added automatically by the first regent create")
-			if src, ok := authkey.Find(ctx); ok {
+			add("Required", true, run.Has("container"), "Apple container CLI installed", "brew install container")
+			add("Required", true, vmb.Ready(ctx), "container services running", "container system start")
+			add("Required", true, run.Has("rex"), "rex CLI installed", "install Rex from https://www.superlogical.com/rex")
+			add("Required", true, run.Has("ssh") && run.Has("ssh-keygen"), "ssh and ssh-keygen available", "install OpenSSH")
+			add("Required", false, sshconf.Files{}.HasInclude(), "~/.ssh/config includes regent's host entries", "added automatically by the first regent create")
+			if src, ok := tailnet.Find(ctx); ok {
 				add("Tailscale", false, true, "auth key from "+src.String(), "")
 				if src.Kind == "1password" {
-					add("Tailscale", false, opWorks(ctx), "1Password CLI can reach the 1Password app",
+					add("Tailscale", false, opWorks(ctx, r), "1Password CLI can reach the 1Password app",
 						"turn on 1Password › Settings › Developer › Integrate with 1Password CLI, let your terminal app access 1Password's data (Privacy & Security), and set OP_ACCOUNT if you have several accounts")
 				}
 			} else {
 				add("Tailscale", false, false, "no auth key configured", "see regent create --help, or use --no-tailscale")
 			}
-			add("Tailscale", false, tailscaleRunning(ctx), "Tailscale running on this Mac", "open Tailscale.app; until then Rex here uses the ssh endpoint")
+			add("Tailscale", false, tailscaleRunning(ctx, r), "Tailscale running on this Mac", "open Tailscale.app; until then Rex here uses the ssh endpoint")
 
 			failed, warned := 0, 0
 			for _, c := range checks {
@@ -217,13 +167,14 @@ func doctorCmd() *cobra.Command {
 	return cmd
 }
 
-func opWorks(ctx context.Context) bool {
-	return execx.Run(ctx, "op", "whoami") == nil || execx.Run(ctx, "op", "vault", "list") == nil
+func opWorks(ctx context.Context, r run.Runner) bool {
+	_, err := r.Output(ctx, run.Command("op", "vault", "list"))
+	return err == nil
 }
 
-func tailscaleRunning(ctx context.Context) bool {
+func tailscaleRunning(ctx context.Context, r run.Runner) bool {
 	for _, bin := range []string{"tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"} {
-		out, err := execx.Output(ctx, bin, "status", "--json")
+		out, err := r.Output(ctx, run.Command(bin, "status", "--json"))
 		if err != nil {
 			continue
 		}
@@ -233,6 +184,11 @@ func tailscaleRunning(ctx context.Context) bool {
 	return false
 }
 
-func lookPath(name string) (string, error) { return exec.LookPath(name) }
-
-func syscallExec(path string, argv []string) error { return syscall.Exec(path, argv, os.Environ()) }
+// execProcess replaces regent with argv (used by regent ssh).
+func execProcess(argv []string) error {
+	path, err := exec.LookPath(argv[0])
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(path, argv, os.Environ())
+}

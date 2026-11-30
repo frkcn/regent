@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/term"
+
+	"github.com/frkcn/regent/internal/progress"
 )
 
 // Mode is how much a Progress shows.
@@ -98,8 +100,15 @@ func New(mode Mode) *Progress {
 	return p
 }
 
-// Add appends a task outside any group.
-func (p *Progress) Add(label string) *Task {
+// Step implements progress.Reporter.
+func (p *Progress) Step(label string) progress.Step { return p.add(label) }
+
+// Phase implements progress.Reporter.
+func (p *Progress) Phase(label, doneLabel string, fold bool) progress.Phase {
+	return &Group{p: p, label: label, doneLabel: doneLabel, fold: fold}
+}
+
+func (p *Progress) add(label string) *Task {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	t := &Task{p: p, label: label}
@@ -107,14 +116,9 @@ func (p *Progress) Add(label string) *Task {
 	return t
 }
 
-// Group starts a phase. fold collapses it to one line in Full mode once complete.
-func (p *Progress) Group(label, doneLabel string, fold bool) *Group {
-	return &Group{p: p, label: label, doneLabel: doneLabel, fold: fold}
-}
-
-// Add appends a task to the group.
-func (g *Group) Add(label string) *Task {
-	t := g.p.Add(label)
+// Step appends a task to the group.
+func (g *Group) Step(label string) progress.Step {
+	t := g.p.add(label)
 	g.p.mu.Lock()
 	t.group = g
 	g.tasks = append(g.tasks, t)
@@ -152,18 +156,17 @@ func (p *Progress) Logf(format string, a ...any) {
 }
 
 // Start marks the task running. A finished task stays finished.
-func (t *Task) Start() *Task {
+func (t *Task) Start() {
 	p := t.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if t.state != pending {
-		return t
+		return
 	}
 	t.state, t.start = running, time.Now()
 	if !p.theme.TTY && p.mode == Full {
 		fmt.Fprintf(p.out, "%s %s\n", p.theme.Dim("…"), t.label)
 	}
-	return t
 }
 
 // Detail sets the dimmed activity line of a running task.

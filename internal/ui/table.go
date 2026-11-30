@@ -17,6 +17,18 @@ func Pad(s string, w int) string {
 	return s
 }
 
+// StateText shows a machine state with its role color: running, stopped, missing.
+func StateText(t Theme, s string) string {
+	switch s {
+	case "running":
+		return t.Paint(Success, "● running")
+	case "missing":
+		return t.Paint(Error, t.G(GFailed)+" missing")
+	default:
+		return t.Dim("○ " + s)
+	}
+}
+
 // Table writes rows in columns two spaces apart, aligned by visible width, so colored
 // cells line up. The header row is drawn muted.
 func Table(w io.Writer, t Theme, header []string, rows [][]string) {

@@ -1,0 +1,621 @@
+// Package env is regent's core: the lifecycle of an environment (create, start, stop,
+// remove, list) over small interfaces. It knows nothing about terminals or flags; it
+// reports progress through a progress.Reporter and returns *Error values.
+package env
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/frkcn/regent/internal/guest"
+	"github.com/frkcn/regent/internal/image"
+	"github.com/frkcn/regent/internal/progress"
+	"github.com/frkcn/regent/internal/store"
+	"github.com/frkcn/regent/internal/tailnet"
+	"github.com/frkcn/regent/internal/vm"
+	"github.com/frkcn/regent/profiles"
+)
+
+// Tags every environment's tailnet node carries. Lock them down in the tailnet policy.
+var Tags = []string{"tag:regent"}
+
+// Registry is what env needs from Rex on this Mac.
+type Registry interface {
+	AddHost(ctx context.Context, label string, endpoints ...string) error
+	RemoveHost(ctx context.Context, label string) error
+	EnsureSession(ctx context.Context, host, label string) (string, error)
+}
+
+// SSH is what env needs for the ssh endpoint.
+type SSH interface {
+	EnsureInclude() (added bool, err error)
+	Write(env *store.Env, ip string) error
+	Remove(name string) error
+	Keygen(ctx context.Context, name string) (string, error)
+	WaitReady(ctx context.Context, alias string, timeout time.Duration) error
+}
+
+// KeySource is where the tailnet auth key comes from.
+type KeySource interface {
+	String() string
+	Open(ctx context.Context) (io.ReadCloser, error)
+}
+
+// Deps are env's collaborators.
+type Deps struct {
+	VM       vm.Backend
+	Rex      Registry
+	SSH      SSH
+	FindKey  func(ctx context.Context) (KeySource, bool)
+	CacheDir string // image build contexts and logs
+}
+
+// Kind classifies errors so callers can explain them.
+type Kind int
+
+const (
+	Other        Kind = iota
+	Invalid           // bad input
+	NotFound          // no such environment
+	Exists            // name taken
+	Unmanaged         // a machine with the name exists but regent doesn't know it
+	BackendDown       // the VM backend's services aren't running
+	NeedsAuthKey      // Tailscale wanted, no auth key configured
+	Enroll            // tailnet enrollment failed; the environment runs, reachable over ssh
+	Gone              // regent knows the environment, but its machine is gone
+)
+
+// Error is an operation that failed.
+type Error struct {
+	Op   string // "create", "start", ...
+	Env  string
+	Kind Kind
+	Err  error
+}
+
+func (e *Error) Error() string {
+	if e.Err == nil {
+		return fmt.Sprintf("%s %s", e.Op, e.Env)
+	}
+	return fmt.Sprintf("%s %s: %v", e.Op, e.Env, e.Err)
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+// KindOf returns err's Kind, or Other.
+func KindOf(err error) Kind {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Kind
+	}
+	return Other
+}
+
+// CreateOptions describe a new environment.
+type CreateOptions struct {
+	Name      string
+	Profile   string
+	CPUs      int
+	Memory    string
+	DNS       string
+	Mounts    []string // as given by the user, kept in the store
+	Volumes   []string // backend volume specs for Mounts
+	Agents    []string // feature IDs
+	Tailscale bool
+}
+
+// Result is a reachable environment.
+type Result struct {
+	Env       *store.Env
+	SessionID string
+	Endpoints []string
+	Versions  []AgentVersion
+}
+
+// AgentVersion is an installed agent's version check.
+type AgentVersion struct {
+	Name, Output string
+	OK           bool
+}
+
+// Create builds (or reuses) the image, starts the machine and makes it reachable from Rex.
+// If only joining the tailnet fails, the environment is still registered over ssh: the
+// error has Kind Enroll and the Result is returned with it.
+func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter) (*Result, error) {
+	fail := func(k Kind, err error) (*Result, error) {
+		return nil, &Error{Op: "create", Env: o.Name, Kind: k, Err: err}
+	}
+	if err := store.ValidName(o.Name); err != nil {
+		return fail(Invalid, err)
+	}
+	if _, err := store.Load(o.Name); err == nil {
+		return fail(Exists, nil)
+	}
+	if _, ok, _ := d.VM.Inspect(ctx, store.ContainerName(o.Name)); ok {
+		return fail(Unmanaged, nil)
+	}
+	prof, err := profiles.Get(o.Profile)
+	if err != nil {
+		return fail(Invalid, err)
+	}
+	if !d.VM.Ready(ctx) {
+		return fail(BackendDown, nil)
+	}
+	var key KeySource
+	if o.Tailscale {
+		var ok bool
+		if key, ok = d.FindKey(ctx); !ok {
+			return fail(NeedsAuthKey, nil)
+		}
+	}
+	features, err := profiles.Resolve(o.Agents)
+	if err != nil {
+		return fail(Invalid, err)
+	}
+	var keyBytes []byte
+	if key != nil {
+		// Read the key before anything is built or started: a password manager may wait
+		// for approval, and that prompt shouldn't sit behind a running build.
+		if keyBytes, err = readKey(ctx, key, rep); err != nil {
+			return fail(NeedsAuthKey, err)
+		}
+	}
+	img, err := image.Ensure(ctx, d.VM, rep, prof, features, o.DNS, d.CacheDir)
+	if err != nil {
+		return fail(Other, err)
+	}
+	e := &store.Env{
+		Name: o.Name, Profile: prof.Name, Backend: prof.Backend, Image: img,
+		CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS, Mounts: o.Mounts, Agents: o.Agents,
+		Tailscale: o.Tailscale, Created: time.Now().UTC(),
+	}
+	if e.Agents == nil {
+		e.Agents = []string{}
+	}
+	pub, err := d.SSH.Keygen(ctx, o.Name)
+	if err != nil {
+		return fail(Other, err)
+	}
+	if err := e.Save(); err != nil {
+		return fail(Other, err)
+	}
+
+	ph := rep.Phase("Environment", "Environment ready", false)
+	st := ph.Step("Start " + e.ContainerName())
+	st.Start()
+	err = d.VM.Run(ctx, vm.RunSpec{
+		Name: e.ContainerName(), Image: img, CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS,
+		// The default MTU (1280) is below what Tailscale's WireGuard packets need (1360).
+		MTU: 1500,
+		Env: map[string]string{
+			"REGENT_AUTHORIZED_KEY": pub,
+			"REGENT_TS_HOSTNAME":    e.ContainerName(),
+			"REGENT_TS_TAGS":        strings.Join(Tags, " "),
+		},
+		Labels:  map[string]string{"dev.regent.name": o.Name, "dev.regent.profile": prof.Name},
+		Volumes: o.Volumes,
+	})
+	if err != nil {
+		st.Fail("")
+		return fail(Other, err)
+	}
+	st.Done("")
+	res, err := connect(ctx, d, e, keyBytes, key, 5*time.Minute, ph, rep, true)
+	if err != nil {
+		return res, wrap("create", o.Name, err)
+	}
+	return res, nil
+}
+
+// Start starts a stopped environment and makes it reachable again (its IP changes).
+func Start(ctx context.Context, d Deps, name string, rep progress.Reporter) (*Result, error) {
+	e, err := load("start", name)
+	if err != nil {
+		return nil, err
+	}
+	info, ok, err := d.VM.Inspect(ctx, e.ContainerName())
+	if err != nil {
+		return nil, &Error{Op: "start", Env: name, Err: err}
+	}
+	if !ok {
+		return nil, &Error{Op: "start", Env: name, Kind: Gone}
+	}
+	ph := rep.Phase("Environment", "Environment ready", false)
+	if info.State != "running" {
+		st := ph.Step("Start " + e.ContainerName())
+		st.Start()
+		if err := d.VM.Start(ctx, e.ContainerName()); err != nil {
+			st.Fail("")
+			return nil, &Error{Op: "start", Env: name, Err: err}
+		}
+		st.Done("")
+	}
+	var key KeySource
+	if e.Tailscale {
+		key, _ = d.FindKey(ctx) // only needed if the guest never joined
+	}
+	res, err := connect(ctx, d, e, nil, key, 2*time.Minute, ph, rep, false)
+	if err != nil {
+		return res, wrap("start", name, err)
+	}
+	return res, nil
+}
+
+func load(op, name string) (*store.Env, error) {
+	e, err := store.Load(name)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, &Error{Op: op, Env: name, Kind: NotFound}
+	}
+	if err != nil {
+		return nil, &Error{Op: op, Env: name, Err: err}
+	}
+	return e, nil
+}
+
+func wrap(op, name string, err error) error {
+	var e *Error
+	if errors.As(err, &e) {
+		return err
+	}
+	return &Error{Op: op, Env: name, Err: err}
+}
+
+// connect makes a running environment reachable: ssh entry for its current IP, tailnet
+// enrollment if needed, the Rex host and session. The ssh, tailnet and agent steps run
+// concurrently; the Rex host is registered once they're done.
+// keyBytes is the auth key when already read; otherwise key is read only if the guest
+// hasn't joined yet.
+func connect(ctx context.Context, d Deps, e *store.Env, keyBytes []byte, key KeySource, httpsTimeout time.Duration, envPhase progress.Phase, rep progress.Reporter, checkAgents bool) (*Result, error) {
+	g := guest.Guest{VM: d.VM, Name: e.ContainerName()}
+	res := &Result{Env: e}
+
+	// Declare every step up front so displays keep a stable order.
+	sshStep := envPhase.Step("Connect over ssh")
+	var joinStep, httpsStep progress.Step
+	net := rep.Phase("Network", "Reachable from Rex", false)
+	if e.Tailscale {
+		joinStep = net.Step("Join tailnet")
+		httpsStep = net.Step("Tailnet HTTPS certificate")
+	}
+	rexStep := net.Step("Register Rex host")
+	var agentStep progress.Step
+	if checkAgents && len(e.Agents) > 0 {
+		agentStep = rep.Step("Check agents")
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 3)
+	wg.Add(1)
+	go func() { defer wg.Done(); errs[0] = connectSSH(ctx, d, e, sshStep, rep) }()
+	if e.Tailscale {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[1] = joinTailnet(ctx, g, e, keyBytes, key, httpsTimeout, joinStep, httpsStep)
+		}()
+	}
+	if agentStep != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); res.Versions = checkVersions(ctx, g, e, agentStep) }()
+	}
+	wg.Wait()
+	if errs[0] != nil {
+		return nil, errs[0]
+	}
+	// A tailnet failure leaves the environment usable over ssh: register that, then report.
+	netErr := errs[1]
+
+	if e.TailnetURL != "" {
+		res.Endpoints = append(res.Endpoints, e.TailnetURL)
+	}
+	res.Endpoints = append(res.Endpoints, "ssh://"+e.ContainerName())
+	rexStep.Start()
+	if err := d.Rex.AddHost(ctx, e.Name, res.Endpoints...); err != nil {
+		rexStep.Fail("")
+		return nil, err
+	}
+	sid, err := d.Rex.EnsureSession(ctx, e.Name, e.Name)
+	if err != nil {
+		rexStep.Fail("")
+		return nil, err
+	}
+	rexStep.Done(e.Name)
+	res.SessionID = sid
+	if netErr != nil {
+		return res, netErr
+	}
+	return res, nil
+}
+
+func connectSSH(ctx context.Context, d Deps, e *store.Env, st progress.Step, rep progress.Reporter) error {
+	st.Start()
+	ip, err := waitIP(ctx, d.VM, e.ContainerName(), 15*time.Second)
+	if err != nil {
+		st.Fail("")
+		return err
+	}
+	if added, err := d.SSH.EnsureInclude(); err != nil {
+		st.Fail("")
+		return err
+	} else if added {
+		rep.Logf("Added an Include line to the top of ~/.ssh/config (backup: ~/.ssh/config.before-regent)")
+	}
+	if err := d.SSH.Write(e, ip); err != nil {
+		st.Fail("")
+		return err
+	}
+	st.Detail("waiting for sshd at " + ip)
+	if err := d.SSH.WaitReady(ctx, e.ContainerName(), 30*time.Second); err != nil {
+		st.Fail("")
+		return err
+	}
+	st.Done(ip)
+	return nil
+}
+
+func joinTailnet(ctx context.Context, g guest.Guest, e *store.Env, keyBytes []byte, key KeySource, httpsTimeout time.Duration, join, https progress.Step) error {
+	join.Start()
+	join.Detail("waiting for Rex in the guest")
+	if err := g.WaitRex(ctx, 30*time.Second); err != nil {
+		join.Fail("")
+		return err
+	}
+	if g.Enrolled(ctx) {
+		join.Done("already joined")
+	} else {
+		if keyBytes == nil {
+			if key == nil {
+				join.Fail("no auth key")
+				return &Error{Op: "join tailnet", Env: e.Name, Kind: NeedsAuthKey}
+			}
+			join.Detail("reading the auth key from " + key.String() + "; approve it there if asked")
+			var err error
+			if keyBytes, err = readAll(ctx, key); err != nil {
+				join.Fail("")
+				return &Error{Op: "join tailnet", Env: e.Name, Kind: NeedsAuthKey, Err: err}
+			}
+		}
+		join.Detail("enrolling")
+		if err := g.Enroll(ctx, e.ContainerName(), Tags, bytes.NewReader(keyBytes)); err != nil {
+			join.Fail("")
+			return &Error{Op: "join tailnet", Env: e.Name, Kind: Enroll, Err: err}
+		}
+		// Restart only once the node is logged in, or the restarted server starts over
+		// without an identity.
+		join.Detail("waiting for the tailnet login")
+		if err := g.WaitOnline(ctx, 60*time.Second); err != nil {
+			join.Fail("")
+			return &Error{Op: "join tailnet", Env: e.Name, Kind: Enroll, Err: err}
+		}
+		join.Detail("restarting Rex in the guest")
+		if err := g.RestartRex(ctx); err != nil {
+			join.Fail("")
+			return &Error{Op: "join tailnet", Env: e.Name, Kind: Enroll, Err: err}
+		}
+		time.Sleep(500 * time.Millisecond) // let the old server exit before probing
+		if err := g.WaitRex(ctx, 30*time.Second); err != nil {
+			join.Fail("")
+			return &Error{Op: "join tailnet", Env: e.Name, Kind: Enroll, Err: err}
+		}
+		join.Done(strings.Join(Tags, ","))
+	}
+	https.Start()
+	st, err := g.WaitHTTPS(ctx, httpsTimeout, https.Detail)
+	if err != nil {
+		https.Skip("not ready yet; Rex uses ssh until it is")
+	} else {
+		https.Done(st.DNSName)
+	}
+	if st != nil && st.DNSName != "" {
+		e.TailnetURL = "https://" + st.DNSName
+		return e.Save()
+	}
+	return nil
+}
+
+// readKey reads the auth key as a visible step.
+func readKey(ctx context.Context, key KeySource, rep progress.Reporter) ([]byte, error) {
+	st := rep.Step("Read Tailscale auth key")
+	st.Start()
+	st.Detail("from " + key.String() + "; approve it there if asked")
+	b, err := readAll(ctx, key)
+	if err != nil {
+		st.Fail("")
+		return nil, err
+	}
+	st.Done(key.String())
+	return b, nil
+}
+
+func readAll(ctx context.Context, key KeySource) ([]byte, error) {
+	r, err := key.Open(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("auth key from %s: %w", key, err)
+	}
+	b, err := io.ReadAll(r)
+	if cerr := r.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("auth key from %s: %w", key, err)
+	}
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 {
+		return nil, fmt.Errorf("the auth key from %s is empty (was the password manager locked, or the prompt dismissed?)", key)
+	}
+	return b, nil
+}
+
+func checkVersions(ctx context.Context, g guest.Guest, e *store.Env, st progress.Step) []AgentVersion {
+	st.Start()
+	feats, err := profiles.Resolve(e.Agents)
+	if err != nil {
+		st.Fail(err.Error())
+		return nil
+	}
+	var ids []string
+	cmds := map[string]string{}
+	names := map[string]string{}
+	for _, f := range feats {
+		if !f.Hidden {
+			ids = append(ids, f.ID)
+			cmds[f.ID], names[f.ID] = f.Version, f.Name
+		}
+	}
+	vs, err := g.Versions(ctx, ids, cmds)
+	if err != nil {
+		st.Fail(err.Error())
+		return nil
+	}
+	var out []AgentVersion
+	bad := 0
+	for _, v := range vs {
+		if !v.OK {
+			bad++
+		}
+		out = append(out, AgentVersion{Name: names[v.ID], Output: v.Output, OK: v.OK})
+	}
+	if bad > 0 {
+		st.Fail(fmt.Sprintf("%d not working", bad))
+	} else {
+		st.Done(fmt.Sprintf("%d ready", len(out)))
+	}
+	return out
+}
+
+func waitIP(ctx context.Context, b vm.Backend, name string, timeout time.Duration) (string, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		if info, ok, _ := b.Inspect(ctx, name); ok && info.IP != "" {
+			return info.IP, nil
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("%s has no IP address after %s", name, timeout)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// Stop stops an environment. Its disk, Rex sessions and tailnet node are kept.
+func Stop(ctx context.Context, d Deps, name string, rep progress.Reporter) error {
+	e, err := load("stop", name)
+	if err != nil {
+		return err
+	}
+	st := rep.Step("Stop " + e.ContainerName())
+	st.Start()
+	if err := d.VM.Stop(ctx, e.ContainerName()); err != nil {
+		st.Fail("")
+		return &Error{Op: "stop", Env: name, Err: err}
+	}
+	st.Done("")
+	return nil
+}
+
+// Removed reports what Remove did.
+type Removed struct {
+	Env       *store.Env
+	LoggedOut bool // the tailnet node was signed out (its device stays listed)
+}
+
+// Remove deletes an environment's machine, Rex host, ssh entry, keys and state.
+func Remove(ctx context.Context, d Deps, name string, rep progress.Reporter) (*Removed, error) {
+	e, err := load("rm", name)
+	if err != nil {
+		return nil, err
+	}
+	out := &Removed{Env: e}
+	info, exists, _ := d.VM.Inspect(ctx, e.ContainerName())
+	if e.Tailscale {
+		st := rep.Step("Sign out of the tailnet")
+		st.Start()
+		g := guest.Guest{VM: d.VM, Name: e.ContainerName()}
+		if exists && info.State == "running" && g.Logout(ctx) == nil {
+			out.LoggedOut = true
+			st.Done("")
+		} else {
+			st.Skip("not running")
+		}
+	}
+	st := rep.Step("Delete " + e.ContainerName())
+	st.Start()
+	if exists {
+		if err := d.VM.Delete(ctx, e.ContainerName()); err != nil {
+			st.Fail("")
+			return nil, &Error{Op: "rm", Env: name, Err: err}
+		}
+	}
+	st.Done("")
+	st = rep.Step("Remove Rex host, ssh config and keys")
+	st.Start()
+	_ = d.Rex.RemoveHost(ctx, name)
+	if err := d.SSH.Remove(name); err != nil {
+		st.Fail("")
+		return nil, &Error{Op: "rm", Env: name, Err: err}
+	}
+	if err := store.Remove(name); err != nil {
+		st.Fail("")
+		return nil, &Error{Op: "rm", Env: name, Err: err}
+	}
+	st.Done("")
+	return out, nil
+}
+
+// Row is an environment with its live machine state.
+type Row struct {
+	Name       string    `json:"name"`
+	State      string    `json:"state"` // running, stopped, ..., or missing
+	IP         string    `json:"ip,omitempty"`
+	Profile    string    `json:"profile"`
+	Agents     []string  `json:"agents"`
+	Tailscale  bool      `json:"tailscale"`
+	TailnetURL string    `json:"tailnet_url,omitempty"`
+	CPUs       int       `json:"cpus"`
+	Memory     string    `json:"memory"`
+	Image      string    `json:"image"`
+	Mounts     []string  `json:"mounts"`
+	Created    time.Time `json:"created"`
+}
+
+// List returns every environment regent knows, with live state.
+func List(ctx context.Context, d Deps) ([]Row, error) {
+	envs, err := store.List()
+	if err != nil {
+		return nil, err
+	}
+	rows := []Row{}
+	for _, e := range envs {
+		r := Row{Name: e.Name, State: "missing", Profile: e.Profile, Agents: e.Agents, Tailscale: e.Tailscale,
+			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Created: e.Created}
+		if r.Agents == nil {
+			r.Agents = []string{}
+		}
+		if r.Mounts == nil {
+			r.Mounts = []string{}
+		}
+		if info, ok, _ := d.VM.Inspect(ctx, e.ContainerName()); ok {
+			r.State, r.IP = info.State, info.IP
+		}
+		rows = append(rows, r)
+	}
+	return rows, nil
+}
+
+// FindKey adapts tailnet.Find to Deps.FindKey.
+func FindKey(ctx context.Context) (KeySource, bool) {
+	s, ok := tailnet.Find(ctx)
+	if !ok {
+		return nil, false
+	}
+	return s, true
+}

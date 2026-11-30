@@ -1,6 +1,6 @@
 // Package authkey finds the Tailscale auth key used to enroll environments, and streams it
 // without writing it to disk or a command line.
-package authkey
+package tailnet
 
 import (
 	"context"

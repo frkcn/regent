@@ -58,6 +58,17 @@ the environment (`claude`, `codex login`, …).
 
 Adding an agent takes one script in `profiles/linux/features/` and one entry in `profiles/features.go`.
 
+## Development
+
+```sh
+make build      # bin/regent
+make check      # gofmt, vet, staticcheck, go test -race, govulncheck: the gate before every commit
+make e2e        # boots real VMs on this Mac (REGENT_E2E_TAILSCALE=1 adds tailnet tests)
+REGENT_TRACE=1 ./bin/regent create dev && ./bin/regent trace   # where the time went
+```
+
+Architecture and decisions: [docs/adr](docs/adr). Code style: [docs/STYLE.md](docs/STYLE.md).
+
 ## License
 
 Apache-2.0

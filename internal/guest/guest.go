@@ -1,0 +1,210 @@
+// Package guest does regent's work inside a running environment: tailnet enrollment,
+// Rex status and agent checks. It uses the backend's exec (no ssh, no keys, no network
+// wait), as the guest's "regent" user.
+package guest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/frkcn/regent/internal/vm"
+)
+
+// User is the guest account regent and Rex run as.
+const User = "regent"
+
+const enrolledMarker = ".config/regent/tailscale-enrolled"
+
+// Guest is one running environment.
+type Guest struct {
+	VM   vm.Backend
+	Name string // backend machine name
+}
+
+func (g Guest) exec(ctx context.Context, stdin io.Reader, argv ...string) (string, error) {
+	return g.VM.Exec(ctx, g.Name, User, stdin, argv...)
+}
+
+// Sh runs a shell snippet in a login shell, so PATH matches a Rex session.
+func (g Guest) Sh(ctx context.Context, script string) (string, error) {
+	return g.exec(ctx, nil, "bash", "-lc", script)
+}
+
+// Tailscale is the Tailscale part of the guest Rex server's status.
+type Tailscale struct {
+	State   string   `json:"state"`
+	DNSName string   `json:"dns_name"`
+	Tags    []string `json:"tags"`
+	HTTPS   struct {
+		State string `json:"state"`
+		URL   string `json:"url"`
+	} `json:"https"`
+}
+
+// ParseStatus reads `rex server status --json`; nil means Tailscale is off.
+func ParseStatus(out string) (*Tailscale, error) {
+	var st struct {
+		Tailscale *Tailscale `json:"tailscale"`
+	}
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		return nil, fmt.Errorf("parse rex server status: %w", err)
+	}
+	return st.Tailscale, nil
+}
+
+// Status reads the guest Rex server's Tailscale state.
+func (g Guest) Status(ctx context.Context) (*Tailscale, error) {
+	out, err := g.exec(ctx, nil, "rex", "server", "status", "--json")
+	if err != nil {
+		return nil, err
+	}
+	return ParseStatus(out)
+}
+
+// WaitRex waits until the guest's Rex server answers (the entrypoint starts it at boot).
+func (g Guest) WaitRex(ctx context.Context, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		_, err := g.exec(ctx, nil, "rex", "server", "status", "--json")
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("rex server in the guest not answering after %s: %w", timeout, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// Enrolled reports whether the guest has joined the tailnet (the marker the entrypoint
+// checks to start Rex with --tailscale).
+func (g Guest) Enrolled(ctx context.Context) bool {
+	_, err := g.exec(ctx, nil, "test", "-f", enrolledMarker)
+	return err == nil
+}
+
+// Enroll joins the guest's Rex server to the tailnet with the auth key read from key.
+func (g Guest) Enroll(ctx context.Context, hostname string, tags []string, key io.Reader) error {
+	args := []string{"rex", "server", "tailscale", "on", "--auth-key-file", "-", "--hostname", hostname, "--allow-tailnet-members", "--json"}
+	for _, t := range tags {
+		args = append(args, "--advertise-tag", t)
+	}
+	if _, err := g.exec(ctx, key, args...); err != nil {
+		return err
+	}
+	_, err := g.exec(ctx, nil, "sh", "-c", "mkdir -p .config/regent && touch "+enrolledMarker)
+	return err
+}
+
+// WaitOnline waits until the guest's node has finished logging in to the tailnet.
+func (g Guest) WaitOnline(ctx context.Context, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		st, err := g.Status(ctx)
+		if err == nil && st != nil && st.State == "running" && st.DNSName != "" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			state := "unknown"
+			if st != nil {
+				state = st.State
+			}
+			return fmt.Errorf("tailnet login didn't finish after %s (state %s)", timeout, state)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// RestartRex restarts the guest's Rex server (the entrypoint relaunches it within two
+// seconds, now with --tailscale). Enabling Tailscale on a running server doesn't always
+// bring the node online; a fresh start with the same flags as every later boot does.
+func (g Guest) RestartRex(ctx context.Context) error {
+	_, err := g.exec(ctx, nil, "pkill", "-u", User, "-f", "rex server run")
+	return err
+}
+
+// Logout signs the guest's node out of the tailnet.
+func (g Guest) Logout(ctx context.Context) error {
+	_, err := g.exec(ctx, nil, "rex", "server", "tailscale", "logout")
+	return err
+}
+
+// ErrHTTPSTimeout means the tailnet certificate wasn't issued in time.
+var ErrHTTPSTimeout = errors.New("tailnet HTTPS certificate not ready")
+
+// WaitHTTPS waits for the node's HTTPS certificate (the first one can take minutes),
+// reporting state changes through progress.
+func (g Guest) WaitHTTPS(ctx context.Context, timeout time.Duration, progress func(string)) (*Tailscale, error) {
+	deadline := time.Now().Add(timeout)
+	last := ""
+	for {
+		st, err := g.Status(ctx)
+		if err == nil && st != nil {
+			if st.HTTPS.State == "available" && st.DNSName != "" {
+				return st, nil
+			}
+			if s := st.State + "/" + st.HTTPS.State; s != last && progress != nil {
+				progress(fmt.Sprintf("tailnet %s, https %s", st.State, st.HTTPS.State))
+				last = s
+			}
+		}
+		if time.Now().After(deadline) {
+			return st, ErrHTTPSTimeout
+		}
+		select {
+		case <-ctx.Done():
+			return st, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// Version is an agent's version command result.
+type Version struct {
+	ID     string
+	Output string // first line of output
+	OK     bool
+}
+
+// Versions runs every version command in one login shell and returns the results in
+// the same order. cmds maps an ID to its command.
+func (g Guest) Versions(ctx context.Context, ids []string, cmds map[string]string) ([]Version, error) {
+	var b strings.Builder
+	for _, id := range ids {
+		// One line per agent: id, tab, exit status, tab, first line of output.
+		fmt.Fprintf(&b, "o=$( (%s) 2>&1 ); s=$?; printf '%%s\t%%s\t%%s\n' %s \"$s\" \"${o%%%%$'\n'*}\"\n", cmds[id], shellQuote(id))
+	}
+	out, err := g.Sh(ctx, b.String())
+	if err != nil {
+		return nil, err
+	}
+	return ParseVersions(out), nil
+}
+
+// ParseVersions reads the output of the Versions script.
+func ParseVersions(out string) []Version {
+	var vs []Version
+	for _, line := range strings.Split(out, "\n") {
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		vs = append(vs, Version{ID: parts[0], OK: parts[1] == "0", Output: parts[2]})
+	}
+	return vs
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }

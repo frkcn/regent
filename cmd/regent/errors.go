@@ -1,0 +1,75 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/frkcn/regent/internal/env"
+	"github.com/frkcn/regent/internal/store"
+	"github.com/frkcn/regent/internal/ui"
+)
+
+// explain turns domain errors into what failed, why, and the command that fixes it.
+func explain(err error) error {
+	var p *ui.Problem
+	if errors.As(err, &p) {
+		return p
+	}
+	var e *env.Error
+	if !errors.As(err, &e) {
+		return err
+	}
+	name, alias := e.Env, store.ContainerName(e.Env)
+	switch e.Kind {
+	case env.Invalid:
+		return &ui.Problem{What: capitalize(errText(e.Err))}
+	case env.NotFound:
+		return &ui.Problem{What: "No environment named " + name, Fix: "regent ls"}
+	case env.Exists:
+		return &ui.Problem{What: fmt.Sprintf("Environment %s already exists", name), Fix: fmt.Sprintf("regent start %s, or regent rm %s", name, name)}
+	case env.Unmanaged:
+		return &ui.Problem{What: fmt.Sprintf("A container named %s exists, but regent doesn't know it", alias), Fix: "container delete --force " + alias}
+	case env.BackendDown:
+		return &ui.Problem{What: "Apple container services aren't running", Fix: "container system start"}
+	case env.NeedsAuthKey:
+		if e.Err != nil {
+			return &ui.Problem{What: "Couldn't read the Tailscale auth key", Why: errText(e.Err), Fix: "unlock the password manager and try again, or check with: regent doctor"}
+		}
+		return noAuthKeyProblem()
+	case env.Enroll:
+		return &ui.Problem{
+			What: "Tailscale enrollment failed",
+			Why:  errText(e.Err) + "\nThe environment is running and reachable over ssh.",
+			Fix:  fmt.Sprintf("check the key is valid, reusable and tagged %s, then: regent start %s", strings.Join(env.Tags, ","), name),
+		}
+	case env.Gone:
+		return &ui.Problem{What: fmt.Sprintf("The machine for %s is gone", name), Fix: fmt.Sprintf("regent rm %s --yes && regent create %s", name, name)}
+	}
+	return &ui.Problem{What: capitalize(e.Op) + " " + name + " failed", Why: errText(e.Err)}
+}
+
+func noAuthKeyProblem() *ui.Problem {
+	return &ui.Problem{
+		What: "No Tailscale auth key is configured",
+		Why:  "Create a reusable auth key tagged tag:regent at https://login.tailscale.com/admin/settings/keys, then store it one of these ways.",
+		Fix: "export REGENT_TS_AUTHKEY_REF='op://Vault/Item/field'   (1Password; set OP_ACCOUNT if you have several)\n" +
+			"export REGENT_TS_AUTHKEY_FILE=/path/to/key\n" +
+			"security add-generic-password -s regent -a tailscale-authkey -w   (macOS Keychain)\n" +
+			"or pass --no-tailscale for an ssh-only environment",
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
