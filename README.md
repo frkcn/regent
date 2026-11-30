@@ -25,6 +25,7 @@ Let agents install and run anything inside them, and keep your Mac clean.
 ```sh
 go build -o bin/regent ./cmd/regent
 
+./bin/regent tailnet setup                 # first time: connect to your tailnet (or use --no-tailscale)
 ./bin/regent doctor
 ./bin/regent create dev                    # --cpus 4 --memory 8G --mount ~/code/app[:ro] --no-tailscale
 ./bin/regent ls

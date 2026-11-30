@@ -86,6 +86,6 @@ it uses the reusable auth key, and devices must be deleted by hand.`,
 		},
 	}
 	prune.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask for confirmation")
-	cmd.AddCommand(prune)
+	cmd.AddCommand(a.tailnetSetupCmd(), prune)
 	return cmd
 }

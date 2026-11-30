@@ -57,7 +57,7 @@ func (c *Config) Save() error {
 		return err
 	}
 	defer f.Close()
-	if _, err := f.WriteString("# regent configuration. See: regent agents --help\n\n"); err != nil {
+	if _, err := f.WriteString("# regent configuration. See: regent agents --help, regent tailnet setup --help\n\n"); err != nil {
 		return err
 	}
 	return toml.NewEncoder(f).Encode(c)

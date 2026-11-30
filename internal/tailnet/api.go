@@ -213,3 +213,22 @@ func RefCredentials(idRef, secretRef string) func(context.Context) ([]byte, []by
 		return id, secret, nil
 	}
 }
+
+// Check verifies the OAuth client: it gets a token, lists devices (devices:core) and
+// lists auth keys (auth_keys). It returns the number of tag:regent devices.
+func (a *API) Check(ctx context.Context, tag string) (int, error) {
+	devs, err := a.Devices(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("devices: %w", err)
+	}
+	if err := a.call(ctx, http.MethodGet, "/api/v2/tailnet/-/keys", nil, nil); err != nil {
+		return 0, fmt.Errorf("auth keys: %w", err)
+	}
+	n := 0
+	for _, d := range devs {
+		if d.HasTag(tag) {
+			n++
+		}
+	}
+	return n, nil
+}

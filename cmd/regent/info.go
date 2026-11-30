@@ -113,13 +113,13 @@ func (a *app) doctorCmd() *cobra.Command {
 					label += " from " + src.String()
 				}
 				add("Tailscale", false, true, label, "")
-				add("Tailscale", false, false, "no OAuth client: removed environments leave devices behind", "regent tailnet --help")
+				add("Tailscale", false, false, "no OAuth client: removed environments leave devices behind", "regent tailnet setup")
 				if ok && src.Kind == "1password" {
 					add("Tailscale", false, opWorks(ctx, r), "1Password CLI can reach the 1Password app",
 						"turn on 1Password › Settings › Developer › Integrate with 1Password CLI, let your terminal app access 1Password's data (Privacy & Security), and set OP_ACCOUNT if you have several accounts")
 				}
 			} else {
-				add("Tailscale", false, false, "no auth key configured", "see regent create --help, or use --no-tailscale")
+				add("Tailscale", false, false, "not connected to your tailnet", "regent tailnet setup (or create environments with --no-tailscale)")
 			}
 			add("Tailscale", false, tailscaleRunning(ctx, r), "Tailscale running on this Mac", "open Tailscale.app; until then Rex here uses the ssh endpoint")
 
