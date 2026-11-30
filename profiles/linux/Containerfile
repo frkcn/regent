@@ -1,0 +1,29 @@
+# regent "linux" profile: Debian with sshd and a non-root user that has passwordless sudo.
+# The entrypoint runs sshd (backup and provisioning) and a supervised Rex server as "regent".
+FROM debian:trixie-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      openssh-server sudo ca-certificates curl git less procps iproute2 locales tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /run/sshd \
+ && sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen
+
+RUN useradd -m -s /bin/bash regent \
+ && echo 'regent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/regent \
+ && chmod 0440 /etc/sudoers.d/regent \
+ && printf '%s\n' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitRootLogin no' \
+      > /etc/ssh/sshd_config.d/regent.conf
+
+# Rex (Linux build) into /usr/local/bin. Tailscale is built into Rex, so no tailscaled is needed.
+ARG REX_CHANNEL=preview
+RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball --channel "$REX_CHANNEL" \
+ && rex version
+
+COPY entrypoint.sh /usr/local/bin/regent-entrypoint
+RUN chmod 0755 /usr/local/bin/regent-entrypoint
+
+ENV LANG=en_US.UTF-8
+EXPOSE 22
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/regent-entrypoint"]
