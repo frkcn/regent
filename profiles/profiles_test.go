@@ -15,11 +15,11 @@ func ids(fs []Feature) []string {
 }
 
 func TestResolveAddsDependenciesFirstInStableOrder(t *testing.T) {
-	got, err := Resolve([]string{"gemini-cli", "claude-code", "codex"})
+	got, err := Resolve([]string{"pi", "claude-code", "codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"node", "claude-code", "codex", "gemini-cli"}
+	want := []string{"node", "claude-code", "codex", "pi"}
 	if !reflect.DeepEqual(ids(got), want) {
 		t.Fatalf("Resolve = %v, want %v", ids(got), want)
 	}
@@ -36,11 +36,11 @@ func TestResolveWithoutNodeAgents(t *testing.T) {
 }
 
 func TestParseList(t *testing.T) {
-	got, err := ParseList(" claude, gemini ,codex")
+	got, err := ParseList(" claude, agy ,codex")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"claude-code", "gemini-cli", "codex"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"claude-code", "antigravity", "codex"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ParseList = %v, want %v", got, want)
 	}
 	for _, s := range []string{"", "none"} {

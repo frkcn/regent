@@ -38,9 +38,9 @@ and [mise](https://mise.jdx.dev) for any language runtime.
 
 ## Agents
 
-`regent create` can install coding agents: Claude Code, Codex CLI, opencode, pi and Gemini CLI.
-The first time, it asks which ones you want, with the agents it finds on your Mac pre-selected, and can
-save your choice as the default.
+`regent create` can install coding agents: Claude Code, Codex CLI, opencode, pi and Antigravity CLI (`agy`).
+The first time, it shows a checklist (arrows to move, space to toggle, enter to confirm) with the agents it
+finds on your Mac pre-selected, and can save your choice as the default.
 
 ```sh
 ./bin/regent agents ls                       # what's available, what's on this Mac, your default

@@ -24,7 +24,7 @@ var Features = []Feature{
 	{ID: "codex", Name: "Codex CLI", Bins: []string{"codex"}, Needs: []string{"node"}, Version: "codex --version"},
 	{ID: "opencode", Name: "opencode", Bins: []string{"opencode"}, Version: "opencode --version"},
 	{ID: "pi", Name: "pi", Bins: []string{"pi"}, Needs: []string{"node"}, Version: "pi --version"},
-	{ID: "gemini-cli", Name: "Gemini CLI", Aliases: []string{"gemini"}, Bins: []string{"gemini"}, Needs: []string{"node"}, Version: "gemini --version"},
+	{ID: "antigravity", Name: "Antigravity CLI", Aliases: []string{"agy", "gemini", "gemini-cli"}, Bins: []string{"agy"}, Version: "agy --version"},
 	{ID: "node", Name: "Node.js (LTS, via mise)", Hidden: true, Version: "node --version"},
 }
 

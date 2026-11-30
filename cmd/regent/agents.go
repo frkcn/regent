@@ -1,13 +1,13 @@
 package main
 
 import (
-	"bufio"
+	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 
 	"github.com/frkcn/regent/internal/config"
@@ -20,7 +20,7 @@ func agentsCmd() *cobra.Command {
 		Use:   "agents",
 		Short: "List the agents regent can install, and set the default selection",
 		Long: `Agents are optional add-ons installed into an environment's image: Claude Code,
-Codex, opencode, pi, Gemini CLI. Each selection is built into an image once and reused.
+Codex, opencode, pi, Antigravity CLI. Each selection is built into an image once and reused.
 
 Regent never copies agent logins or API keys from your Mac. Log in inside the
 environment (claude, codex login, ...).`,
@@ -116,13 +116,7 @@ func chooseAgents(flag string, flagSet bool, envName string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if askYesNo("Use this selection for future environments?", true) {
-		cfg.Create.Agents = &ids
-		if err := cfg.Save(); err != nil {
-			return nil, err
-		}
-		fmt.Fprintf(os.Stderr, "Saved. Change it with: regent agents default\n")
-	}
+	step("agents: %s", profiles.Names(ids))
 	return ids, nil
 }
 
@@ -136,84 +130,54 @@ func interactive() bool {
 	return true
 }
 
-var stdin = bufio.NewReader(os.Stdin)
-
+// promptAgents shows a checklist: arrows (or j/k) move, space toggles, enter confirms.
 func promptAgents(envName string) ([]string, error) {
-	agents := profiles.Agents()
-	selected := make([]bool, len(agents))
-	for i, f := range agents {
-		selected[i] = profiles.IsDetected(f)
-	}
-	for {
-		fmt.Fprintf(os.Stderr, "\nAgents to install in %s (the ones found on this Mac are pre-selected):\n", envName)
-		for i, f := range agents {
-			mark, note := " ", ""
-			if selected[i] {
-				mark = "x"
-			}
-			if profiles.IsDetected(f) {
-				note = "  (on this Mac)"
-			}
-			fmt.Fprintf(os.Stderr, "  %d [%s] %s%s\n", i+1, mark, f.Name, note)
+	var options []huh.Option[string]
+	selected := []string{}
+	for _, f := range profiles.Agents() {
+		label := f.Name
+		if profiles.IsDetected(f) {
+			label += "  (on this Mac)"
+			selected = append(selected, f.ID)
 		}
-		fmt.Fprint(os.Stderr, "Toggle with numbers (e.g. \"2 4\"), a = all, n = none, Enter = continue: ")
-		line, err := stdin.ReadString('\n')
+		options = append(options, huh.NewOption(label, f.ID))
+	}
+	remember := true
+	form := huh.NewForm(
+		huh.NewGroup(
+			huh.NewMultiSelect[string]().
+				Title("Agents to install in "+envName).
+				Description("↑/↓ move · space toggle · ctrl+a all · enter confirm. Agents found on this Mac are pre-selected.").
+				Options(options...).
+				Value(&selected),
+			huh.NewConfirm().
+				Title("Use this selection for future environments?").
+				Description("Saved in "+config.Path()+"; change it later with: regent agents default").
+				Affirmative("Yes").
+				Negative("No, just this once").
+				Value(&remember),
+		),
+	).WithOutput(os.Stderr)
+	if err := form.Run(); err != nil {
+		if errors.Is(err, huh.ErrUserAborted) {
+			return nil, errors.New("cancelled")
+		}
+		return nil, err
+	}
+	if selected == nil {
+		selected = []string{}
+	}
+	if remember {
+		cfg, err := config.Load()
 		if err != nil {
-			return nil, fmt.Errorf("reading selection: %w", err)
+			return nil, err
 		}
-		line = strings.TrimSpace(line)
-		switch line {
-		case "":
-			var ids []string
-			for i, f := range agents {
-				if selected[i] {
-					ids = append(ids, f.ID)
-				}
-			}
-			if ids == nil {
-				ids = []string{}
-			}
-			return ids, nil
-		case "a", "all":
-			for i := range selected {
-				selected[i] = true
-			}
-			continue
-		case "n", "none":
-			for i := range selected {
-				selected[i] = false
-			}
-			continue
-		}
-		for _, tok := range strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == ',' }) {
-			n, err := strconv.Atoi(tok)
-			if err != nil || n < 1 || n > len(agents) {
-				fmt.Fprintf(os.Stderr, "  ignoring %q\n", tok)
-				continue
-			}
-			selected[n-1] = !selected[n-1]
+		cfg.Create.Agents = &selected
+		if err := cfg.Save(); err != nil {
+			return nil, err
 		}
 	}
-}
-
-func askYesNo(q string, def bool) bool {
-	hint := "[Y/n]"
-	if !def {
-		hint = "[y/N]"
-	}
-	fmt.Fprintf(os.Stderr, "%s %s ", q, hint)
-	line, err := stdin.ReadString('\n')
-	if err != nil {
-		return def
-	}
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "":
-		return def
-	case "y", "yes":
-		return true
-	default:
-		return false
-	}
+	return selected, nil
 }
 
 // agentVersions reports the installed version of each agent in a running environment.
@@ -231,7 +195,7 @@ func agentVersions(cmd *cobra.Command, env *state.Env) {
 			warn("%s: %v", f.Name, err)
 			continue
 		}
-		fmt.Printf("  %-12s %s\n", f.Name, firstLine(out))
+		fmt.Printf("  %-16s %s\n", f.Name, firstLine(out))
 	}
 }
 
