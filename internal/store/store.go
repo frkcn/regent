@@ -14,19 +14,20 @@ import (
 
 // Env is one regent environment.
 type Env struct {
-	Name       string    `json:"name"`
-	Container  string    `json:"container,omitempty"` // backend machine name; default regent-<name>
-	Profile    string    `json:"profile"`
-	Backend    string    `json:"backend"`
-	Image      string    `json:"image"`
-	CPUs       int       `json:"cpus"`
-	Memory     string    `json:"memory"`
-	DNS        string    `json:"dns"`
-	Mounts     []string  `json:"mounts,omitempty"`
-	Agents     []string  `json:"agents"`
-	Tailscale  bool      `json:"tailscale"`
-	TailnetURL string    `json:"tailnet_url,omitempty"`
-	Created    time.Time `json:"created"`
+	Name        string    `json:"name"`
+	Container   string    `json:"container,omitempty"` // backend machine name; default regent-<name>
+	Profile     string    `json:"profile"`
+	Backend     string    `json:"backend"`
+	Image       string    `json:"image"`
+	CPUs        int       `json:"cpus"`
+	Memory      string    `json:"memory"`
+	DNS         string    `json:"dns"`
+	Mounts      []string  `json:"mounts,omitempty"`
+	Agents      []string  `json:"agents"`
+	Tailscale   bool      `json:"tailscale"`
+	TailnetURL  string    `json:"tailnet_url,omitempty"`
+	TailnetName string    `json:"tailnet_name,omitempty"` // device FQDN, known once joined
+	Created     time.Time `json:"created"`
 }
 
 var nameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$`)

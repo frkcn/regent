@@ -15,22 +15,23 @@ Let agents install and run anything inside them, and keep your Mac clean.
 
 - An Apple silicon Mac, with `brew install container` then `container system start`
 - [Rex](https://www.superlogical.com/rex)
-- A Tailscale tailnet with MagicDNS and HTTPS certificates, Tailscale on the Mac, and a reusable auth key
-  tagged `tag:regent` (see [Tailscale setup](docs/PLAN.md#tailscale-default---no-tailscale-or-tailscale--false-in-config-to-skip)).
-  Or use `--no-tailscale`.
+- A Tailscale tailnet with MagicDNS and HTTPS certificates, Tailscale on the Mac, and either an
+  OAuth client (recommended: one-time keys per environment, devices deleted on `rm`) or a reusable
+  auth key, tagged `tag:regent`. Credentials are stored as references (1Password, Keychain, file)
+  in `~/.config/regent/config.toml`; see `regent tailnet --help`. Or use `--no-tailscale`.
 
 ## Use
 
 ```sh
 go build -o bin/regent ./cmd/regent
 
-export REGENT_TS_AUTHKEY_REF='op://Vault/Item/field'   # or REGENT_TS_AUTHKEY_FILE, or the Keychain
 ./bin/regent doctor
 ./bin/regent create dev                    # --cpus 4 --memory 8G --mount ~/code/app[:ro] --no-tailscale
 ./bin/regent ls
 ./bin/regent ssh dev                       # or: rex -S dev ls, or add the tailnet URL in Rex.app
 ./bin/regent stop dev && ./bin/regent start dev
 ./bin/regent rm dev                        # asks you to type the name; --yes for scripts
+./bin/regent tailnet prune                 # delete leftover tag:regent devices
 ./bin/regent                               # dashboard: every environment, enter opens a shell
 ```
 

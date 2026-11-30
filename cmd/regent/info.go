@@ -14,6 +14,7 @@ import (
 	"github.com/frkcn/regent/internal/env"
 	"github.com/frkcn/regent/internal/run"
 	"github.com/frkcn/regent/internal/sshconf"
+	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/internal/vm/applecontainer"
@@ -99,9 +100,21 @@ func (a *app) doctorCmd() *cobra.Command {
 			add("Required", true, run.Has("rex"), "rex CLI installed", "install Rex from https://www.superlogical.com/rex")
 			add("Required", true, run.Has("ssh") && run.Has("ssh-keygen"), "ssh and ssh-keygen available", "install OpenSSH")
 			add("Required", false, sshconf.Files{}.HasInclude(), "~/.ssh/config includes regent's host entries", "added automatically by the first regent create")
-			if src, ok := tailnet.Find(ctx); ok {
-				add("Tailscale", false, true, "auth key from "+src.String(), "")
-				if src.Kind == "1password" {
+			d := a.deps()
+			if d.Devices != nil {
+				orphans, err := env.Orphans(ctx, d)
+				add("Tailscale", false, err == nil, "OAuth client works (one-time keys, device cleanup)", "check the [tailscale] references in "+store.ConfigPath())
+				if err == nil {
+					add("Tailscale", false, len(orphans) == 0, fmt.Sprintf("%d leftover tag:regent device(s)", len(orphans)), "regent tailnet prune")
+				}
+			} else if src, ok := tailnet.Find(ctx); ok || a.tailscaleConfig().AuthKey != "" {
+				label := "reusable auth key"
+				if ok {
+					label += " from " + src.String()
+				}
+				add("Tailscale", false, true, label, "")
+				add("Tailscale", false, false, "no OAuth client: removed environments leave devices behind", "regent tailnet --help")
+				if ok && src.Kind == "1password" {
 					add("Tailscale", false, opWorks(ctx, r), "1Password CLI can reach the 1Password app",
 						"turn on 1Password › Settings › Developer › Integrate with 1Password CLI, let your terminal app access 1Password's data (Privacy & Security), and set OP_ACCOUNT if you have several accounts")
 				}

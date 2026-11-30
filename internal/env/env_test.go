@@ -14,6 +14,7 @@ import (
 
 	"github.com/frkcn/regent/internal/progress"
 	"github.com/frkcn/regent/internal/store"
+	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/vm/fake"
 )
 
@@ -449,5 +450,55 @@ func TestAwaitHTTPSAfterRemoveDoesNothing(t *testing.T) {
 	}
 	if _, ok := r.rex.hosts["dev"]; ok {
 		t.Error("Rex host re-added after rm")
+	}
+}
+
+type fakeDevices struct{ devs []tailnet.Device }
+
+func (f *fakeDevices) Devices(context.Context) ([]tailnet.Device, error) { return f.devs, nil }
+func (f *fakeDevices) DeleteDevice(_ context.Context, id string) error {
+	for i, d := range f.devs {
+		if d.ID == id {
+			f.devs = append(f.devs[:i], f.devs[i+1:]...)
+			return nil
+		}
+	}
+	return errors.New("not found")
+}
+
+func TestRemoveDeletesOnlyItsTaggedDevice(t *testing.T) {
+	r := newRig(t)
+	r.key = keyText("k")
+	devs := &fakeDevices{devs: []tailnet.Device{
+		{ID: "1", Name: "regent-dev.tail1234.ts.net", Hostname: "regent-dev", Tags: []string{"tag:regent"}},
+		{ID: "2", Name: "regent-dev-1.tail1234.ts.net", Hostname: "regent-dev", Tags: []string{"tag:regent"}}, // an older leftover
+		{ID: "3", Name: "mac.tail1234.ts.net", Hostname: "regent-dev"},                                        // untagged: never touched
+	}}
+	r.deps.Devices = devs
+	o := opts("dev")
+	o.Tailscale = true
+	ctx := context.Background()
+	if _, err := Create(ctx, r.deps, o, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := store.Load("dev"); e.TailnetName != "regent-dev.tail1234.ts.net" {
+		t.Fatalf("TailnetName = %q", e.TailnetName)
+	}
+
+	orph, err := Orphans(ctx, r.deps)
+	if err != nil || len(orph) != 1 || orph[0].ID != "2" {
+		t.Fatalf("orphans = %+v, %v; want only the -1 leftover", orph, err)
+	}
+
+	out, err := Remove(ctx, r.deps, "dev", progress.Nop{})
+	if err != nil || !out.DeviceDeleted {
+		t.Fatalf("remove: %+v, %v", out, err)
+	}
+	var left []string
+	for _, d := range devs.devs {
+		left = append(left, d.ID)
+	}
+	if !reflect.DeepEqual(left, []string{"2", "3"}) {
+		t.Errorf("devices left = %v, want [2 3]: only the environment's own device goes", left)
 	}
 }

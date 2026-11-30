@@ -47,13 +47,20 @@ type KeySource interface {
 	Open(ctx context.Context) (io.ReadCloser, error)
 }
 
+// Devices is the tailnet's device list, through the Tailscale API (optional).
+type Devices interface {
+	Devices(ctx context.Context) ([]tailnet.Device, error)
+	DeleteDevice(ctx context.Context, id string) error
+}
+
 // Deps are env's collaborators.
 type Deps struct {
 	VM       vm.Backend
 	Rex      Registry
 	SSH      SSH
 	FindKey  func(ctx context.Context) (KeySource, bool)
-	CacheDir string // image build contexts and logs
+	Devices  Devices // nil without an OAuth client: devices can't be deleted
+	CacheDir string  // image build contexts and logs
 }
 
 // Kind classifies errors so callers can explain them.
@@ -393,6 +400,10 @@ func joinTailnet(ctx context.Context, g guest.Guest, e *store.Env, keyBytes []by
 	}
 	if g.Enrolled(ctx) {
 		join.Done("already joined")
+		if st, err := g.Status(ctx); err == nil && st != nil && st.DNSName != "" && e.TailnetName != st.DNSName {
+			e.TailnetName = st.DNSName
+			_ = e.Save()
+		}
 	} else {
 		if keyBytes == nil {
 			if key == nil {
@@ -417,6 +428,13 @@ func joinTailnet(ctx context.Context, g guest.Guest, e *store.Env, keyBytes []by
 		if err := g.WaitOnline(ctx, 60*time.Second); err != nil {
 			join.Fail("")
 			return &Error{Op: "join tailnet", Env: e.Name, Kind: Enroll, Err: err}
+		}
+		if st, err := g.Status(ctx); err == nil && st != nil && st.DNSName != "" {
+			e.TailnetName = st.DNSName
+			if err := e.Save(); err != nil {
+				join.Fail("")
+				return err
+			}
 		}
 		join.Detail("restarting Rex in the guest")
 		if err := g.RestartRex(ctx); err != nil {
@@ -578,8 +596,70 @@ func Stop(ctx context.Context, d Deps, name string, rep progress.Reporter) error
 
 // Removed reports what Remove did.
 type Removed struct {
-	Env       *store.Env
-	LoggedOut bool // the tailnet node was signed out (its device stays listed)
+	Env           *store.Env
+	LoggedOut     bool // signed out without an OAuth client (the device stays listed)
+	DeviceDeleted bool // removed from the tailnet through the API
+}
+
+// deviceOf finds an environment's tailnet device: by its recorded name, else by host
+// name. Only devices carrying regent's tag qualify, so nothing else can ever match.
+func deviceOf(ctx context.Context, api Devices, e *store.Env) (*tailnet.Device, error) {
+	devs, err := api.Devices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, dv := range devs {
+		if !hasAll(dv, Tags) {
+			continue
+		}
+		if (e.TailnetName != "" && dv.Name == e.TailnetName) || (e.TailnetName == "" && dv.Hostname == e.ContainerName()) {
+			return &dv, nil
+		}
+	}
+	return nil, nil
+}
+
+func hasAll(d tailnet.Device, tags []string) bool {
+	for _, t := range tags {
+		if !d.HasTag(t) {
+			return false
+		}
+	}
+	return true
+}
+
+// Orphans returns tailnet devices with regent's tag that belong to no environment regent
+// knows: leftovers of environments removed without the API, or of failed creates.
+func Orphans(ctx context.Context, d Deps) ([]tailnet.Device, error) {
+	if d.Devices == nil {
+		return nil, errors.New("no Tailscale OAuth client configured")
+	}
+	envs, err := store.List()
+	if err != nil {
+		return nil, err
+	}
+	names, hosts := map[string]bool{}, map[string]bool{}
+	for _, e := range envs {
+		// A recreated environment's old device keeps the host name but gets a -1 name, so
+		// match by host name only while the device name isn't known yet.
+		if e.TailnetName != "" {
+			names[e.TailnetName] = true
+		} else {
+			hosts[e.ContainerName()] = true
+		}
+	}
+	devs, err := d.Devices.Devices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []tailnet.Device
+	for _, dv := range devs {
+		if !hasAll(dv, Tags) || names[dv.Name] || hosts[dv.Hostname] {
+			continue
+		}
+		out = append(out, dv)
+	}
+	return out, nil
 }
 
 // Remove deletes an environment's machine, Rex host, ssh entry, keys and state.
@@ -590,7 +670,25 @@ func Remove(ctx context.Context, d Deps, name string, rep progress.Reporter) (*R
 	}
 	out := &Removed{Env: e}
 	info, exists, _ := d.VM.Inspect(ctx, e.ContainerName())
-	if e.Tailscale {
+	if e.Tailscale && d.Devices != nil {
+		st := rep.Step("Delete tailnet device")
+		st.Start()
+		dev, err := deviceOf(ctx, d.Devices, e)
+		switch {
+		case err != nil:
+			st.Fail(err.Error())
+		case dev == nil:
+			st.Skip("not in the tailnet")
+			out.DeviceDeleted = true
+		default:
+			if err := d.Devices.DeleteDevice(ctx, dev.ID); err != nil {
+				st.Fail(err.Error())
+			} else {
+				out.DeviceDeleted = true
+				st.Done(dev.Name)
+			}
+		}
+	} else if e.Tailscale {
 		st := rep.Step("Sign out of the tailnet")
 		st.Start()
 		g := guest.Guest{VM: d.VM, Name: e.ContainerName()}

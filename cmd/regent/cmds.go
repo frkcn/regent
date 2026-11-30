@@ -170,14 +170,15 @@ func (a *app) rmCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if out.Env.Tailscale {
-				// Logging out expires the node key but leaves the device listed; deleting it
-				// needs the Tailscale API (planned: OAuth client).
+			if out.Env.Tailscale && !out.DeviceDeleted {
+				// Without the API, signing out expires the node key but leaves the device listed.
 				msg := fmt.Sprintf("The tailnet device %s is still listed", out.Env.ContainerName())
-				if !out.LoggedOut {
-					msg = fmt.Sprintf("Couldn't sign %s out of the tailnet", out.Env.ContainerName())
+				fix := "delete it at https://login.tailscale.com/admin/machines, or set up an OAuth client so regent can (see regent tailnet --help)"
+				if a.tailscaleConfig().OAuthClientID != "" {
+					msg = fmt.Sprintf("Couldn't delete the tailnet device %s", out.Env.ContainerName())
+					fix = "regent tailnet prune, or delete it at https://login.tailscale.com/admin/machines"
 				}
-				ui.Callout(ui.Warning, msg, "delete it at https://login.tailscale.com/admin/machines, or a new "+name+" gets a -1 suffix")
+				ui.Callout(ui.Warning, msg, fix)
 			}
 			if out.Env.TailnetURL != "" {
 				ui.Callout(ui.Info, "If you added "+out.Env.TailnetURL+" in Rex.app, remove that host there too.", "")

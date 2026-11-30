@@ -21,6 +21,8 @@ import (
 	"github.com/frkcn/regent/internal/rexhost"
 	"github.com/frkcn/regent/internal/run"
 	"github.com/frkcn/regent/internal/sshconf"
+	"github.com/frkcn/regent/internal/store"
+	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/tui"
 	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/internal/vm/applecontainer"
@@ -43,13 +45,51 @@ func (a *app) deps() env.Deps {
 	if err != nil {
 		cache = os.TempDir()
 	}
-	return env.Deps{
+	d := env.Deps{
 		VM:       applecontainer.Backend{R: r},
 		Rex:      rexhost.CLI{R: r},
 		SSH:      sshconf.Manager{R: r},
-		FindKey:  env.FindKey,
 		CacheDir: filepath.Join(cache, "regent", "build"),
 	}
+	ts := a.tailscaleConfig()
+	if ts.OAuthClientID != "" && ts.OAuthClientSecret != "" {
+		api := &tailnet.API{Credentials: tailnet.RefCredentials(ts.OAuthClientID, ts.OAuthClientSecret)}
+		d.Devices = api
+		d.FindKey = func(context.Context) (env.KeySource, bool) {
+			return tailnet.MintedKey{API: api, Tags: env.Tags, Description: "regent"}, true
+		}
+	} else {
+		d.FindKey = func(ctx context.Context) (env.KeySource, bool) {
+			if ts.AuthKey != "" {
+				return tailnet.RefKey(ts.AuthKey), true
+			}
+			return env.FindKey(ctx)
+		}
+	}
+	return d
+}
+
+// tailscaleConfig is the [tailscale] section of config.toml, overridden by
+// REGENT_TS_OAUTH_CLIENT_ID, REGENT_TS_OAUTH_CLIENT_SECRET and REGENT_TS_AUTHKEY_REF.
+func (a *app) tailscaleConfig() store.Tailscale {
+	cfg, err := store.LoadConfig()
+	if err != nil {
+		cfg = &store.Config{}
+	}
+	ts := cfg.Tailscale
+	if ts.OPAccount != "" {
+		tailnet.OPAccount = ts.OPAccount
+	}
+	for env, dst := range map[string]*string{
+		"REGENT_TS_OAUTH_CLIENT_ID":     &ts.OAuthClientID,
+		"REGENT_TS_OAUTH_CLIENT_SECRET": &ts.OAuthClientSecret,
+		"REGENT_TS_AUTHKEY_REF":         &ts.AuthKey,
+	} {
+		if v := os.Getenv(env); v != "" {
+			*dst = v
+		}
+	}
+	return ts
 }
 
 // progress starts the terminal display: every step (design option A) or one live line
@@ -91,7 +131,7 @@ func main() {
 	root.PersistentFlags().BoolVarP(&a.verbose, "verbose", "v", false, "print every command regent runs")
 	root.PersistentFlags().BoolVarP(&a.quiet, "quiet", "q", false, "one live line instead of every step")
 	root.AddCommand(a.createCmd(), a.startCmd(), a.stopCmd(), a.rmCmd(), a.lsCmd(), a.sshCmd(),
-		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd())
+		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd(), a.tailnetCmd())
 
 	err := root.ExecuteContext(ctx)
 	if a.trace != nil {

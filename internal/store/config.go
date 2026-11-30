@@ -10,7 +10,21 @@ import (
 
 // Config is the user's regent configuration.
 type Config struct {
-	Create Create `toml:"create"`
+	Create    Create    `toml:"create"`
+	Tailscale Tailscale `toml:"tailscale"`
+}
+
+// Tailscale holds secret references (op://..., keychain:SERVICE/ACCOUNT, file:..., env:...)
+// for the tailnet credentials. Regent stores references, never the secrets.
+type Tailscale struct {
+	// OAuth client with devices:core and auth_keys write scopes for tag:regent. When set,
+	// regent creates a one-time key per environment and deletes devices on rm.
+	OAuthClientID     string `toml:"oauth_client_id,omitempty"`
+	OAuthClientSecret string `toml:"oauth_client_secret,omitempty"`
+	// AuthKey is a reusable tag:regent auth key, used when no OAuth client is set.
+	AuthKey string `toml:"auth_key,omitempty"`
+	// OPAccount picks the 1Password account for op:// references, e.g. my.1password.com.
+	OPAccount string `toml:"op_account,omitempty"`
 }
 
 // Create holds defaults for regent create.
