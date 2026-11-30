@@ -28,7 +28,7 @@ func main() {
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().BoolVarP(&execx.Verbose, "verbose", "v", false, "print every command regent runs")
-	root.AddCommand(createCmd(), startCmd(), stopCmd(), rmCmd(), lsCmd(), sshCmd(), doctorCmd())
+	root.AddCommand(createCmd(), startCmd(), stopCmd(), rmCmd(), lsCmd(), sshCmd(), agentsCmd(), doctorCmd())
 
 	if err := root.ExecuteContext(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)

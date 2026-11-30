@@ -22,6 +22,7 @@ type Env struct {
 	Memory     string    `json:"memory"`
 	DNS        string    `json:"dns"`
 	Mounts     []string  `json:"mounts,omitempty"`
+	Agents     []string  `json:"agents"`
 	Tailscale  bool      `json:"tailscale"`
 	TailnetURL string    `json:"tailnet_url,omitempty"`
 	Created    time.Time `json:"created"`

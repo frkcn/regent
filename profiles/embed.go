@@ -1,4 +1,5 @@
-// Package profiles embeds the environment profiles (build contexts) shipped with regent.
+// Package profiles embeds the environment profiles (build contexts) shipped with regent,
+// and the optional add-ons (agents) that can be layered onto them.
 package profiles
 
 import (
@@ -8,8 +9,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 //go:embed linux
@@ -34,51 +37,96 @@ func Get(name string) (Profile, error) {
 	return p, nil
 }
 
-// Hash returns a short content hash of the profile's files, used as the image tag so a
-// changed profile is rebuilt automatically.
-func (p Profile) Hash() (string, error) {
-	h := sha256.New()
+const featureMarker = "# @regent-features"
+
+// baseFiles are the profile's files other than add-on scripts, sorted.
+func (p Profile) baseFiles() ([]string, error) {
 	var paths []string
-	err := fs.WalkDir(files, p.Name, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			paths = append(paths, path)
+	err := fs.WalkDir(files, p.Name, func(fp string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		return err
+		if d.IsDir() && d.Name() == "features" {
+			return fs.SkipDir
+		}
+		if !d.IsDir() {
+			paths = append(paths, fp)
+		}
+		return nil
 	})
+	sort.Strings(paths)
+	return paths, err
+}
+
+func featurePath(p Profile, id string) string { return path.Join(p.Name, "features", id+".sh") }
+
+// Image returns the image reference for the profile with the given add-ons (already
+// resolved, see Resolve). The tag is a hash of every file that goes into the image, so a
+// changed profile or add-on set gets its own image and identical ones are reused.
+func (p Profile) Image(features []Feature) (string, error) {
+	base, err := p.baseFiles()
 	if err != nil {
 		return "", err
 	}
-	sort.Strings(paths)
-	for _, path := range paths {
-		b, err := files.ReadFile(path)
+	all := base
+	for _, f := range features {
+		all = append(all, featurePath(p, f.ID))
+	}
+	h := sha256.New()
+	for _, fp := range all {
+		b, err := files.ReadFile(fp)
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(h, "%s\x00%d\x00", path, len(b))
+		fmt.Fprintf(h, "%s\x00%d\x00", fp, len(b))
 		h.Write(b)
 	}
-	return hex.EncodeToString(h.Sum(nil))[:12], nil
+	return fmt.Sprintf("regent/%s:%s", p.Name, hex.EncodeToString(h.Sum(nil))[:12]), nil
 }
 
-// Extract writes the profile's files to dir, which becomes the build context.
-func (p Profile) Extract(dir string) error {
-	return fs.WalkDir(files, p.Name, func(path string, d fs.DirEntry, err error) error {
+// Extract writes a build context for the profile with the given add-ons to dir: the base
+// files, the add-on scripts, and a Containerfile with one layer per add-on.
+func (p Profile) Extract(dir string, features []Feature) error {
+	base, err := p.baseFiles()
+	if err != nil {
+		return err
+	}
+	write := func(fp string) error {
+		b, err := files.ReadFile(fp)
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(p.Name, path)
-		dst := filepath.Join(dir, rel)
-		if d.IsDir() {
-			return os.MkdirAll(dst, 0o755)
-		}
-		b, err := files.ReadFile(path)
-		if err != nil {
+		rel := strings.TrimPrefix(fp, p.Name+"/")
+		dst := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}
 		mode := os.FileMode(0o644)
-		if filepath.Ext(path) == ".sh" {
+		if strings.HasSuffix(fp, ".sh") {
 			mode = 0o755
 		}
+		if rel == "Containerfile" {
+			b = []byte(withFeatures(string(b), features))
+		}
 		return os.WriteFile(dst, b, mode)
-	})
+	}
+	for _, fp := range base {
+		if err := write(fp); err != nil {
+			return err
+		}
+	}
+	for _, f := range features {
+		if err := write(featurePath(p, f.ID)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func withFeatures(containerfile string, features []Feature) string {
+	var b strings.Builder
+	for _, f := range features {
+		fmt.Fprintf(&b, "\n# add-on: %s\nCOPY features/%s.sh /opt/regent/features/%s.sh\nUSER regent\nRUN bash -l /opt/regent/features/%s.sh\nUSER root\n", f.Name, f.ID, f.ID, f.ID)
+	}
+	return strings.Replace(containerfile, featureMarker, featureMarker+"\n"+b.String(), 1)
 }

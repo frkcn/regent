@@ -33,7 +33,26 @@ export REGENT_TS_AUTHKEY_REF='op://Vault/Item/field'   # or REGENT_TS_AUTHKEY_FI
 ./bin/regent rm dev
 ```
 
-Inside, you are `regent` with passwordless sudo.
+Inside, you are `regent` with passwordless sudo. The image has git, build tools, Python, ripgrep, jq,
+and [mise](https://mise.jdx.dev) for any language runtime.
+
+## Agents
+
+`regent create` can install coding agents: Claude Code, Codex CLI, opencode, pi and Gemini CLI.
+The first time, it asks which ones you want, with the agents it finds on your Mac pre-selected, and can
+save your choice as the default.
+
+```sh
+./bin/regent agents ls                       # what's available, what's on this Mac, your default
+./bin/regent agents default claude,codex     # or: detected, none
+./bin/regent create dev --agents opencode    # override for one environment
+```
+
+Each selection is built into an image once (a few minutes) and reused, so the next `create` with the
+same agents starts in seconds. Regent never copies agent logins or API keys from your Mac. Log in inside
+the environment (`claude`, `codex login`, …).
+
+Adding an agent takes one script in `profiles/linux/features/` and one entry in `profiles/features.go`.
 
 ## License
 

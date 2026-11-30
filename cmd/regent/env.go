@@ -30,6 +30,7 @@ func createCmd() *cobra.Command {
 		dns         string
 		mounts      []string
 		noTailscale bool
+		agents      string
 	)
 	cmd := &cobra.Command{
 		Use:   "create NAME",
@@ -69,14 +70,22 @@ func createCmd() *cobra.Command {
 				return err
 			}
 
-			image, err := ensureImage(ctx, prof, dns)
+			agentIDs, err := chooseAgents(agents, cmd.Flags().Changed("agents"), name)
+			if err != nil {
+				return err
+			}
+			features, err := profiles.Resolve(agentIDs)
+			if err != nil {
+				return err
+			}
+			image, err := ensureImage(ctx, prof, features, dns)
 			if err != nil {
 				return err
 			}
 
 			env := &state.Env{
 				Name: name, Profile: prof.Name, Backend: prof.Backend, Image: image,
-				CPUs: cpus, Memory: memory, DNS: dns, Mounts: mounts,
+				CPUs: cpus, Memory: memory, DNS: dns, Mounts: mounts, Agents: agentIDs,
 				Tailscale: !noTailscale, Created: time.Now().UTC(),
 			}
 			pub, err := sshx.Keygen(ctx, name)
@@ -106,7 +115,14 @@ func createCmd() *cobra.Command {
 				return err
 			}
 			step("started in %s", time.Since(t0).Round(100*time.Millisecond))
-			return connect(ctx, env, key, 5*time.Minute)
+			if err := connect(ctx, env, key, 5*time.Minute); err != nil {
+				return err
+			}
+			if len(agentIDs) > 0 {
+				fmt.Println("\nAgents (log in to each inside the environment; regent never copies logins from your Mac):")
+				agentVersions(cmd, env)
+			}
+			return nil
 		},
 	}
 	f := cmd.Flags()
@@ -116,6 +132,7 @@ func createCmd() *cobra.Command {
 	f.StringVar(&dns, "dns", "1.1.1.1", "DNS server for the guest and image builds")
 	f.StringArrayVar(&mounts, "mount", nil, "share a host directory: PATH[:GUEST_PATH][:ro] (agents can change a writable mount's files)")
 	f.BoolVar(&noTailscale, "no-tailscale", false, "don't join the tailnet; reach the environment over ssh only")
+	f.StringVar(&agents, "agents", "", "agents to install: IDs separated by commas, \"detected\" (those on this Mac) or \"none\"; default: your saved default, else ask (see regent agents ls)")
 	return cmd
 }
 
@@ -355,15 +372,15 @@ func expandHome(p string) string {
 }
 
 // ensureImage builds the profile's image unless an image for its current content exists.
-func ensureImage(ctx context.Context, prof profiles.Profile, dns string) (string, error) {
-	hash, err := prof.Hash()
+func ensureImage(ctx context.Context, prof profiles.Profile, features []profiles.Feature, dns string) (string, error) {
+	image, err := prof.Image(features)
 	if err != nil {
 		return "", err
 	}
-	image := fmt.Sprintf("regent/%s:%s", prof.Name, hash)
 	if container.ImageExists(ctx, image) {
 		return image, nil
 	}
+	_, hash, _ := strings.Cut(image, ":")
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
@@ -372,12 +389,27 @@ func ensureImage(ctx context.Context, prof profiles.Profile, dns string) (string
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err
 	}
-	if err := prof.Extract(dir); err != nil {
+	if err := prof.Extract(dir, features); err != nil {
 		return "", err
 	}
-	step("building image %s (first time takes a minute)", image)
+	var names []string
+	for _, f := range features {
+		names = append(names, f.Name)
+	}
+	if len(names) == 0 {
+		names = []string{"no add-ons"}
+	}
+	step("building image %s with %s (once per selection; a few minutes)", image, strings.Join(names, ", "))
 	if err := container.Build(ctx, dir, image, dns); err != nil {
 		return "", err
 	}
 	return image, nil
 }
+
+// sshExecLogin runs a command in a login shell in the environment, so PATH includes
+// user-installed tools and mise shims (as in a Rex session).
+func sshExecLogin(ctx context.Context, name, command string) (string, error) {
+	return sshx.Exec(ctx, name, nil, "bash -lc "+shellQuote(command))
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

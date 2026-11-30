@@ -35,7 +35,7 @@ func lsCmd() *cobra.Command {
 				return nil
 			}
 			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "NAME\tSTATE\tIP\tTAILNET\tPROFILE\tCPUS\tMEMORY")
+			fmt.Fprintln(tw, "NAME\tSTATE\tIP\tTAILNET\tAGENTS\tCPUS\tMEMORY")
 			for _, e := range envs {
 				st, ip := "missing", "-"
 				if info, ok, _ := container.Inspect(cmd.Context(), e.ContainerName()); ok {
@@ -51,7 +51,11 @@ func lsCmd() *cobra.Command {
 						ts = "pending"
 					}
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\n", e.Name, st, ip, ts, e.Profile, e.CPUs, e.Memory)
+				ag := strings.Join(e.Agents, ",")
+				if ag == "" {
+					ag = "-"
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\n", e.Name, st, ip, ts, ag, e.CPUs, e.Memory)
 			}
 			return tw.Flush()
 		},
