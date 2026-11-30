@@ -2,9 +2,13 @@
 package container
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -30,6 +34,51 @@ func Build(ctx context.Context, dir, tag, dns string) error {
 		args = append(args, "--dns", dns)
 	}
 	return execx.Run(ctx, bin, append(args, dir)...)
+}
+
+// BuildStream builds an image with plain progress output, calling onLine for every output
+// line and writing the whole log to logPath.
+func BuildStream(ctx context.Context, dir, tag, dns, logPath string, onLine func(string)) error {
+	args := []string{"build", "--progress", "plain", "-t", tag}
+	if dns != "" {
+		args = append(args, "--dns", dns)
+	}
+	args = append(args, dir)
+	if execx.Verbose {
+		fmt.Fprintf(os.Stderr, "+ %s %s\n", bin, strings.Join(args, " "))
+	}
+	logf, err := os.Create(logPath)
+	if err != nil {
+		return err
+	}
+	defer logf.Close()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	pr, pw := io.Pipe()
+	cmd.Stdout, cmd.Stderr = pw, pw
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	scanDone := make(chan struct{})
+	go func() {
+		defer close(scanDone)
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		for sc.Scan() {
+			line := sc.Text()
+			fmt.Fprintln(logf, line)
+			if onLine != nil {
+				onLine(line)
+			}
+		}
+		_, _ = io.Copy(io.Discard, pr)
+	}()
+	err = cmd.Wait()
+	pw.Close()
+	<-scanDone
+	if err != nil {
+		return fmt.Errorf("image build failed (%w); full log: %s", err, logPath)
+	}
+	return nil
 }
 
 // RunOptions describes a new container.

@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/frkcn/regent/internal/execx"
 )
@@ -36,10 +37,20 @@ func main() {
 	}
 }
 
+var colorStderr = term.IsTerminal(int(os.Stderr.Fd())) && os.Getenv("NO_COLOR") == ""
+
 func step(format string, a ...any) {
-	fmt.Fprintf(os.Stderr, "\033[1m==>\033[0m "+format+"\n", a...)
+	prefix := "==> "
+	if colorStderr {
+		prefix = "\033[1m==>\033[0m "
+	}
+	fmt.Fprintf(os.Stderr, prefix+format+"\n", a...)
 }
 
 func warn(format string, a ...any) {
-	fmt.Fprintf(os.Stderr, "\033[33mwarning:\033[0m "+format+"\n", a...)
+	prefix := "warning: "
+	if colorStderr {
+		prefix = "\033[33mwarning:\033[0m "
+	}
+	fmt.Fprintf(os.Stderr, prefix+format+"\n", a...)
 }

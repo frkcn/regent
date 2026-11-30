@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/frkcn/regent/internal/config"
 	"github.com/frkcn/regent/internal/state"
+	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/profiles"
 )
 
@@ -180,23 +182,34 @@ func promptAgents(envName string) ([]string, error) {
 	return selected, nil
 }
 
-// agentVersions reports the installed version of each agent in a running environment.
-func agentVersions(cmd *cobra.Command, env *state.Env) {
+// checkAgents runs each installed agent's version command in the environment, as one
+// progress task, and returns (name, version) pairs.
+func checkAgents(ctx context.Context, p *ui.Progress, env *state.Env) [][2]string {
 	feats, err := profiles.Resolve(env.Agents)
-	if err != nil {
-		return
+	if err != nil || len(env.Agents) == 0 {
+		return nil
 	}
+	t := p.Add("Check agents").Start()
+	var out [][2]string
+	bad := 0
 	for _, f := range feats {
 		if f.Hidden {
 			continue
 		}
-		out, err := sshExecLogin(cmd.Context(), env.Name, f.Version)
+		t.Detail(f.Name)
+		v, err := sshExecLogin(ctx, env.Name, f.Version)
 		if err != nil {
-			warn("%s: %v", f.Name, err)
-			continue
+			bad++
+			v = "not working: " + firstLine(err.Error())
 		}
-		fmt.Printf("  %-16s %s\n", f.Name, firstLine(out))
+		out = append(out, [2]string{f.Name, firstLine(v)})
 	}
+	if bad > 0 {
+		t.Fail(fmt.Sprintf("%d not working", bad))
+	} else {
+		t.Done(fmt.Sprintf("%d ready", len(out)))
+	}
+	return out
 }
 
 func firstLine(s string) string {

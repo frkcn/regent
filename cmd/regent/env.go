@@ -16,6 +16,7 @@ import (
 	"github.com/frkcn/regent/internal/rex"
 	"github.com/frkcn/regent/internal/sshx"
 	"github.com/frkcn/regent/internal/state"
+	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/profiles"
 )
 
@@ -78,7 +79,9 @@ func createCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			image, err := ensureImage(ctx, prof, features, dns)
+			p := ui.New()
+			defer p.Stop()
+			image, err := ensureImage(ctx, p, prof, features, dns)
 			if err != nil {
 				return err
 			}
@@ -97,8 +100,7 @@ func createCmd() *cobra.Command {
 			}
 			sshx.ResetKnownHost(name)
 
-			step("starting %s (%s, %d CPUs, %s)", env.ContainerName(), image, cpus, memory)
-			t0 := time.Now()
+			t := p.Add(fmt.Sprintf("Start %s (%d CPUs, %s)", env.ContainerName(), cpus, memory)).Start()
 			err = container.Run(ctx, container.RunOptions{
 				Name: env.ContainerName(), Image: image, CPUs: cpus, Memory: memory, DNS: dns,
 				// The default MTU (1280) is below what Tailscale's WireGuard packets need (1360).
@@ -112,15 +114,22 @@ func createCmd() *cobra.Command {
 				Volumes: volumes,
 			})
 			if err != nil {
+				t.Fail("")
 				return err
 			}
-			step("started in %s", time.Since(t0).Round(100*time.Millisecond))
-			if err := connect(ctx, env, key, 5*time.Minute); err != nil {
+			t.Done("")
+			res, err := connect(ctx, p, env, key, 5*time.Minute)
+			if err != nil {
 				return err
 			}
-			if len(agentIDs) > 0 {
+			versions := checkAgents(ctx, p, env)
+			p.Stop()
+			res.print(env)
+			if len(versions) > 0 {
 				fmt.Println("\nAgents (log in to each inside the environment; regent never copies logins from your Mac):")
-				agentVersions(cmd, env)
+				for _, v := range versions {
+					fmt.Printf("  %-16s %s\n", v[0], v[1])
+				}
 			}
 			return nil
 		},
@@ -154,89 +163,130 @@ func startCmd() *cobra.Command {
 			if !ok {
 				return fmt.Errorf("container %s is gone; recreate with: regent rm %s && regent create %s", env.ContainerName(), env.Name, env.Name)
 			}
+			p := ui.New()
+			defer p.Stop()
 			if info.State != "running" {
-				step("starting %s", env.ContainerName())
+				t := p.Add("Start " + env.ContainerName()).Start()
 				if err := container.Start(ctx, env.ContainerName()); err != nil {
+					t.Fail("")
 					return err
 				}
+				t.Done("")
 			}
 			var key authkey.Source
 			if env.Tailscale {
 				key, _ = authkey.Find(ctx) // only needed if the guest was never enrolled
 			}
-			return connect(ctx, env, key, 2*time.Minute)
+			res, err := connect(ctx, p, env, key, 2*time.Minute)
+			if err != nil {
+				return err
+			}
+			p.Stop()
+			res.print(env)
+			return nil
 		},
 	}
 }
 
+type connectResult struct {
+	sessionID string
+	endpoints []string
+}
+
+func (r connectResult) print(env *state.Env) {
+	fmt.Printf("\nReady. Rex host %q (%s), session %s.\n", env.Name, strings.Join(r.endpoints, ", "), r.sessionID)
+	if env.TailnetURL != "" {
+		fmt.Printf("  Rex.app:  Add Remote Host… %s\n", env.TailnetURL)
+	}
+	fmt.Printf("  CLI:      rex -S %s ls\n  Shell:    regent ssh %s\n", env.Name, env.Name)
+}
+
 // connect brings an environment that is running to the point where Rex can reach it:
 // fresh ssh config for its current IP, Tailscale enrollment if needed, and the Rex host.
-func connect(ctx context.Context, env *state.Env, key authkey.Source, httpsTimeout time.Duration) error {
+func connect(ctx context.Context, p *ui.Progress, env *state.Env, key authkey.Source, httpsTimeout time.Duration) (connectResult, error) {
+	var res connectResult
+	t := p.Add("Connect over ssh").Start()
 	ip, err := container.WaitIP(ctx, env.ContainerName(), 15*time.Second)
 	if err != nil {
-		return err
+		t.Fail("")
+		return res, err
 	}
 	if added, err := sshx.EnsureInclude(); err != nil {
-		return err
+		t.Fail("")
+		return res, err
 	} else if added {
-		step("added %q to the top of ~/.ssh/config (backup: ~/.ssh/config.before-regent)", sshx.IncludeLine)
+		p.Logf("Added %q to the top of ~/.ssh/config (backup: ~/.ssh/config.before-regent)", sshx.IncludeLine)
 	}
 	if err := sshx.WriteConfig(env.Name, ip); err != nil {
-		return err
+		t.Fail("")
+		return res, err
 	}
+	t.Detail("waiting for sshd at " + ip)
 	if err := sshx.WaitReady(ctx, env.Name, 30*time.Second); err != nil {
-		return err
+		t.Fail("")
+		return res, err
 	}
-	step("ssh ready at %s (ssh %s)", ip, env.ContainerName())
+	t.Done("ssh " + env.ContainerName() + " → " + ip)
 
-	endpoints := []string{}
 	if env.Tailscale {
-		if !rex.Enrolled(ctx, env.Name) {
+		t := p.Add("Join tailnet").Start()
+		if rex.Enrolled(ctx, env.Name) {
+			t.Done("already joined")
+		} else {
 			if key.Kind == "" {
-				return errors.New("environment is not enrolled in the tailnet yet.\n" + authkey.Help)
+				t.Fail("no auth key")
+				return res, errors.New("environment is not enrolled in the tailnet yet.\n" + authkey.Help)
 			}
-			step("joining the tailnet as %s (auth key from %s)", strings.Join(tailnetTags, ","), key.Kind)
+			t.Detail("auth key from " + key.Kind)
 			r, err := key.Open(ctx)
 			if err != nil {
-				return err
+				t.Fail("")
+				return res, err
 			}
 			err = rex.Enroll(ctx, env.Name, env.ContainerName(), tailnetTags, r)
 			if cerr := r.Close(); err == nil && cerr != nil {
 				err = fmt.Errorf("reading auth key from %s: %w", key, cerr)
 			}
 			if err != nil {
-				return err
+				t.Fail("")
+				return res, err
 			}
+			t.Done(strings.Join(tailnetTags, ","))
 		}
-		st, err := rex.WaitHTTPS(ctx, env.Name, httpsTimeout, func(s string) { step("%s", s) })
+
+		t = p.Add("Tailnet HTTPS certificate").Start()
+		st, err := rex.WaitHTTPS(ctx, env.Name, httpsTimeout, func(s string) { t.Detail(s) })
 		if err != nil {
-			warn("%v; Rex will use ssh until it is ready (run regent start %s again later)", err, env.Name)
+			t.Skip("not ready yet; Rex uses ssh until it is")
+			p.Logf("Run regent start %s later to switch Rex to the tailnet.", env.Name)
+		} else {
+			t.Done(st.DNSName)
 		}
 		if st != nil && st.DNSName != "" {
 			env.TailnetURL = "https://" + st.DNSName
 			if err := env.Save(); err != nil {
-				return err
+				return res, err
 			}
 		}
 		if env.TailnetURL != "" {
-			endpoints = append(endpoints, env.TailnetURL)
+			res.endpoints = append(res.endpoints, env.TailnetURL)
 		}
 	}
-	endpoints = append(endpoints, "ssh://"+env.ContainerName())
-	if err := rex.AddHost(ctx, env.Name, endpoints...); err != nil {
-		return err
+	res.endpoints = append(res.endpoints, "ssh://"+env.ContainerName())
+
+	t = p.Add("Register Rex host").Start()
+	if err := rex.AddHost(ctx, env.Name, res.endpoints...); err != nil {
+		t.Fail("")
+		return res, err
 	}
 	sid, err := rex.EnsureSession(ctx, env.Name, env.Name)
 	if err != nil {
-		return err
+		t.Fail("")
+		return res, err
 	}
-	step("rex host %q -> %s", env.Name, strings.Join(endpoints, ", "))
-	fmt.Printf("\nReady. Session %s on host %s.\n", sid, env.Name)
-	if env.TailnetURL != "" {
-		fmt.Printf("  Rex.app:  Add Remote Host… %s\n", env.TailnetURL)
-	}
-	fmt.Printf("  CLI:      rex -S %s ls\n  Shell:    regent ssh %s\n", env.Name, env.Name)
-	return nil
+	t.Done(env.Name)
+	res.sessionID = sid
+	return res, nil
 }
 
 func stopCmd() *cobra.Command {
@@ -369,41 +419,6 @@ func expandHome(p string) string {
 		return filepath.Join(home, strings.TrimPrefix(p, "~"))
 	}
 	return p
-}
-
-// ensureImage builds the profile's image unless an image for its current content exists.
-func ensureImage(ctx context.Context, prof profiles.Profile, features []profiles.Feature, dns string) (string, error) {
-	image, err := prof.Image(features)
-	if err != nil {
-		return "", err
-	}
-	if container.ImageExists(ctx, image) {
-		return image, nil
-	}
-	_, hash, _ := strings.Cut(image, ":")
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(cache, "regent", "build", prof.Name+"-"+hash)
-	if err := os.RemoveAll(dir); err != nil {
-		return "", err
-	}
-	if err := prof.Extract(dir, features); err != nil {
-		return "", err
-	}
-	var names []string
-	for _, f := range features {
-		names = append(names, f.Name)
-	}
-	if len(names) == 0 {
-		names = []string{"no add-ons"}
-	}
-	step("building image %s with %s (once per selection; a few minutes)", image, strings.Join(names, ", "))
-	if err := container.Build(ctx, dir, image, dns); err != nil {
-		return "", err
-	}
-	return image, nil
 }
 
 // sshExecLogin runs a command in a login shell in the environment, so PATH includes
