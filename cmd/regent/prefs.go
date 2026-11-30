@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/charmbracelet/huh"
@@ -191,69 +190,25 @@ func askShare(name string, c *createChoices) error {
 		Options(opts...).Value(&c.share))).WithOutput(os.Stderr).WithTheme(huhTheme()).Run())
 }
 
-// setupShared fills items that are still empty in the store, asking first: the git
-// identity, this Mac's GitHub login, and agent settings from this Mac.
+// setupShared asks for what can't come from a login: the git identity, when git is
+// shared and not set yet. Logins happen once, inside any environment sharing the item.
 func setupShared(ctx context.Context, ids []string) error {
-	has := map[string]bool{}
+	shared := false
 	for _, id := range ids {
-		has[id] = true
+		shared = shared || id == "git"
 	}
-	var fields []huh.Field
-	var gitName, gitEmail string
-	if has["git"] && share.Empty("git") {
-		gitName, gitEmail = share.MacGitIdentity(ctx)
-		fields = append(fields,
-			huh.NewNote().Title("git identity for your environments").Description("Commits made in them use this. Your Mac's global identity is filled in."),
-			huh.NewInput().Title("Name").Value(&gitName).Validate(nonEmpty),
-			huh.NewInput().Title("Email").Value(&gitEmail).Validate(nonEmpty))
-	}
-	copyGH := false
-	if has["gh"] && share.Empty("gh") {
-		if user, err := exec.CommandContext(ctx, "gh", "api", "user", "--jq", ".login").Output(); err == nil {
-			fields = append(fields, huh.NewConfirm().
-				Title("Copy this Mac's GitHub login ("+strings.TrimSpace(string(user))+")?").
-				Description("Its token can push to your repositories, from any environment sharing it.\n"+
-					"No: log in once inside an environment with gh auth login.").
-				Affirmative("Copy it").Negative("No, I'll log in inside").Value(&copyGH))
-		}
-	}
-	var imports []string
-	var importOpts []huh.Option[string]
-	for _, id := range ids {
-		it, _ := share.Lookup(id)
-		if share.CanImportSettings(id) && share.Empty(id) && it.OnMac() {
-			importOpts = append(importOpts, huh.NewOption(it.Name, id))
-			imports = append(imports, id)
-		}
-	}
-	if len(importOpts) > 0 {
-		fields = append(fields, huh.NewMultiSelect[string]().
-			Title("Copy agent settings from this Mac?").
-			Description("Settings, instructions and skills only: not logins or history.").
-			Options(importOpts...).Value(&imports))
-	}
-	if len(fields) == 0 {
+	if !shared || !share.Empty("git") {
 		return nil
 	}
-	if err := huh.NewForm(huh.NewGroup(fields...)).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+	name, email := share.MacGitIdentity(ctx)
+	if err := huh.NewForm(huh.NewGroup(
+		huh.NewNote().Title("git identity for your environments").Description("Commits made in them use this. Your Mac's global identity is filled in."),
+		huh.NewInput().Title("Name").Value(&name).Validate(nonEmpty),
+		huh.NewInput().Title("Email").Value(&email).Validate(nonEmpty),
+	)).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
 		return cancelled(err)
 	}
-	if has["git"] && share.Empty("git") {
-		if err := share.WriteGitIdentity(strings.TrimSpace(gitName), strings.TrimSpace(gitEmail)); err != nil {
-			return err
-		}
-	}
-	if copyGH {
-		if _, err := share.ImportGH(ctx); err != nil {
-			return &ui.Problem{What: "Couldn't copy the GitHub login", Why: err.Error()}
-		}
-	}
-	for _, id := range imports {
-		if _, err := share.ImportSettings(id); err != nil {
-			return &ui.Problem{What: "Couldn't copy settings", Why: err.Error()}
-		}
-	}
-	return nil
+	return share.WriteGitIdentity(strings.TrimSpace(name), strings.TrimSpace(email))
 }
 
 // askCreate shows one screen with the unanswered questions and an offer to remember them.
@@ -373,7 +328,7 @@ func (a *app) configCmd() *cobra.Command {
 			if cfg.Create.Share != nil {
 				shared = shareNames(*cfg.Create.Share)
 			}
-			rexApp := "assist  " + t.Dim("(opens Add/Remove Host in Rex.app)")
+			rexApp := "copy  " + t.Dim("(copies the address for Rex.app after create)")
 			if cfg.Rex.AppHosts == "off" {
 				rexApp = "off"
 			}
@@ -390,7 +345,7 @@ func (a *app) configCmd() *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "set network|agents|share|rex-app VALUE",
-		Short: "Set a default: network tailnet|ssh, agents ID,ID|detected|none, share ITEM,ITEM|none, rex-app assist|off",
+		Short: "Set a default: network tailnet|ssh, agents ID,ID|detected|none, share ITEM,ITEM|none, rex-app copy|off",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := store.LoadConfig()
@@ -416,8 +371,8 @@ func (a *app) configCmd() *cobra.Command {
 				}
 				cfg.Create.Share = &ids
 			case "rex-app":
-				if args[1] != "assist" && args[1] != "off" {
-					return &ui.Problem{What: fmt.Sprintf("Unknown rex-app %q", args[1]), Fix: "regent config set rex-app assist, or off"}
+				if args[1] != "copy" && args[1] != "off" {
+					return &ui.Problem{What: fmt.Sprintf("Unknown rex-app %q", args[1]), Fix: "regent config set rex-app copy, or off"}
 				}
 				cfg.Rex.AppHosts = args[1]
 			default:

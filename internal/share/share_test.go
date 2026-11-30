@@ -39,7 +39,7 @@ func TestForAndParse(t *testing.T) {
 	}
 }
 
-func TestGitIdentityAndSettingsImport(t *testing.T) {
+func TestGitIdentityAndLoginDetection(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", dir)
 	t.Setenv("HOME", dir)
@@ -56,18 +56,12 @@ func TestGitIdentityAndSettingsImport(t *testing.T) {
 		t.Errorf("store mode = %v, want 0700", fi.Mode().Perm())
 	}
 
-	os.MkdirAll(filepath.Join(dir, ".claude", "skills", "x"), 0o755)
-	os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), []byte("{}"), 0o644)
-	os.WriteFile(filepath.Join(dir, ".claude", "skills", "x", "SKILL.md"), []byte("hi"), 0o644)
-	os.WriteFile(filepath.Join(dir, ".claude", "history.jsonl"), []byte("secret history"), 0o644)
-	copied, err := ImportSettings("claude-code")
-	if err != nil || len(copied) != 2 {
-		t.Fatalf("copied %v, %v", copied, err)
+	it, _ := Lookup("git")
+	if in, known := it.IsLoggedIn(); !in || !known {
+		t.Error("git identity not detected")
 	}
-	if _, err := os.Stat(filepath.Join(ItemDir("claude-code"), "skills", "x", "SKILL.md")); err != nil {
-		t.Error("skills not copied")
-	}
-	if _, err := os.Stat(filepath.Join(ItemDir("claude-code"), "history.jsonl")); err == nil {
-		t.Error("history copied")
+	gh, _ := Lookup("gh")
+	if in, known := gh.IsLoggedIn(); in || !known {
+		t.Error("gh reported logged in with an empty store")
 	}
 }

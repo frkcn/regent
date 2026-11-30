@@ -63,7 +63,7 @@ func (a *app) createCmd() *cobra.Command {
 			}
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
-			a.rexAppAdd(cmd.Context(), res)
+			a.rexAppAdd(res)
 			return nil
 		},
 	}
@@ -317,7 +317,7 @@ func (a *app) rmCmd() *cobra.Command {
 				}
 				ui.Callout(ui.Warning, msg, fix)
 			}
-			a.rexAppRemove(cmd.Context(), out.Env)
+			a.rexAppRemoved(out.Env)
 			return nil
 		},
 	}
@@ -395,10 +395,29 @@ func (a *app) printResult(r *env.Result, took time.Duration) {
 	fmt.Printf("  %s  %s\n", t.Dim("CLI    "), t.Paint(ui.Accent, "rex -S "+e.Name+" ls"))
 	fmt.Printf("  %s  regent ssh %s\n", t.Dim("Shell  "), e.Name)
 	if len(e.Share) > 0 {
-		fmt.Printf("  %s  %s %s\n", t.Dim("Shared "), shareNames(e.Share), t.Dim("(log in once in any environment sharing it)"))
+		fmt.Printf("  %s  %s\n", t.Dim("Shared "), shareNames(e.Share))
+		var todo []string
+		gitUnset := false
+		for _, id := range e.Share {
+			if it, ok := share.Lookup(id); ok {
+				if in, known := it.IsLoggedIn(); known && !in {
+					if id == "git" {
+						gitUnset = true
+						continue
+					}
+					todo = append(todo, it.Login)
+				}
+			}
+		}
+		if len(todo) > 0 {
+			fmt.Printf("  %s  %s %s\n", t.Dim("Log in "), strings.Join(todo, " · "), t.Dim("(once, inside; every environment sharing it picks it up)"))
+		}
+		if gitUnset {
+			fmt.Printf("  %s  %s %s\n", t.Dim("git    "), "identity not set:", t.Paint(ui.Accent, "regent share git"))
+		}
 	}
 	if len(r.Versions) > 0 {
-		fmt.Printf("\n%s  %s\n", t.Bold("Agents"), t.Dim("log in inside the environment, once per shared agent"))
+		fmt.Printf("\n%s\n", t.Bold("Agents"))
 		for _, v := range r.Versions {
 			out := v.Output
 			if !v.OK {

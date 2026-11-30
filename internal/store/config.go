@@ -17,8 +17,8 @@ type Config struct {
 
 // Rex holds how regent works with the Rex app.
 type Rex struct {
-	// AppHosts: "assist" (default) opens Rex.app's Add Remote Host with the address on the
-	// clipboard after create, and its Remove Host after rm; "off" only prints them.
+	// AppHosts: "copy" (default) puts the environment's address on the clipboard after
+	// create, for Rex.app's Add Remote Host; "off" only prints it.
 	AppHosts string `toml:"app_hosts,omitempty"`
 }
 

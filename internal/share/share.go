@@ -25,19 +25,22 @@ type Item struct {
 	Env map[string]string
 	// Links maps a path in the guest home to a directory in the item ({dir}/...).
 	Links map[string]string
-	// MacPaths are where this Mac keeps the item's settings (for "found on this Mac").
-	MacPaths []string
+	// LoggedIn are files in the item (relative to its store directory) whose presence
+	// means someone has logged in; empty when regent can't tell.
+	LoggedIn []string
+	// Login is the command that logs in, run once in any environment sharing the item.
+	Login string
 }
 
 // Items is every shareable item, in display order.
 var Items = []Item{
-	{ID: "claude-code", Name: "Claude Code", Agent: "claude-code", Env: map[string]string{"CLAUDE_CONFIG_DIR": "{dir}"}, MacPaths: []string{"~/.claude"}},
-	{ID: "codex", Name: "Codex CLI", Agent: "codex", Env: map[string]string{"CODEX_HOME": "{dir}"}, MacPaths: []string{"~/.codex"}},
-	{ID: "opencode", Name: "opencode", Agent: "opencode", Links: map[string]string{".config/opencode": "{dir}/config", ".local/share/opencode": "{dir}/data"}, MacPaths: []string{"~/.config/opencode", "~/.local/share/opencode"}},
-	{ID: "pi", Name: "pi", Agent: "pi", Links: map[string]string{".pi": "{dir}/pi"}, MacPaths: []string{"~/.pi"}},
-	{ID: "antigravity", Name: "Antigravity CLI", Agent: "antigravity", Links: map[string]string{".antigravity": "{dir}/antigravity", ".gemini": "{dir}/gemini"}, MacPaths: []string{"~/.antigravity"}},
-	{ID: "gh", Name: "GitHub CLI login", Env: map[string]string{"GH_CONFIG_DIR": "{dir}"}, MacPaths: []string{"~/.config/gh"}},
-	{ID: "git", Name: "git identity", Env: map[string]string{"GIT_CONFIG_GLOBAL": "{dir}/config"}, MacPaths: []string{"~/.gitconfig"}},
+	{ID: "claude-code", Name: "Claude Code", Agent: "claude-code", Env: map[string]string{"CLAUDE_CONFIG_DIR": "{dir}"}, LoggedIn: []string{".credentials.json"}, Login: "claude, then /login"},
+	{ID: "codex", Name: "Codex CLI", Agent: "codex", Env: map[string]string{"CODEX_HOME": "{dir}"}, LoggedIn: []string{"auth.json"}, Login: "codex login"},
+	{ID: "opencode", Name: "opencode", Agent: "opencode", Links: map[string]string{".config/opencode": "{dir}/config", ".local/share/opencode": "{dir}/data"}, LoggedIn: []string{"data/auth.json"}, Login: "opencode auth login"},
+	{ID: "pi", Name: "pi", Agent: "pi", Links: map[string]string{".pi": "{dir}/pi"}, LoggedIn: []string{"pi/agent/auth.json"}, Login: "pi, then /login"},
+	{ID: "antigravity", Name: "Antigravity CLI", Agent: "antigravity", Links: map[string]string{".antigravity": "{dir}/antigravity", ".gemini": "{dir}/gemini"}, Login: "agy"},
+	{ID: "gh", Name: "GitHub CLI login", Env: map[string]string{"GH_CONFIG_DIR": "{dir}"}, LoggedIn: []string{"hosts.yml"}, Login: "gh auth login"},
+	{ID: "git", Name: "git identity", Env: map[string]string{"GIT_CONFIG_GLOBAL": "{dir}/config"}, LoggedIn: []string{"config"}, Login: "regent share git"},
 }
 
 // Lookup finds an item by ID (or the agent's alias via its ID).
@@ -166,15 +169,18 @@ func Guest(ids []string) (env map[string]string, volumes []string) {
 	return env, volumes
 }
 
-// OnMac reports whether this Mac has settings for the item.
-func (it Item) OnMac() bool {
-	home, _ := os.UserHomeDir()
-	for _, p := range it.MacPaths {
-		if _, err := os.Stat(strings.Replace(p, "~", home, 1)); err == nil {
-			return true
+// IsLoggedIn reports whether the store holds a login for the item: true, false, or
+// known=false when regent can't tell.
+func (it Item) IsLoggedIn() (in, known bool) {
+	if len(it.LoggedIn) == 0 {
+		return false, false
+	}
+	for _, f := range it.LoggedIn {
+		if _, err := os.Stat(filepath.Join(ItemDir(it.ID), f)); err == nil {
+			return true, true
 		}
 	}
-	return false
+	return false, true
 }
 
 func sortedKeys(m map[string]string) []string {

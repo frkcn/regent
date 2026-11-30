@@ -17,8 +17,8 @@ func (a *app) shareCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "share",
 		Short: "Logins and settings your environments share",
-		Long: "Environments can share logins and settings: log in once in any environment and every\n" +
-			"environment sharing that item is logged in too. Items live on this Mac in\n" +
+		Long: "Environments can share logins and settings: log in once inside any environment and\n" +
+			"every environment sharing that item is logged in too. Items live on this Mac in\n" +
 			share.Dir() + " (private to you) and are mounted only into the\n" +
 			"environments that share them. Anything running in such an environment can read them.\n\n" +
 			"Choose per environment with create --share or reset --share; set the default with\n" +
@@ -26,7 +26,7 @@ func (a *app) shareCmd() *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "ls",
-		Short: "List shareable items, what's in the store, and which environments use them",
+		Short: "List shareable items, whether they're logged in, and which environments share them",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			envs, err := store.List()
@@ -36,10 +36,6 @@ func (a *app) shareCmd() *cobra.Command {
 			t := ui.Stdout
 			var rows [][]string
 			for _, it := range share.Items {
-				stored := t.Dim("empty")
-				if !share.Empty(it.ID) {
-					stored = fmtBytes(share.Size(it.ID))
-				}
 				var users []string
 				for _, e := range envs {
 					for _, s := range e.Share {
@@ -52,80 +48,51 @@ func (a *app) shareCmd() *cobra.Command {
 				if used == "" {
 					used = t.Dim("–")
 				}
-				onMac := t.Dim("–")
-				if it.OnMac() {
-					onMac = t.Paint(ui.Success, t.G(ui.GDone))
-				}
-				rows = append(rows, []string{t.Bold(it.ID), it.Name, stored, onMac, used})
+				rows = append(rows, []string{t.Bold(it.ID), it.Name, loginState(t, it), used})
 			}
-			ui.Table(os.Stdout, t, []string{"ITEM", "NAME", "IN STORE", "ON THIS MAC", "SHARED BY"}, rows)
+			ui.Table(os.Stdout, t, []string{"ITEM", "NAME", "LOGGED IN", "SHARED BY"}, rows)
+			fmt.Println(t.Dim("\nLog in once inside any environment that shares an item; the others pick it up."))
 			return nil
 		},
 	})
 	var gitName, gitEmail string
-	imp := &cobra.Command{
-		Use:   "import ITEM",
-		Short: "Copy an item from this Mac into the store: agent settings, the gh login, or the git identity",
-		Example: "  regent share import claude-code   # settings, CLAUDE.md, skills; not the login\n" +
-			"  regent share import gh            # this Mac's GitHub login\n" +
-			"  regent share import git --name 'Ada' --email ada@example.com",
-		Args: cobra.ExactArgs(1),
+	gitCmd := &cobra.Command{
+		Use:     "git",
+		Short:   "Set the git identity environments sharing git commit with",
+		Example: "  regent share git\n  regent share git --name 'Ada' --email ada@example.com",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ids, err := share.Parse(args[0])
-			if err != nil || len(ids) != 1 {
-				return &ui.Problem{What: fmt.Sprintf("Unknown item %q", args[0]), Fix: "regent share ls"}
+			if gitName == "" || gitEmail == "" {
+				n, e := share.MacGitIdentity(cmd.Context())
+				if gitName == "" {
+					gitName = n
+				}
+				if gitEmail == "" {
+					gitEmail = e
+				}
+				if !interactive() {
+					return &ui.Problem{What: "Name and email needed", Fix: "regent share git --name NAME --email EMAIL"}
+				}
+				if err := huh.NewForm(huh.NewGroup(
+					huh.NewInput().Title("Name").Value(&gitName).Validate(nonEmpty),
+					huh.NewInput().Title("Email").Value(&gitEmail).Validate(nonEmpty),
+				)).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+					return cancelled(err)
+				}
 			}
-			id, t := ids[0], ui.Stdout
-			switch {
-			case id == "git":
-				if gitName == "" || gitEmail == "" {
-					n, e := share.MacGitIdentity(cmd.Context())
-					if gitName == "" {
-						gitName = n
-					}
-					if gitEmail == "" {
-						gitEmail = e
-					}
-					if interactive() {
-						if err := huh.NewForm(huh.NewGroup(
-							huh.NewInput().Title("Name").Value(&gitName).Validate(nonEmpty),
-							huh.NewInput().Title("Email").Value(&gitEmail).Validate(nonEmpty),
-						)).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
-							return cancelled(err)
-						}
-					}
-				}
-				if err := share.WriteGitIdentity(gitName, gitEmail); err != nil {
-					return err
-				}
-				fmt.Printf("%s git identity: %s <%s>\n", t.Paint(ui.Success, t.G(ui.GDone)), gitName, gitEmail)
-			case id == "gh":
-				user, err := share.ImportGH(cmd.Context())
-				if err != nil {
-					return &ui.Problem{What: "Couldn't copy the GitHub login", Why: err.Error()}
-				}
-				fmt.Printf("%s GitHub login %s copied; environments sharing gh can push with it\n", t.Paint(ui.Success, t.G(ui.GDone)), user)
-			case share.CanImportSettings(id):
-				copied, err := share.ImportSettings(id)
-				if err != nil {
-					return err
-				}
-				if len(copied) == 0 {
-					return &ui.Problem{What: "Nothing to copy: this Mac has no settings for " + id}
-				}
-				fmt.Printf("%s copied %s\n", t.Paint(ui.Success, t.G(ui.GDone)), strings.Join(copied, ", "))
-			default:
-				return &ui.Problem{What: "Regent can't import " + id + " from this Mac", Fix: "log in once inside an environment that shares it"}
+			if err := share.WriteGitIdentity(strings.TrimSpace(gitName), strings.TrimSpace(gitEmail)); err != nil {
+				return err
 			}
+			fmt.Printf("%s git identity: %s <%s>\n", ui.Stdout.Paint(ui.Success, ui.Stdout.G(ui.GDone)), gitName, gitEmail)
 			return nil
 		},
 	}
-	imp.Flags().StringVar(&gitName, "name", "", "git user.name (git only)")
-	imp.Flags().StringVar(&gitEmail, "email", "", "git user.email (git only)")
+	gitCmd.Flags().StringVar(&gitName, "name", "", "git user.name")
+	gitCmd.Flags().StringVar(&gitEmail, "email", "", "git user.email")
 	var yes bool
 	forget := &cobra.Command{
 		Use:   "forget ITEM",
-		Short: "Delete an item from the store: logs every environment sharing it out",
+		Short: "Delete an item's shared login and settings: every environment sharing it is logged out",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ids, err := share.Parse(args[0])
@@ -137,7 +104,7 @@ func (a *app) shareCmd() *cobra.Command {
 					return &ui.Problem{What: "Forgetting a shared item needs confirmation", Fix: "regent share forget " + ids[0] + " --yes"}
 				}
 				ok := false
-				if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().Title("Delete the shared " + ids[0] + " (logins and settings) for every environment?").Value(&ok))).
+				if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().Title("Delete the shared " + ids[0] + " (login and settings) for every environment?").Value(&ok))).
 					WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil || !ok {
 					return &ui.Problem{What: "Nothing deleted"}
 				}
@@ -153,16 +120,22 @@ func (a *app) shareCmd() *cobra.Command {
 		},
 	}
 	forget.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask")
-	cmd.AddCommand(imp, forget)
+	cmd.AddCommand(gitCmd, forget)
 	return cmd
 }
 
-func fmtBytes(n int64) string {
+func loginState(t ui.Theme, it share.Item) string {
+	in, known := it.IsLoggedIn()
 	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.0f KB", float64(n)/(1<<10))
+	case !known && share.Empty(it.ID):
+		return t.Dim("–")
+	case !known:
+		return t.Dim("in use")
+	case in:
+		return t.Paint(ui.Success, t.G(ui.GDone))
+	case it.ID == "git":
+		return t.Dim("not set · regent share git")
+	default:
+		return t.Dim("no · " + it.Login + " (inside)")
 	}
-	return fmt.Sprintf("%d B", n)
 }

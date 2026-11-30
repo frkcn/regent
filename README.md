@@ -31,7 +31,7 @@ go build -o bin/regent ./cmd/regent
 ./bin/regent create dev                    # first time: asks tailnet or ssh, and agents; can remember them
                                            # --network tailnet|ssh --agents … --cpus 4 --memory 8G --mount ~/code/app[:ro]
 ./bin/regent config                        # show defaults; config set|unset network|agents|share|rex-app
-./bin/regent share ls                      # shared logins and settings; share import claude-code|gh|git, share forget
+./bin/regent share ls                      # shared logins: log in once inside any environment; share git, share forget
 ./bin/regent tailnet setup                 # connect to your tailnet (create runs this when needed)
 ./bin/regent ls
 ./bin/regent ssh dev                       # or: rex -S dev ls, or add the tailnet URL in Rex.app
