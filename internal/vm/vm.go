@@ -23,6 +23,10 @@ type Backend interface {
 	Delete(ctx context.Context, name string) error
 	// Inspect returns a machine's state; ok is false when it doesn't exist.
 	Inspect(ctx context.Context, name string) (info Info, ok bool, err error)
+	// CreateVolume creates a named disk volume; VolumeExists and DeleteVolume manage it.
+	CreateVolume(ctx context.Context, name string) error
+	VolumeExists(ctx context.Context, name string) bool
+	DeleteVolume(ctx context.Context, name string) error
 	// Exec runs a command in a running machine as user, with an optional stdin, and
 	// returns its stdout.
 	Exec(ctx context.Context, name, user string, stdin io.Reader, argv ...string) (string, error)

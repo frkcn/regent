@@ -72,7 +72,7 @@ func (r *rig) exec(name, user, stdin string, argv []string) (string, error) {
 		return "{}", nil
 	case strings.HasPrefix(line, "sh -c mkdir"), line == "rex server tailscale logout", strings.HasPrefix(line, "pkill"):
 		return "", nil
-	case strings.HasPrefix(line, "bash -lc"):
+	case strings.Contains(line, "bash -lc"):
 		var out []string
 		for _, id := range []string{"claude-code", "codex"} {
 			if strings.Contains(line, "'"+id+"'") {
@@ -346,7 +346,7 @@ func TestRemoveCleansUp(t *testing.T) {
 	if _, err := Create(ctx, r.deps, o, progress.Nop{}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := Remove(ctx, r.deps, "dev", progress.Nop{})
+	out, err := Remove(ctx, r.deps, "dev", false, progress.Nop{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +442,7 @@ func TestAwaitHTTPSAfterRemoveDoesNothing(t *testing.T) {
 	if _, err := Create(context.Background(), r.deps, opts("dev"), progress.Nop{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Remove(context.Background(), r.deps, "dev", progress.Nop{}); err != nil {
+	if _, err := Remove(context.Background(), r.deps, "dev", false, progress.Nop{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := AwaitHTTPS(context.Background(), r.deps, "dev", time.Second); KindOf(err) != NotFound {
@@ -490,7 +490,7 @@ func TestRemoveDeletesOnlyItsTaggedDevice(t *testing.T) {
 		t.Fatalf("orphans = %+v, %v; want only the -1 leftover", orph, err)
 	}
 
-	out, err := Remove(ctx, r.deps, "dev", progress.Nop{})
+	out, err := Remove(ctx, r.deps, "dev", false, progress.Nop{})
 	if err != nil || !out.DeviceDeleted {
 		t.Fatalf("remove: %+v, %v", out, err)
 	}
@@ -500,5 +500,97 @@ func TestRemoveDeletesOnlyItsTaggedDevice(t *testing.T) {
 	}
 	if !reflect.DeepEqual(left, []string{"2", "3"}) {
 		t.Errorf("devices left = %v, want [2 3]: only the environment's own device goes", left)
+	}
+}
+
+func TestHomeSurvivesResetAndWipe(t *testing.T) {
+	r := newRig(t)
+	r.key = keyText("k")
+	r.deps.Devices = &fakeDevices{devs: []tailnet.Device{{ID: "1", Name: "regent-dev.tail1234.ts.net", Hostname: "regent-dev", Tags: []string{"tag:regent"}}}}
+	ctx := context.Background()
+	o := opts("dev")
+	o.Tailscale = true
+	if _, err := Create(ctx, r.deps, o, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if !r.vm.Volumes["regent-dev-home"] {
+		t.Fatal("no home volume")
+	}
+	if got := r.vm.Machines["regent-dev"].Spec.Volumes; !reflect.DeepEqual(got, []string{"regent-dev-home:/home/regent"}) {
+		t.Errorf("volumes = %v", got)
+	}
+
+	// Reset keeps the home (and so the tailnet identity: no new key, no re-enroll).
+	r.key = nil
+	agents := []string{"claude-code"}
+	rec := &progress.Recorder{}
+	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{Agents: &agents}, rec); err != nil {
+		t.Fatal(err)
+	}
+	if !r.vm.Volumes["regent-dev-home"] {
+		t.Error("reset deleted the home")
+	}
+	if e, _ := store.Load("dev"); !reflect.DeepEqual(e.Agents, agents) || e.TailnetName == "" {
+		t.Errorf("after reset: agents %v, tailnet %q", e.Agents, e.TailnetName)
+	}
+	if !strings.Contains(rec.String(), "done Join tailnet: already joined") {
+		t.Errorf("reset re-enrolled instead of keeping the identity:\n%s", rec)
+	}
+
+	// Wipe needs a key again, deletes the device and starts a fresh home.
+	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{Wipe: true}, progress.Nop{}); KindOf(err) != NeedsAuthKey {
+		t.Fatalf("wipe without a key: err = %v", err)
+	}
+	r.key = keyText("k2")
+	r.enrolled = map[string]bool{} // a wiped home has no enrollment marker
+	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{Wipe: true}, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if r.enrollIn != "k2" {
+		t.Error("wiped environment didn't join the tailnet again")
+	}
+	if devs, _ := r.deps.Devices.Devices(ctx); len(devs) != 0 {
+		t.Errorf("old device not deleted: %+v", devs)
+	}
+
+	// rm --keep-home leaves the volume for a later create.
+	if _, err := Remove(ctx, r.deps, "dev", true, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if !r.vm.Volumes["regent-dev-home"] {
+		t.Error("--keep-home deleted the home")
+	}
+	rec = &progress.Recorder{}
+	if _, err := Create(ctx, r.deps, o, rec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.String(), "kept from before") {
+		t.Errorf("create didn't reuse the kept home:\n%s", rec)
+	}
+	if _, err := Remove(ctx, r.deps, "dev", false, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if r.vm.Volumes["regent-dev-home"] {
+		t.Error("rm left the home behind")
+	}
+}
+
+func TestResetOldEnvironmentNeedsWipe(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := Create(ctx, r.deps, opts("dev"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := store.Load("dev")
+	e.HomeVolume = "" // as made before persistent homes
+	e.Save()
+	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{}, progress.Nop{}); KindOf(err) != NoHome {
+		t.Fatalf("err = %v, want NoHome", err)
+	}
+	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{Wipe: true}, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := store.Load("dev"); e.HomeVolume != "regent-dev-home" {
+		t.Errorf("wipe didn't give it a home volume: %q", e.HomeVolume)
 	}
 }

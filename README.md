@@ -33,7 +33,9 @@ go build -o bin/regent ./cmd/regent
 ./bin/regent ls
 ./bin/regent ssh dev                       # or: rex -S dev ls, or add the tailnet URL in Rex.app
 ./bin/regent stop dev && ./bin/regent start dev
-./bin/regent rm dev                        # asks you to type the name; --yes for scripts
+./bin/regent reset dev                     # fresh system from the profile; home kept (--agents …, --wipe)
+./bin/regent forward dev 3000              # the environment's port 3000 on http://localhost:3000 (--open)
+./bin/regent rm dev                        # asks you to type the name; --yes for scripts, --keep-home
 ./bin/regent tailnet prune                 # delete leftover tag:regent devices
 ./bin/regent                               # dashboard: every environment, enter opens a shell
 ```
@@ -41,7 +43,9 @@ go build -o bin/regent ./cmd/regent
 `-q` shows one live line instead of every step. `ls` and `doctor` take `--json` for scripts and agents.
 Results go to stdout and progress to stderr. Output follows `NO_COLOR`, `TERM=dumb` and `REGENT_ASCII=1`.
 
-Inside, you are `regent` with passwordless sudo. The image has git, build tools, Python, ripgrep, jq,
+Inside, you are `regent` with passwordless sudo. `/home/regent` is a persistent volume: files, agent
+logins, shell history and the tailnet identity survive `reset`. Regent's tools live in `/opt/regent`
+and come from the image; put your own in `~/.local/bin`. The image has git, build tools, Python, ripgrep, jq,
 and [mise](https://mise.jdx.dev) for any language runtime.
 
 ## Agents

@@ -8,6 +8,15 @@
 set -eu
 
 home=/home/regent
+# The home is a persistent volume: empty and root-owned the first time. Seed it once.
+if [ ! -e "$home/.regent-home" ]; then
+  cp -a /etc/skel/. "$home/" 2>/dev/null || true
+  touch "$home/.regent-home"
+  chown -R regent:regent "$home"
+fi
+chown regent:regent "$home"
+chmod 0755 "$home"
+
 if [ -n "${REGENT_AUTHORIZED_KEY:-}" ]; then
   install -d -m 0700 -o regent -g regent "$home/.ssh"
   printf '%s\n' "$REGENT_AUTHORIZED_KEY" > "$home/.ssh/authorized_keys"

@@ -30,9 +30,11 @@ func (g Guest) exec(ctx context.Context, stdin io.Reader, argv ...string) (strin
 	return g.VM.Exec(ctx, g.Name, User, stdin, argv...)
 }
 
-// Sh runs a shell snippet in a login shell, so PATH matches a Rex session.
+// Sh runs a shell snippet in a fresh login shell with a clean environment, exactly like
+// a Rex or ssh session (container exec would otherwise pass the image's ENV along and
+// hide problems those sessions have).
 func (g Guest) Sh(ctx context.Context, script string) (string, error) {
-	return g.exec(ctx, nil, "bash", "-lc", script)
+	return g.exec(ctx, nil, "env", "-i", "HOME=/home/"+User, "USER="+User, "LOGNAME="+User, "TERM=dumb", "bash", "-lc", script)
 }
 
 // Tailscale is the Tailscale part of the guest Rex server's status.

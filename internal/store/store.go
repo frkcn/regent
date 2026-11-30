@@ -23,6 +23,8 @@ type Env struct {
 	Memory      string    `json:"memory"`
 	DNS         string    `json:"dns"`
 	Mounts      []string  `json:"mounts,omitempty"`
+	Volumes     []string  `json:"volumes,omitempty"`     // backend specs for Mounts
+	HomeVolume  string    `json:"home_volume,omitempty"` // persistent /home/regent; empty for environments made before it existed
 	Agents      []string  `json:"agents"`
 	Tailscale   bool      `json:"tailscale"`
 	TailnetURL  string    `json:"tailnet_url,omitempty"`

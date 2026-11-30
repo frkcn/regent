@@ -16,6 +16,7 @@ type Backend struct {
 	mu       sync.Mutex
 	Machines map[string]*Machine
 	Images   map[string]bool
+	Volumes  map[string]bool
 	NotReady bool
 	// Fail makes the named operation ("run", "start", "build", ...) return an error.
 	Fail map[string]error
@@ -34,7 +35,7 @@ type Machine struct {
 
 // New returns an empty backend.
 func New() *Backend {
-	return &Backend{Machines: map[string]*Machine{}, Images: map[string]bool{}, Fail: map[string]error{}}
+	return &Backend{Machines: map[string]*Machine{}, Images: map[string]bool{}, Volumes: map[string]bool{}, Fail: map[string]error{}}
 }
 
 func (b *Backend) fail(op string) error { return b.Fail[op] }
@@ -138,3 +139,36 @@ func (b *Backend) Exec(_ context.Context, name, user string, stdin io.Reader, ar
 
 // Line joins argv for matching in ExecFunc.
 func Line(argv []string) string { return strings.Join(argv, " ") }
+
+func (b *Backend) CreateVolume(_ context.Context, name string) error {
+	if err := b.fail("volume"); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.Volumes[name] {
+		return fmt.Errorf("fake: volume %s exists", name)
+	}
+	b.Volumes[name] = true
+	return nil
+}
+
+func (b *Backend) VolumeExists(_ context.Context, name string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Volumes[name]
+}
+
+func (b *Backend) DeleteVolume(_ context.Context, name string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, m := range b.Machines {
+		for _, v := range m.Spec.Volumes {
+			if strings.HasPrefix(v, name+":") {
+				return fmt.Errorf("fake: volume %s in use", name)
+			}
+		}
+	}
+	delete(b.Volumes, name)
+	return nil
+}

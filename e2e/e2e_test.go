@@ -95,6 +95,22 @@ func TestCachedCreateBudget(t *testing.T) {
 	t.Logf("cached create: %s", took)
 }
 
+// TestHomeSurvivesReset checks the persistent home: files and tools in it survive reset,
+// --agents changes the agents, and --wipe starts over.
+func TestHomeSurvivesReset(t *testing.T) {
+	name := "e2e-home"
+	create(t, name, "--network", "ssh")
+	mustRegent(t, "ssh", name, "--", "sh", "-c", "'echo kept > ~/note.txt'")
+	mustRegent(t, "reset", name)
+	if out := mustRegent(t, "ssh", name, "--", "cat", "note.txt"); strings.TrimSpace(out) != "kept" {
+		t.Errorf("after reset: note = %q, want kept", out)
+	}
+	mustRegent(t, "reset", name, "--wipe", "--yes")
+	if out, err := regent(t, "ssh", name, "--", "cat", "note.txt"); err == nil {
+		t.Errorf("after --wipe the note is still there: %q", out)
+	}
+}
+
 func TestTailnet(t *testing.T) {
 	if os.Getenv("REGENT_E2E_TAILSCALE") == "" {
 		t.Skip("set REGENT_E2E_TAILSCALE=1 (leaves a tailnet device to delete)")

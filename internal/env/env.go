@@ -76,6 +76,7 @@ const (
 	NeedsAuthKey      // Tailscale wanted, no auth key configured
 	Enroll            // tailnet enrollment failed; the environment runs, reachable over ssh
 	Gone              // regent knows the environment, but its machine is gone
+	NoHome            // made before persistent homes: a reset would lose the home
 )
 
 // Error is an operation that failed.
@@ -194,25 +195,64 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	}
 	e := &store.Env{
 		Name: o.Name, Profile: prof.Name, Backend: prof.Backend, Image: img,
-		CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS, Mounts: o.Mounts, Agents: o.Agents,
-		Tailscale: o.Tailscale, Created: time.Now().UTC(),
+		CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS, Mounts: o.Mounts, Volumes: o.Volumes,
+		Agents: o.Agents, Tailscale: o.Tailscale, Created: time.Now().UTC(),
+		HomeVolume: HomeVolume(o.Name),
 	}
 	if e.Agents == nil {
 		e.Agents = []string{}
 	}
-	pub, err := d.SSH.Keygen(ctx, o.Name)
-	if err != nil {
-		return fail(Other, err)
-	}
 	if err := e.Save(); err != nil {
 		return fail(Other, err)
 	}
-
 	ph := rep.Phase("Environment", "Environment ready", false)
+	if err := ensureHome(ctx, d, e, ph); err != nil {
+		return fail(Other, err)
+	}
+	if err := runMachine(ctx, d, e, ph); err != nil {
+		return fail(Other, err)
+	}
+	res, err := connect(ctx, d, e, keyBytes, key, httpsWait(o.WaitHTTPS), ph, rep, true)
+	if err != nil {
+		return res, wrap("create", o.Name, err)
+	}
+	return res, nil
+}
+
+// HomeVolume names an environment's persistent home volume.
+func HomeVolume(name string) string { return store.ContainerName(name) + "-home" }
+
+// ensureHome creates the home volume, or reuses one kept by rm --keep-home.
+func ensureHome(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) error {
+	st := ph.Step("Home volume " + e.HomeVolume)
+	st.Start()
+	if d.VM.VolumeExists(ctx, e.HomeVolume) {
+		st.Done("kept from before")
+		return nil
+	}
+	if err := d.VM.CreateVolume(ctx, e.HomeVolume); err != nil {
+		st.Fail("")
+		return err
+	}
+	st.Done("new")
+	return nil
+}
+
+// runMachine creates and starts the environment's machine from e (image, resources,
+// mounts and home volume).
+func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) error {
+	pub, err := d.SSH.Keygen(ctx, e.Name)
+	if err != nil {
+		return err
+	}
+	volumes := append([]string(nil), e.Volumes...)
+	if e.HomeVolume != "" {
+		volumes = append(volumes, e.HomeVolume+":/home/regent")
+	}
 	st := ph.Step("Start " + e.ContainerName())
 	st.Start()
 	err = d.VM.Run(ctx, vm.RunSpec{
-		Name: e.ContainerName(), Image: img, CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS,
+		Name: e.ContainerName(), Image: e.Image, CPUs: e.CPUs, Memory: e.Memory, DNS: e.DNS,
 		// The default MTU (1280) is below what Tailscale's WireGuard packets need (1360).
 		MTU: 1500,
 		Env: map[string]string{
@@ -220,17 +260,119 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 			"REGENT_TS_HOSTNAME":    e.ContainerName(),
 			"REGENT_TS_TAGS":        strings.Join(Tags, " "),
 		},
-		Labels:  map[string]string{"dev.regent.name": o.Name, "dev.regent.profile": prof.Name},
-		Volumes: o.Volumes,
+		Labels:  map[string]string{"dev.regent.name": e.Name, "dev.regent.profile": e.Profile},
+		Volumes: volumes,
 	})
 	if err != nil {
 		st.Fail("")
-		return fail(Other, err)
+		return err
 	}
 	st.Done("")
+	return nil
+}
+
+// ResetOptions change what Reset does.
+type ResetOptions struct {
+	// Wipe also replaces the home volume: logins, history and files are lost, and the
+	// environment joins the tailnet again as a new device.
+	Wipe bool
+	// Agents, when set, replaces the environment's agents.
+	Agents *[]string
+	// WaitHTTPS: see CreateOptions.
+	WaitHTTPS bool
+}
+
+// Reset recreates an environment's machine from a fresh image: the system goes back to
+// the profile, with the current agents (or new ones), while the home volume, and with it
+// logins, history and the tailnet identity, stays.
+func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progress.Reporter) (*Result, error) {
+	fail := func(k Kind, err error) (*Result, error) {
+		return nil, &Error{Op: "reset", Env: name, Kind: k, Err: err}
+	}
+	e, err := load("reset", name)
+	if err != nil {
+		return nil, err
+	}
+	if e.HomeVolume == "" && !o.Wipe {
+		return fail(NoHome, nil)
+	}
+	if o.Agents != nil {
+		e.Agents = *o.Agents
+	}
+	prof, err := profiles.Get(e.Profile)
+	if err != nil {
+		return fail(Invalid, err)
+	}
+	features, err := profiles.Resolve(e.Agents)
+	if err != nil {
+		return fail(Invalid, err)
+	}
+	// A wiped home loses the tailnet identity: the environment joins again.
+	var key KeySource
+	var keyBytes []byte
+	if o.Wipe && e.Tailscale {
+		var ok bool
+		if key, ok = d.FindKey(ctx); !ok {
+			return fail(NeedsAuthKey, nil)
+		}
+		if keyBytes, err = readKey(ctx, key, rep); err != nil {
+			return fail(NeedsAuthKey, err)
+		}
+	}
+	img, err := image.Ensure(ctx, d.VM, rep, prof, features, e.DNS, d.CacheDir)
+	if err != nil {
+		return fail(Other, err)
+	}
+
+	ph := rep.Phase("Environment", "Environment ready", false)
+	st := ph.Step("Remove the old machine")
+	st.Start()
+	if _, ok, _ := d.VM.Inspect(ctx, e.ContainerName()); ok {
+		if err := d.VM.Delete(ctx, e.ContainerName()); err != nil {
+			st.Fail("")
+			return fail(Other, err)
+		}
+	}
+	st.Done("")
+	if o.Wipe {
+		if e.Tailscale && d.Devices != nil {
+			ds := ph.Step("Delete tailnet device")
+			ds.Start()
+			if dev, err := deviceOf(ctx, d.Devices, e); err == nil && dev != nil {
+				if err := d.Devices.DeleteDevice(ctx, dev.ID); err != nil {
+					ds.Fail(err.Error())
+				} else {
+					ds.Done(dev.Name)
+				}
+			} else {
+				ds.Skip("not in the tailnet")
+			}
+		}
+		e.TailnetName, e.TailnetURL = "", ""
+		if e.HomeVolume != "" && d.VM.VolumeExists(ctx, e.HomeVolume) {
+			ws := ph.Step("Wipe home")
+			ws.Start()
+			if err := d.VM.DeleteVolume(ctx, e.HomeVolume); err != nil {
+				ws.Fail("")
+				return fail(Other, err)
+			}
+			ws.Done("")
+		}
+		e.HomeVolume = HomeVolume(name)
+	}
+	e.Image = img
+	if err := e.Save(); err != nil {
+		return fail(Other, err)
+	}
+	if err := ensureHome(ctx, d, e, ph); err != nil {
+		return fail(Other, err)
+	}
+	if err := runMachine(ctx, d, e, ph); err != nil {
+		return fail(Other, err)
+	}
 	res, err := connect(ctx, d, e, keyBytes, key, httpsWait(o.WaitHTTPS), ph, rep, true)
 	if err != nil {
-		return res, wrap("create", o.Name, err)
+		return res, wrap("reset", name, err)
 	}
 	return res, nil
 }
@@ -662,8 +804,9 @@ func Orphans(ctx context.Context, d Deps) ([]tailnet.Device, error) {
 	return out, nil
 }
 
-// Remove deletes an environment's machine, Rex host, ssh entry, keys and state.
-func Remove(ctx context.Context, d Deps, name string, rep progress.Reporter) (*Removed, error) {
+// Remove deletes an environment's machine, home volume (unless keepHome), Rex host, ssh
+// entry, keys and state. A kept home is reused by a later create with the same name.
+func Remove(ctx context.Context, d Deps, name string, keepHome bool, rep progress.Reporter) (*Removed, error) {
 	e, err := load("rm", name)
 	if err != nil {
 		return nil, err
@@ -708,6 +851,15 @@ func Remove(ctx context.Context, d Deps, name string, rep progress.Reporter) (*R
 		}
 	}
 	st.Done("")
+	if e.HomeVolume != "" && !keepHome && d.VM.VolumeExists(ctx, e.HomeVolume) {
+		hs := rep.Step("Delete home " + e.HomeVolume)
+		hs.Start()
+		if err := d.VM.DeleteVolume(ctx, e.HomeVolume); err != nil {
+			hs.Fail("")
+			return nil, &Error{Op: "rm", Env: name, Err: err}
+		}
+		hs.Done("")
+	}
 	st = rep.Step("Remove Rex host, ssh config and keys")
 	st.Start()
 	_ = d.Rex.RemoveHost(ctx, name)

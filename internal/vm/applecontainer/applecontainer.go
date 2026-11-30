@@ -142,6 +142,25 @@ func (b Backend) Inspect(ctx context.Context, name string) (vm.Info, bool, error
 	return info, err == nil, err
 }
 
+// CreateVolume implements vm.Backend. Volumes are sparse ext4 images, so their nominal
+// size costs nothing until used.
+func (b Backend) CreateVolume(ctx context.Context, name string) error {
+	_, err := b.out(ctx, "volume", "create", "--label", "dev.regent=home", name)
+	return err
+}
+
+// VolumeExists implements vm.Backend.
+func (b Backend) VolumeExists(ctx context.Context, name string) bool {
+	_, err := b.out(ctx, "volume", "inspect", name)
+	return err == nil
+}
+
+// DeleteVolume implements vm.Backend.
+func (b Backend) DeleteVolume(ctx context.Context, name string) error {
+	_, err := b.out(ctx, "volume", "delete", name)
+	return err
+}
+
 // Exec implements vm.Backend. The process runs as user with HOME set to their home.
 func (b Backend) Exec(ctx context.Context, name, user string, stdin io.Reader, argv ...string) (string, error) {
 	args := []string{"exec"}

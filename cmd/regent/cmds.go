@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/frkcn/regent/internal/env"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/ui"
+	"github.com/frkcn/regent/profiles"
 )
 
 func (a *app) createCmd() *cobra.Command {
@@ -155,8 +157,123 @@ func (a *app) stopCmd() *cobra.Command {
 	}
 }
 
+func (a *app) resetCmd() *cobra.Command {
+	var (
+		o      env.ResetOptions
+		agents string
+		yes    bool
+	)
+	cmd := &cobra.Command{
+		Use:   "reset NAME",
+		Short: "Rebuild an environment's system from a fresh image; the home is kept",
+		Long: "Rebuild an environment's system from a fresh image, with the current agents (or\n" +
+			"new ones with --agents). /home/regent is a persistent volume, so your files, agent\n" +
+			"logins, history and the tailnet identity stay. --wipe replaces the home too.",
+		Example: "  regent reset dev\n  regent reset dev --agents claude,pi\n  regent reset dev --wipe",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			if cmd.Flags().Changed("agents") {
+				ids, err := profiles.ParseList(agents)
+				if err != nil {
+					return &ui.Problem{What: err.Error(), Fix: "regent agents ls"}
+				}
+				o.Agents = &ids
+			}
+			if o.Wipe && !yes {
+				if _, err := store.Load(name); err != nil {
+					return &env.Error{Op: "reset", Env: name, Kind: env.NotFound}
+				}
+				if err := confirmWipe(name); err != nil {
+					return err
+				}
+			}
+			if !a.quiet {
+				if e, err := store.Load(name); err == nil && (e.HomeVolume != "" || o.Wipe) {
+					what := "system; home kept"
+					if o.Wipe {
+						what = "system and home"
+					}
+					ui.Header("reset "+name, what)
+					fmt.Fprintln(os.Stderr)
+				}
+			}
+			began := time.Now()
+			p, rep := a.progress()
+			res, err := env.Reset(cmd.Context(), a.deps(), name, o, rep)
+			p.Stop()
+			if err != nil {
+				return err
+			}
+			a.finishInBackground(res)
+			a.printResult(res, time.Since(began))
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.BoolVar(&o.Wipe, "wipe", false, "also replace the home: files, agent logins and history are lost")
+	f.StringVar(&agents, "agents", "", "change the agents: IDs separated by commas, detected or none")
+	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate when it has to be issued again")
+	f.BoolVarP(&yes, "yes", "y", false, "don't ask before --wipe")
+	return cmd
+}
+
+// confirmWipe asks the user to type the name before a reset that deletes the home.
+func confirmWipe(name string) error {
+	if !interactive() {
+		return &ui.Problem{What: "Wiping an environment's home needs confirmation", Fix: fmt.Sprintf("regent reset %s --wipe --yes", name)}
+	}
+	t := ui.Stderr
+	fmt.Fprintf(os.Stderr, "%s This deletes %s's home: files, agent logins and history.\n", t.Paint(ui.Warning, t.Bold(t.G(ui.GWarning))), t.Bold(name))
+	fmt.Fprintf(os.Stderr, "\nType %s to confirm: ", t.Bold(name))
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != name {
+		return &ui.Problem{What: "Nothing changed", Why: "The name didn't match."}
+	}
+	fmt.Fprintln(os.Stderr)
+	return nil
+}
+
+func (a *app) forwardCmd() *cobra.Command {
+	var open bool
+	cmd := &cobra.Command{
+		Use:   "forward NAME PORT[:LOCAL_PORT]",
+		Short: "Open a port of an environment on this Mac (through Rex), until Ctrl-C",
+		Long: "Forward a port the environment listens on (also on its localhost) to this Mac,\n" +
+			"through Rex, so it works over the tailnet or ssh. The forward shows in Rex while it\n" +
+			"runs. --open also opens it in your browser.",
+		Example: "  regent forward dev 3000\n  regent forward dev 5432:15432\n  regent forward dev 8080 --open",
+		Args:    cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			if _, err := store.Load(name); err != nil {
+				return &env.Error{Op: "forward", Env: name, Kind: env.NotFound}
+			}
+			remote, local, _ := strings.Cut(args[1], ":")
+			if local == "" {
+				local = remote
+			}
+			for _, p := range []string{remote, local} {
+				if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+					return &ui.Problem{What: fmt.Sprintf("Invalid port %q", p), Fix: "regent forward NAME PORT[:LOCAL_PORT]"}
+				}
+			}
+			t := ui.Stderr
+			if open {
+				fmt.Fprintf(os.Stderr, "%s %s:%s → this Mac, opening in your browser %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, remote, t.Dim("(Ctrl-C to stop)"))
+				return execProcess([]string{"rex", "-S", name, "forward", "open", "-s", name, "localhost:" + remote})
+			}
+			fmt.Fprintf(os.Stderr, "%s %s:%s → %s %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, remote,
+				t.Bold("http://localhost:"+local), t.Dim("(Ctrl-C to stop)"))
+			return execProcess([]string{"rex", "-S", name, "forward", "new", "-s", name, "-L", "127.0.0.1:" + local + ":localhost:" + remote})
+		},
+	}
+	cmd.Flags().BoolVar(&open, "open", false, "open the forwarded port in your browser")
+	return cmd
+}
+
 func (a *app) rmCmd() *cobra.Command {
-	var yes bool
+	var yes, keepHome bool
 	cmd := &cobra.Command{
 		Use:   "rm NAME",
 		Short: "Delete an environment, its tailnet node, Rex host, ssh config and keys",
@@ -172,7 +289,7 @@ func (a *app) rmCmd() *cobra.Command {
 				}
 			}
 			p, rep := a.progress()
-			out, err := env.Remove(cmd.Context(), a.deps(), name, rep)
+			out, err := env.Remove(cmd.Context(), a.deps(), name, keepHome, rep)
 			p.Stop()
 			if err != nil {
 				return err
@@ -194,6 +311,7 @@ func (a *app) rmCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask for confirmation (for scripts)")
+	cmd.Flags().BoolVar(&keepHome, "keep-home", false, "keep the home volume; a later create with the same name reuses it")
 	return cmd
 }
 
@@ -203,8 +321,8 @@ func confirmByName(name string) error {
 		return &ui.Problem{What: "Deleting an environment needs confirmation", Fix: fmt.Sprintf("regent rm %s --yes", name)}
 	}
 	t := ui.Stderr
-	fmt.Fprintf(os.Stderr, "%s This deletes %s: its disk, Rex host and ssh keys.\n", t.Paint(ui.Warning, t.Bold(t.G(ui.GWarning))), t.Bold(name))
-	fmt.Fprintln(os.Stderr, "  Agent logins inside it are lost.")
+	fmt.Fprintf(os.Stderr, "%s This deletes %s: its system, home, Rex host and ssh keys.\n", t.Paint(ui.Warning, t.Bold(t.G(ui.GWarning))), t.Bold(name))
+	fmt.Fprintln(os.Stderr, "  Files, agent logins and history in it are lost (use --keep-home to keep them).")
 	fmt.Fprintf(os.Stderr, "\nType %s to confirm: ", t.Bold(name))
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil || strings.TrimSpace(line) != name {

@@ -137,6 +137,10 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.selected() != nil {
 				m.mode, m.input, m.status = modeDelete, "", ""
 			}
+		case "r":
+			if r := m.selected(); r != nil {
+				return m, runSelf("Reset "+r.Name, "reset", r.Name)
+			}
 		case "s":
 			if r := m.selected(); r != nil {
 				if r.State == "running" {
@@ -319,7 +323,7 @@ func (m dashModel) View() string {
 		f.WriteString(t.Paint(ui.Warning, t.Bold(t.G(ui.GWarning))) + " Type " + t.Bold(m.selected().Name) + " to delete it: " + t.Paint(ui.Accent, m.input+"█") + "  " + t.Dim("esc cancel"))
 	default:
 		key := func(k, label string) string { return t.Paint(ui.Accent, k) + " " + t.Dim(label) }
-		f.WriteString(strings.Join([]string{key("enter", "shell"), key("s", "start/stop"), key("n", "new"), key("d", "delete"), key("↑↓", "move"), key("q", "quit")}, "   "))
+		f.WriteString(strings.Join([]string{key("enter", "shell"), key("s", "start/stop"), key("r", "reset"), key("n", "new"), key("d", "delete"), key("↑↓", "move"), key("q", "quit")}, "   "))
 	}
 	return body + f.String()
 }

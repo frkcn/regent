@@ -22,15 +22,28 @@ ARG REX_CHANNEL=preview
 RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball --channel "$REX_CHANNEL" \
  && rex version
 
+# Tools live in /opt/regent (part of the image); /home/regent is a persistent volume
+# (your files, logins, history), mounted over the image's home. Agents and runtimes must
+# therefore never install into $HOME at build time.
+ENV MISE_DATA_DIR=/opt/regent/mise \
+    MISE_CACHE_DIR=/opt/regent/mise/cache \
+    MISE_GLOBAL_CONFIG_FILE=/opt/regent/mise/config.toml
+RUN install -d -o regent -g regent /opt/regent /opt/regent/bin /opt/regent/agents /opt/regent/mise
+
 # mise manages language runtimes (Node for npm-based agents, and whatever projects need).
 RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
- && mise --version
+ && mise --version \
+ && chown -R regent:regent /opt/regent
 
-# Login shells (Rex sessions, ssh) see user-installed tools and mise-managed runtimes.
+# Login shells (Rex sessions, ssh): your own tools first, then regent's, then runtimes.
+# The ENV above only reaches processes started by the container runtime; ssh and Rex
+# sessions are new logins, so repeat it for login shells and PAM (/etc/environment).
 RUN printf '%s\n' \
-      'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"' \
-      '[ -d "$HOME/.opencode/bin" ] && export PATH="$HOME/.opencode/bin:$PATH"' \
-      > /etc/profile.d/regent.sh
+      'export MISE_DATA_DIR=/opt/regent/mise MISE_CACHE_DIR=/opt/regent/mise/cache MISE_GLOBAL_CONFIG_FILE=/opt/regent/mise/config.toml' \
+      'export PATH="$HOME/.local/bin:/opt/regent/bin:/opt/regent/mise/shims:$PATH"' \
+      > /etc/profile.d/regent.sh \
+ && printf '%s\n' MISE_DATA_DIR=/opt/regent/mise MISE_CACHE_DIR=/opt/regent/mise/cache MISE_GLOBAL_CONFIG_FILE=/opt/regent/mise/config.toml \
+      >> /etc/environment
 
 COPY entrypoint.sh /usr/local/bin/regent-entrypoint
 RUN chmod 0755 /usr/local/bin/regent-entrypoint

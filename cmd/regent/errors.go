@@ -43,6 +43,10 @@ func explain(err error) error {
 			Why:  errText(e.Err) + "\nThe environment is running and reachable over ssh.",
 			Fix:  fmt.Sprintf("check the key is valid, reusable and tagged %s, then: regent start %s", strings.Join(env.Tags, ","), name),
 		}
+	case env.NoHome:
+		return &ui.Problem{What: fmt.Sprintf("%s was made before persistent homes", name),
+			Why: "Its home lives inside the machine, so a reset would delete it. Copy out what you need first.",
+			Fix: fmt.Sprintf("regent reset %s --wipe   (it gets a persistent home from then on)", name)}
 	case env.Gone:
 		return &ui.Problem{What: fmt.Sprintf("The machine for %s is gone", name), Fix: fmt.Sprintf("regent rm %s --yes && regent create %s", name, name)}
 	}

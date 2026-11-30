@@ -1,6 +1,9 @@
 #!/bin/bash
-# Google Antigravity CLI (agy), the successor to Gemini CLI. Official installer, which puts
-# the binary in ~/.local/bin. Runs as the regent user.
+# Google Antigravity CLI (agy), the successor to Gemini CLI: official installer, into
+# /opt/regent/agents/antigravity. Runs as regent.
 set -euo pipefail
+export HOME=/opt/regent/agents/antigravity
+mkdir -p "$HOME"
 curl -fsSL https://antigravity.google/cli/install.sh | bash
-~/.local/bin/agy --version
+ln -sf "$HOME/.local/bin/agy" /opt/regent/bin/agy
+/opt/regent/bin/agy --version

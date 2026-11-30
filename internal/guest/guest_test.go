@@ -15,6 +15,14 @@ import (
 type localShell struct{ vm.Backend }
 
 func (localShell) Exec(ctx context.Context, _, _ string, stdin io.Reader, argv ...string) (string, error) {
+	if argv[0] == "env" { // run the script itself; the clean environment is the guest's business
+		for i, a := range argv {
+			if a == "bash" {
+				argv = argv[i:]
+				break
+			}
+		}
+	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin = stdin
 	out, err := cmd.Output()
