@@ -15,6 +15,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/frkcn/regent/internal/env"
+	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/profiles"
@@ -26,6 +27,7 @@ func (a *app) createCmd() *cobra.Command {
 		noTailscale bool
 		network     string
 		agents      string
+		shareFlag   string
 	)
 	cmd := &cobra.Command{
 		Use:     "create NAME",
@@ -44,11 +46,11 @@ func (a *app) createCmd() *cobra.Command {
 			if !a.quiet {
 				ui.Header("create "+o.Name, fmt.Sprintf("%s · %d CPU · %s", o.Profile, o.CPUs, o.Memory))
 			}
-			c, err := a.chooseForCreate(cmd.Context(), cmd, o.Name, network, agents)
+			c, err := a.chooseForCreate(cmd.Context(), cmd, o.Name, network, agents, shareFlag)
 			if err != nil {
 				return err
 			}
-			o.Tailscale, o.Agents = c.network == netTailnet, c.agents
+			o.Tailscale, o.Agents, o.Share = c.network == netTailnet, c.agents, c.share
 			if !a.quiet {
 				fmt.Fprintln(os.Stderr)
 			}
@@ -61,10 +63,12 @@ func (a *app) createCmd() *cobra.Command {
 			}
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
+			a.rexAppAdd(cmd.Context(), res)
 			return nil
 		},
 	}
 	f := cmd.Flags()
+	f.StringVar(&shareFlag, "share", "", "logins and settings to share with other environments: items separated by commas, or none (see regent share ls)")
 	f.StringVar(&o.Profile, "profile", "linux", "environment profile")
 	f.IntVar(&o.CPUs, "cpus", 4, "virtual CPUs")
 	f.StringVar(&o.Memory, "memory", "8G", "memory, e.g. 8G")
@@ -159,9 +163,10 @@ func (a *app) stopCmd() *cobra.Command {
 
 func (a *app) resetCmd() *cobra.Command {
 	var (
-		o      env.ResetOptions
-		agents string
-		yes    bool
+		o         env.ResetOptions
+		agents    string
+		shareFlag string
+		yes       bool
 	)
 	cmd := &cobra.Command{
 		Use:   "reset NAME",
@@ -179,6 +184,13 @@ func (a *app) resetCmd() *cobra.Command {
 					return &ui.Problem{What: err.Error(), Fix: "regent agents ls"}
 				}
 				o.Agents = &ids
+			}
+			if cmd.Flags().Changed("share") {
+				ids, err := share.Parse(shareFlag)
+				if err != nil {
+					return &ui.Problem{What: err.Error(), Fix: "regent share ls"}
+				}
+				o.Share = &ids
 			}
 			if o.Wipe && !yes {
 				if _, err := store.Load(name); err != nil {
@@ -213,6 +225,7 @@ func (a *app) resetCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.BoolVar(&o.Wipe, "wipe", false, "also replace the home: files, agent logins and history are lost")
 	f.StringVar(&agents, "agents", "", "change the agents: IDs separated by commas, detected or none")
+	f.StringVar(&shareFlag, "share", "", "change what it shares with other environments: items separated by commas, or none")
 	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate when it has to be issued again")
 	f.BoolVarP(&yes, "yes", "y", false, "don't ask before --wipe")
 	return cmd
@@ -304,9 +317,7 @@ func (a *app) rmCmd() *cobra.Command {
 				}
 				ui.Callout(ui.Warning, msg, fix)
 			}
-			if out.Env.TailnetURL != "" {
-				ui.Callout(ui.Info, "If you added "+out.Env.TailnetURL+" in Rex.app, remove that host there too.", "")
-			}
+			a.rexAppRemove(cmd.Context(), out.Env)
 			return nil
 		},
 	}
@@ -383,8 +394,11 @@ func (a *app) printResult(r *env.Result, took time.Duration) {
 	fmt.Printf("  %s  Add Remote Host… %s%s\n", t.Dim("Rex.app"), t.Bold(addr), note)
 	fmt.Printf("  %s  %s\n", t.Dim("CLI    "), t.Paint(ui.Accent, "rex -S "+e.Name+" ls"))
 	fmt.Printf("  %s  regent ssh %s\n", t.Dim("Shell  "), e.Name)
+	if len(e.Share) > 0 {
+		fmt.Printf("  %s  %s %s\n", t.Dim("Shared "), shareNames(e.Share), t.Dim("(log in once in any environment sharing it)"))
+	}
 	if len(r.Versions) > 0 {
-		fmt.Printf("\n%s  %s\n", t.Bold("Agents"), t.Dim("log in inside the environment; regent never copies logins from your Mac"))
+		fmt.Printf("\n%s  %s\n", t.Bold("Agents"), t.Dim("log in inside the environment, once per shared agent"))
 		for _, v := range r.Versions {
 			out := v.Output
 			if !v.OK {

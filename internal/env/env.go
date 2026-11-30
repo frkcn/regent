@@ -16,6 +16,7 @@ import (
 	"github.com/frkcn/regent/internal/guest"
 	"github.com/frkcn/regent/internal/image"
 	"github.com/frkcn/regent/internal/progress"
+	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/vm"
@@ -115,6 +116,7 @@ type CreateOptions struct {
 	Mounts    []string // as given by the user, kept in the store
 	Volumes   []string // backend volume specs for Mounts
 	Agents    []string // feature IDs
+	Share     []string // shared items (internal/share), mounted from the Mac's store
 	Tailscale bool
 	// WaitHTTPS waits for the tailnet HTTPS certificate before returning. Otherwise the
 	// environment is registered with ssh only and Result.HTTPSPending is set; call
@@ -196,7 +198,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	e := &store.Env{
 		Name: o.Name, Profile: prof.Name, Backend: prof.Backend, Image: img,
 		CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS, Mounts: o.Mounts, Volumes: o.Volumes,
-		Agents: o.Agents, Tailscale: o.Tailscale, Created: time.Now().UTC(),
+		Agents: o.Agents, Share: o.Share, Tailscale: o.Tailscale, Created: time.Now().UTC(),
 		HomeVolume: HomeVolume(o.Name),
 	}
 	if e.Agents == nil {
@@ -249,17 +251,26 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 	if e.HomeVolume != "" {
 		volumes = append(volumes, e.HomeVolume+":/home/regent")
 	}
+	if err := share.Ensure(e.Share); err != nil {
+		return err
+	}
+	shareEnv, shareVolumes := share.Guest(e.Share)
+	volumes = append(volumes, shareVolumes...)
+	runEnv := map[string]string{
+		"REGENT_AUTHORIZED_KEY": pub,
+		"REGENT_TS_HOSTNAME":    e.ContainerName(),
+		"REGENT_TS_TAGS":        strings.Join(Tags, " "),
+	}
+	for k, v := range shareEnv {
+		runEnv[k] = v
+	}
 	st := ph.Step("Start " + e.ContainerName())
 	st.Start()
 	err = d.VM.Run(ctx, vm.RunSpec{
 		Name: e.ContainerName(), Image: e.Image, CPUs: e.CPUs, Memory: e.Memory, DNS: e.DNS,
 		// The default MTU (1280) is below what Tailscale's WireGuard packets need (1360).
-		MTU: 1500,
-		Env: map[string]string{
-			"REGENT_AUTHORIZED_KEY": pub,
-			"REGENT_TS_HOSTNAME":    e.ContainerName(),
-			"REGENT_TS_TAGS":        strings.Join(Tags, " "),
-		},
+		MTU:     1500,
+		Env:     runEnv,
 		Labels:  map[string]string{"dev.regent.name": e.Name, "dev.regent.profile": e.Profile},
 		Volumes: volumes,
 	})
@@ -278,6 +289,8 @@ type ResetOptions struct {
 	Wipe bool
 	// Agents, when set, replaces the environment's agents.
 	Agents *[]string
+	// Share, when set, replaces the environment's shared items.
+	Share *[]string
 	// WaitHTTPS: see CreateOptions.
 	WaitHTTPS bool
 }
@@ -298,6 +311,9 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	}
 	if o.Agents != nil {
 		e.Agents = *o.Agents
+	}
+	if o.Share != nil {
+		e.Share = *o.Share
 	}
 	prof, err := profiles.Get(e.Profile)
 	if err != nil {

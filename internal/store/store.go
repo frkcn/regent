@@ -26,6 +26,7 @@ type Env struct {
 	Volumes     []string  `json:"volumes,omitempty"`     // backend specs for Mounts
 	HomeVolume  string    `json:"home_volume,omitempty"` // persistent /home/regent; empty for environments made before it existed
 	Agents      []string  `json:"agents"`
+	Share       []string  `json:"share,omitempty"` // shared items (internal/share)
 	Tailscale   bool      `json:"tailscale"`
 	TailnetURL  string    `json:"tailnet_url,omitempty"`
 	TailnetName string    `json:"tailnet_name,omitempty"` // device FQDN, known once joined

@@ -12,6 +12,14 @@ import (
 type Config struct {
 	Create    Create    `toml:"create"`
 	Tailscale Tailscale `toml:"tailscale"`
+	Rex       Rex       `toml:"rex"`
+}
+
+// Rex holds how regent works with the Rex app.
+type Rex struct {
+	// AppHosts: "assist" (default) opens Rex.app's Add Remote Host with the address on the
+	// clipboard after create, and its Remove Host after rm; "off" only prints them.
+	AppHosts string `toml:"app_hosts,omitempty"`
 }
 
 // Tailscale holds secret references (op://..., keychain:SERVICE/ACCOUNT, file:..., env:...)
@@ -35,6 +43,9 @@ type Create struct {
 	// Network is how Rex reaches new environments: "tailnet" (Tailscale, with ssh as the
 	// backup) or "ssh" (this Mac only). Empty means "not chosen yet" (regent asks).
 	Network string `toml:"network,omitempty"`
+	// Share lists the items (logins and settings) new environments share; nil means
+	// "not chosen yet" (regent asks).
+	Share *[]string `toml:"share,omitempty"`
 }
 
 // ConfigPath is the config file location.

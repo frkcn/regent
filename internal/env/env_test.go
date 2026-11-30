@@ -594,3 +594,46 @@ func TestResetOldEnvironmentNeedsWipe(t *testing.T) {
 		t.Errorf("wipe didn't give it a home volume: %q", e.HomeVolume)
 	}
 }
+
+func TestSharedItemsAreMountedOnlyWhereChosen(t *testing.T) {
+	r := newRig(t)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	ctx := context.Background()
+	o := opts("dev")
+	o.Share = []string{"claude-code", "git"}
+	if _, err := Create(ctx, r.deps, o, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	spec := r.vm.Machines["regent-dev"].Spec
+	var shared []string
+	for _, v := range spec.Volumes {
+		if strings.Contains(v, ":/regent-shared/") {
+			shared = append(shared, v[strings.Index(v, ":/")+1:])
+		}
+	}
+	if want := []string{"/regent-shared/claude-code", "/regent-shared/git"}; !reflect.DeepEqual(shared, want) {
+		t.Errorf("shared mounts = %v, want %v", shared, want)
+	}
+	if !strings.Contains(spec.Env["REGENT_SHARE_ENV"], "CLAUDE_CONFIG_DIR=/regent-shared/claude-code") {
+		t.Errorf("REGENT_SHARE_ENV = %q", spec.Env["REGENT_SHARE_ENV"])
+	}
+
+	// Another environment without sharing sees none of it.
+	if _, err := Create(ctx, r.deps, opts("other"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range r.vm.Machines["regent-other"].Spec.Volumes {
+		if strings.Contains(v, "regent-shared") {
+			t.Errorf("unshared environment got %s", v)
+		}
+	}
+
+	// Reset can change what's shared.
+	none := []string{}
+	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{Share: &none}, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if env := r.vm.Machines["regent-dev"].Spec.Env["REGENT_SHARE_ENV"]; env != "" {
+		t.Errorf("after reset --share none: %q", env)
+	}
+}

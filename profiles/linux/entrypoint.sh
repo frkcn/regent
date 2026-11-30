@@ -24,6 +24,26 @@ if [ -n "${REGENT_AUTHORIZED_KEY:-}" ]; then
   chmod 0600 "$home/.ssh/authorized_keys"
 fi
 
+# Shared items (regent share): settings and logins mounted from the Mac at
+# /regent-shared/<item>. Point the tools at them for every login shell, and link the
+# directories of tools that have no setting for it. A local copy is moved aside, not lost.
+: > /etc/profile.d/regent-share.sh
+if [ -n "${REGENT_SHARE_ENV:-}" ]; then
+  printf '%s\n' "$REGENT_SHARE_ENV" | tr ';' '\n' | while IFS= read -r kv; do
+    [ -n "$kv" ] && printf 'export %s="%s"\n' "${kv%%=*}" "${kv#*=}"
+  done > /etc/profile.d/regent-share.sh
+fi
+if [ -n "${REGENT_SHARE_LINKS:-}" ]; then
+  printf '%s\n' "$REGENT_SHARE_LINKS" | tr ';' '\n' | while IFS= read -r link; do
+    [ -n "$link" ] || continue
+    path="$home/${link%%=*}" target="${link#*=}"
+    runuser -u regent -- mkdir -p "$target"
+    if [ -e "$path" ] && [ ! -L "$path" ]; then mv "$path" "$path.local-$(date +%Y%m%d%H%M%S)"; fi
+    runuser -u regent -- mkdir -p "$(dirname "$path")"
+    ln -sfn "$target" "$path" && chown -h regent:regent "$path"
+  done
+fi
+
 ssh-keygen -A >/dev/null
 /usr/sbin/sshd -e
 
