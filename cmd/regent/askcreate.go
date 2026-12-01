@@ -8,6 +8,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/huh"
+	"github.com/charmbracelet/lipgloss"
+	"golang.org/x/term"
 
 	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
@@ -171,11 +173,19 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 		}})
 	}
 
+	// The design's spacing (a blank line, the tab bar, a rule, a blank line) unless the
+	// terminal is too short for the tallest tab: then the bar alone.
+	roomy := true
+	if _, rows, err := term.GetSize(int(os.Stderr.Fd())); err == nil && rows < 28 {
+		roomy = false
+	}
 	groups := make([]*huh.Group, len(tabs))
 	for i, t := range tabs {
 		groups[i] = huh.NewGroup(t.fields...)
 		if len(tabs) > 1 {
-			groups[i] = groups[i].Title(tabBar(tabs, i))
+			groups[i] = groups[i].Title(tabHeader(tabs, i, roomy))
+		} else if roomy {
+			groups[i] = groups[i].Title(" ")
 		}
 	}
 	if err := huh.NewForm(groups...).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
@@ -232,6 +242,16 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 		fmt.Fprintln(os.Stderr)
 	}
 	return nil
+}
+
+// tabHeader is the tab bar, with the design's spacing and rule when roomy.
+func tabHeader(tabs []tab, active int, roomy bool) string {
+	bar := tabBar(tabs, active)
+	if !roomy {
+		return bar
+	}
+	rule := ui.Stderr.Paint(ui.Muted, strings.Repeat("─", lipgloss.Width(bar)))
+	return "\n" + bar + "\n" + rule + "\n"
 }
 
 // tabBar renders the tabs with tab i active: done ones checked, later ones dimmed.
