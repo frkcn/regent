@@ -59,18 +59,32 @@ local function window_of(ctx)
   if ok and d and d.block then return d.block.window_id end
 end
 
+-- focus moves the keyboard to block, again a moment later: the palette that ran the
+-- action gives focus back to where it was when it closes.
+local function focus(ctx, block)
+  if not block then return end
+  local function go() pcall(rex.call, "session.focus_block", { session_id = ctx.session_id, block_id = block }) end
+  go()
+  rex.sleep(0.25)
+  go()
+end
+
 -- float runs regent with args in a floating terminal over the current window, and
 -- keeps it open until enter so the result can be read.
 local function float(ctx, label, args)
   local argv = { "/bin/sh", "-c", '"$@"; s=$?; echo; printf "Press enter to close"; read _; exit $s', "regent", REGENT }
   for _, a in ipairs(args) do argv[#argv + 1] = a end
-  return rex.call("session.new_layer", {
+  -- Through the login shell (not shell = "none"), so the PATH is the one your
+  -- terminals have and regent finds your agents and tools.
+  local r = rex.call("session.new_layer", {
     session_id = ctx.session_id,
     window_id = window_of(ctx),
     bounds = { 0.08, 0.06, 0.84, 0.88 },
     focus = true,
-    layout = { block = { flavor = SHELL, label = label, options = { shell = "none", command = argv } } },
+    layout = { block = { flavor = SHELL, label = label, options = { command = argv, interactive = true } } },
   })
+  focus(ctx, r and r.block_ids and r.block_ids[1])
+  return r
 end
 
 local function running(e) return e.state == "running" end
@@ -88,11 +102,13 @@ rex.action{ name = "regent_open", title = "Regent: Open Environment…", run = f
   for _, e in ipairs(environments()) do
     if e.name == name and e.state ~= "running" then regent("start", name) end
   end
-  return rex.call("session.new_window", {
+  local r = rex.call("session.new_window", {
     session_id = ctx.session_id,
     window_label = name,
-    layout = { block = { flavor = SHELL, label = name, options = { shell = "none", command = { REGENT, "ssh", name } } } },
+    layout = { block = { flavor = SHELL, label = name, options = { command = { REGENT, "ssh", name }, interactive = true } } },
   })
+  focus(ctx, r and r.block_ids and r.block_ids[1])
+  return r
 end }
 
 rex.action{ name = "regent_start", title = "Regent: Start Environment…", run = function()

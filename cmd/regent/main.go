@@ -107,6 +107,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	fillPath()
 	a := &app{}
 	if os.Getenv("REGENT_TRACE") != "" {
 		a.trace = run.NewTrace()
