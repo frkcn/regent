@@ -44,6 +44,7 @@ go build -o bin/regent ./cmd/regent
 ./bin/regent ls
 ./bin/regent ssh dev                       # or: rex -S dev ls, or add the tailnet URL in Rex.app
 ./bin/regent stop dev && ./bin/regent start dev
+./bin/regent idle dev 30m                   # stop it after 30 minutes unused; connecting (ssh, Rex) starts it again
 ./bin/regent reset dev                     # fresh system from the profile; home kept (--agents …, --wipe)
 ./bin/regent forward dev 3000              # the environment's port 3000 on http://localhost:3000 (--open)
 ./bin/regent rm dev                        # asks you to type the name; --yes for scripts, --keep-home

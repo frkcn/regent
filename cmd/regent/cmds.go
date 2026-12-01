@@ -32,6 +32,7 @@ func (a *app) createCmd() *cobra.Command {
 		agents      string
 		shareFlag   string
 		guard       guardFlags
+		idleStop    string
 	)
 	cmd := &cobra.Command{
 		Use:     "create NAME",
@@ -107,6 +108,9 @@ func (a *app) createCmd() *cobra.Command {
 				notice("Creating "+o.Name+" failed", failure(err), "")
 				return err
 			}
+			if err := setIdle(o.Name, idleStop, cmd.Flags().Changed("idle-stop")); err != nil {
+				fmt.Fprintf(os.Stderr, "%s idle stop: %v\n", ui.Stderr.Paint(ui.Warning, ui.Stderr.G(ui.GWarning)), err)
+			}
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
 			if a.rexAppAdd(res) {
@@ -124,6 +128,7 @@ func (a *app) createCmd() *cobra.Command {
 	f.StringVar(&o.Profile, "profile", "linux", "linux, macos (macOS 27, Tart) or xcode (macOS with Xcode and the simulators)")
 	f.BoolVar(&o.Desktop, "desktop", false, "add a Linux desktop (Xfce, Chromium) you open in your browser with regent desktop NAME")
 	guard.add(cmd)
+	f.StringVar(&idleStop, "idle-stop", "", "stop it after this long idle, e.g. 30m (off: never); default: your saved default (regent config set idle-stop)")
 	f.IntVar(&o.CPUs, "cpus", 4, "virtual CPUs")
 	f.StringVar(&o.Memory, "memory", "8G", "memory, e.g. 8G")
 	f.StringVar(&o.DNS, "dns", "1.1.1.1", "DNS server for the guest and image builds")

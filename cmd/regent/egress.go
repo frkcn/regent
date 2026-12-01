@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/charmbracelet/huh"
@@ -136,64 +135,9 @@ func syncPolicy(cfg *store.Config) error {
 	return p.Save(egress.PolicyPath(store.StateRoot()))
 }
 
-func proxyPlist() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "LaunchAgents", "dev.regent.egress.plist")
-}
-
 // ensureProxyService installs and starts the proxy as a launchd agent (kept running).
 func ensureProxyService() error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if p, err := filepath.EvalSymlinks(self); err == nil {
-		self = p
-	}
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>dev.regent.egress</string>
-  <key>ProgramArguments</key>
-  <array><string>%s</string><string>egress</string><string>serve</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>5</integer>
-  <key>StandardOutPath</key><string>%s</string>
-  <key>StandardErrorPath</key><string>%s</string>
-</dict>
-</plist>
-`, self, filepath.Join(egressDir(), "proxy.log"), filepath.Join(egressDir(), "proxy.log"))
-	if err := os.MkdirAll(egressDir(), 0o700); err != nil {
-		return err
-	}
-	old, _ := os.ReadFile(proxyPlist())
-	domain := "gui/" + strconv.Itoa(os.Getuid())
-	if string(old) != plist {
-		if err := os.MkdirAll(filepath.Dir(proxyPlist()), 0o755); err != nil {
-			return err
-		}
-		_ = exec.Command("launchctl", "bootout", domain+"/dev.regent.egress").Run()
-		if err := os.WriteFile(proxyPlist(), []byte(plist), 0o644); err != nil {
-			return err
-		}
-	}
-	if exec.Command("launchctl", "print", domain+"/dev.regent.egress").Run() != nil {
-		if out, err := exec.Command("launchctl", "bootstrap", domain, proxyPlist()).CombinedOutput(); err != nil {
-			return fmt.Errorf("launchctl bootstrap: %v: %s", err, out)
-		}
-	}
-	// A rebuilt or updated regent: restart the proxy so it runs the new binary.
-	if fi, err := os.Stat(self); err == nil {
-		stamp := filepath.Join(egressDir(), "binary")
-		cur := fmt.Sprintf("%d", fi.ModTime().UnixNano())
-		if old, _ := os.ReadFile(stamp); string(old) != cur {
-			_ = exec.Command("launchctl", "kickstart", "-k", domain+"/dev.regent.egress").Run()
-			_ = os.WriteFile(stamp, []byte(cur), 0o600)
-		}
-	}
-	return nil
+	return ensureAgent("dev.regent.egress", []string{"egress", "serve"}, filepath.Join(egressDir(), "proxy.log"))
 }
 
 func (a *app) egressCmd() *cobra.Command {
@@ -399,7 +343,8 @@ func serveEnv(ctx context.Context, p *egress.Proxy, name string, port int) {
 func tunnel(ctx context.Context, name string, port int) {
 	host := store.ContainerName(name)
 	for ctx.Err() == nil {
-		c := exec.CommandContext(ctx, "ssh", "-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
+		// ProxyCommand=none: the tunnel waits for the environment; it mustn't wake it.
+		c := exec.CommandContext(ctx, "ssh", "-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ProxyCommand=none",
 			"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
 			"-R", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", egress.Port, port), host)
 		out, err := c.CombinedOutput()
@@ -412,45 +357,6 @@ func tunnel(ctx context.Context, name string, port int) {
 			return
 		case <-time.After(3 * time.Second):
 		}
-	}
-}
-
-// containerNames maps a guest IP to its environment name (container labels), cached.
-func containerNames() func(ip string) string {
-	var mu sync.Mutex
-	var at time.Time
-	byIP := map[string]string{}
-	return func(ip string) string {
-		mu.Lock()
-		defer mu.Unlock()
-		if n, ok := byIP[ip]; ok && time.Since(at) < 10*time.Second {
-			return n
-		}
-		out, err := exec.Command("container", "ls", "--format", "json").Output()
-		if err != nil {
-			return ""
-		}
-		var cs []struct {
-			Configuration struct {
-				Labels map[string]string `json:"labels"`
-			} `json:"configuration"`
-			Status struct {
-				Networks []struct {
-					Address string `json:"ipv4Address"`
-				} `json:"networks"`
-			} `json:"status"`
-		}
-		if json.Unmarshal(out, &cs) != nil {
-			return ""
-		}
-		byIP, at = map[string]string{}, time.Now()
-		for _, c := range cs {
-			for _, n := range c.Status.Networks {
-				addr, _, _ := strings.Cut(n.Address, "/")
-				byIP[addr] = c.Configuration.Labels["dev.regent.name"]
-			}
-		}
-		return byIP[ip]
 	}
 }
 

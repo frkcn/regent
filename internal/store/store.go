@@ -37,6 +37,7 @@ type Env struct {
 	Allow        []string  `json:"allow,omitempty"`         // hosts a guarded environment may reach
 	Secrets      []string  `json:"secrets,omitempty"`       // secrets the proxy injects for it
 	ProxyPort    int       `json:"proxy_port,omitempty"`    // the proxy's loopback port for it
+	IdleStop     string    `json:"idle_stop,omitempty"`     // stop after this long idle (Go duration); empty: never
 	VNCPassword  string    `json:"vnc_password,omitempty"`  // unused since Screen Relay (kept for old records)
 	DesktopToken string    `json:"desktop_token,omitempty"` // macOS: Screen Relay's access token
 	Created      time.Time `json:"created"`

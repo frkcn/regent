@@ -344,6 +344,8 @@ func (c *conditional) WithKeyMap(k *huh.KeyMap) huh.Field {
 	c.Field = c.Field.WithKeyMap(k)
 	return c
 }
+
+//lint:ignore SA1019 huh.Field still requires it
 func (c *conditional) WithAccessible(v bool) huh.Field { c.Field = c.Field.WithAccessible(v); return c }
 func (c *conditional) WithWidth(w int) huh.Field       { c.Field = c.Field.WithWidth(w); return c }
 func (c *conditional) WithHeight(h int) huh.Field      { c.Field = c.Field.WithHeight(h); return c }

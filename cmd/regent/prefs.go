@@ -228,6 +228,7 @@ func (a *app) configCmd() *cobra.Command {
 				{t.Bold("share"), shared},
 				{t.Bold("git"), git},
 				{t.Bold("rex-app"), rexApp},
+				{t.Bold("idle-stop"), orOff(cfg.Create.IdleStop)},
 				{t.Bold("tailnet"), creds},
 			})
 			fmt.Println(t.Dim("\n" + store.ConfigPath()))
@@ -235,8 +236,8 @@ func (a *app) configCmd() *cobra.Command {
 		},
 	}
 	cmd.AddCommand(&cobra.Command{
-		Use:   "set network|agents|share|git|rex-app VALUE",
-		Short: "Set a default: network tailnet|ssh, agents ID,ID|detected|none, share ITEM,ITEM|none, git 'Name <email>'|off, rex-app copy|off",
+		Use:   "set network|agents|share|git|rex-app|idle-stop VALUE",
+		Short: "Set a default: network tailnet|ssh, agents ID,ID|detected|none, share ITEM,ITEM|none, git 'Name <email>'|off, rex-app copy|off, idle-stop 30m|off",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := store.LoadConfig()
@@ -293,8 +294,12 @@ func (a *app) configCmd() *cobra.Command {
 					return &ui.Problem{What: fmt.Sprintf("Unknown rex-app %q", args[1]), Fix: "regent config set rex-app copy, or off"}
 				}
 				cfg.Rex.AppHosts = args[1]
+			case "idle-stop":
+				if cfg.Create.IdleStop, err = parseIdle(args[1]); err != nil {
+					return err
+				}
 			default:
-				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network, agents, share, git or rex-app (tailnet credentials: regent tailnet setup)"}
+				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network, agents, share, git, rex-app or idle-stop (tailnet credentials: regent tailnet setup)"}
 			}
 			if err := cfg.Save(); err != nil {
 				return err

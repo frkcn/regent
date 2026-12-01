@@ -75,6 +75,10 @@ func Entry(alias, ip, key, knownHosts string) string {
 	return EntryFor(alias, ip, "regent", key, knownHosts)
 }
 
+// ProxyFor is the ProxyCommand that wakes a stopped environment on connect and reaches its
+// current address (set by regent; empty: none).
+var ProxyFor func(name string) string
+
 // EntryFor is the Host block for an environment whose guest account is user.
 func EntryFor(alias, ip, user, key, knownHosts string) string {
 	return fmt.Sprintf(`# Managed by regent. Rewritten on every start.
@@ -84,10 +88,11 @@ Host %s
   IdentityFile %s
   IdentitiesOnly yes
   UserKnownHostsFile %s
+  HostKeyAlias %s
   StrictHostKeyChecking accept-new
   ForwardAgent no
-  ConnectTimeout 5
-`, alias, ip, user, key, knownHosts)
+  ConnectTimeout 90
+`, alias, ip, user, key, knownHosts, alias)
 }
 
 // Write writes the Host block for an environment. Called whenever its IP may have changed
@@ -96,7 +101,13 @@ func (f Files) Write(env *store.Env, ip string) error {
 	if err := os.MkdirAll(f.dir(), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(f.entry(env.Name), []byte(EntryFor(env.ContainerName(), ip, env.GuestUser(), store.KeyPath(env.Name), store.KnownHostsPath(env.Name))), 0o600)
+	entry := EntryFor(env.ContainerName(), ip, env.GuestUser(), store.KeyPath(env.Name), store.KnownHostsPath(env.Name))
+	if ProxyFor != nil {
+		if pc := ProxyFor(env.Name); pc != "" {
+			entry += "  ProxyCommand " + pc + "\n"
+		}
+	}
+	return os.WriteFile(f.entry(env.Name), []byte(entry), 0o600)
 }
 
 // Remove deletes an environment's Host block.
