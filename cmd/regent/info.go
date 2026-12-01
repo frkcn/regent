@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -106,6 +107,7 @@ func (a *app) doctorCmd() *cobra.Command {
 				add("Tailscale", false, err == nil, "OAuth client works (one-time keys, device cleanup)", "check the [tailscale] references in "+store.ConfigPath())
 				if err == nil {
 					add("Tailscale", false, len(orphans) == 0, fmt.Sprintf("%d leftover tag:regent device(s)", len(orphans)), "regent tailnet prune")
+					a.checkPolicy(ctx, add)
 				}
 			} else if src, ok := tailnet.Find(ctx); ok || a.tailscaleConfig().AuthKey != "" {
 				label := "reusable auth key"
@@ -178,6 +180,30 @@ func (a *app) doctorCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON for scripts and agents")
 	return cmd
+}
+
+// checkPolicy reads the tailnet policy file and reports who can reach the environments.
+func (a *app) checkPolicy(ctx context.Context, add func(group string, required, ok bool, label, fix string)) {
+	ts := a.tailscaleConfig()
+	api := &tailnet.API{Credentials: tailnet.RefCredentials(ts.OAuthClientID, ts.OAuthClientSecret)}
+	p, err := api.Policy(ctx)
+	switch {
+	case errors.Is(err, tailnet.ErrNoPolicyAccess):
+		add("Tailscale", false, false, "access rules not checked: the OAuth client can't read the policy file",
+			"give the OAuth client the scope policy_file:read (admin console › Settings › Trust credentials); if it can't be changed, make a new client with it and run regent tailnet setup")
+		return
+	case err != nil:
+		add("Tailscale", false, false, "access rules not checked: "+err.Error(), "try again; regent doctor -v shows more")
+		return
+	}
+	findings := p.Audit(env.Tags[0])
+	if len(findings) == 0 {
+		add("Tailscale", false, true, "access rules: only people can reach "+env.Tags[0]+", and it reaches nothing else", "")
+		return
+	}
+	for _, f := range findings {
+		add("Tailscale", false, false, "access rules: "+f.What, f.Fix)
+	}
 }
 
 func opWorks(ctx context.Context, r run.Runner) bool {

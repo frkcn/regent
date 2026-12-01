@@ -37,7 +37,8 @@ func (a *app) tailnetSetupCmd() *cobra.Command {
 			"Before you start, in https://login.tailscale.com/admin:\n" +
 			"  1. Access controls: add tag:regent to tagOwners and allow only you to reach it.\n" +
 			"  2. Settings > OAuth clients: generate a client with Devices: Core (write) and\n" +
-			"     Keys: Auth Keys (write), both for tag:regent. (Or create a reusable\n" +
+			"     Keys: Auth Keys (write), both for tag:regent, plus Policy File (read) so\n" +
+			"     regent doctor can check the access rules. (Or create a reusable\n" +
 			"     auth key tagged tag:regent, if you don't want regent to delete devices.)",
 		Example: "  regent tailnet setup\n" +
 			"  regent tailnet setup --oauth-client-id 'op://Personal/Tailscale Regent/Client ID' \\\n" +
