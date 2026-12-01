@@ -39,10 +39,14 @@ block drop in quick proto tcp from any to any port 5900
 EOF
 grep -q 'dev.regent' /etc/pf.conf || printf '\nanchor "dev.regent"\nload anchor "dev.regent" from "/etc/pf.anchors/dev.regent"\n' | sudo tee -a /etc/pf.conf >/dev/null
 
-# The iOS Simulator where open -a Simulator (and people) find it: the image's Xcode may be
-# named by version (Xcode_27.2.app).
-if dev=$(xcode-select -p 2>/dev/null) && [ -d "$dev/Applications/Simulator.app" ]; then
-  sudo ln -sfn "$dev/Applications/Simulator.app" /Applications/Simulator.app
+# The simulator app in /Applications, where people and open -a find it: the image's Xcode is
+# named by version (Xcode_27.2.app), and Xcode 27 calls it DeviceHub (earlier: Simulator,
+# in Contents/Developer/Applications).
+if dev=$(xcode-select -p 2>/dev/null); then
+  xcode="${dev%/Contents/Developer}"
+  for app in "$xcode/Contents/Applications/DeviceHub.app" "$dev/Applications/Simulator.app"; do
+    [ -d "$app" ] && sudo ln -sfn "$app" "/Applications/$(basename "$app")"
+  done
 fi
 
 # Never sleep: it's a server.
