@@ -2,12 +2,16 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/frkcn/regent/internal/env"
+	"github.com/frkcn/regent/internal/rexlua"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/ui"
 )
@@ -40,9 +44,9 @@ func (a *app) rexAppAdd(r *env.Result) bool {
 	return true
 }
 
-// status reports regent's state to Rex (OSC 7501), which shows it in its activity
-// list, on the tab and as an in-app notification: state is working, done or error.
-// Only in a Rex terminal; elsewhere it does nothing.
+// status reports regent's state to Rex (OSC 7501): a marker on the tab and, if turned
+// on in Rex's settings, a sound or a system notification. state is working, done or
+// error. Only in a Rex terminal; elsewhere it does nothing.
 func status(state, msg string) {
 	if !interactive() || os.Getenv("TERM_PROGRAM") != "rex" {
 		return
@@ -67,4 +71,27 @@ func copyToClipboard(s string) error {
 	cmd := exec.Command("pbcopy")
 	cmd.Stdin = strings.NewReader(s)
 	return cmd.Run()
+}
+
+// notice shows the outcome in the Rex app as a prompt (the regent_notice action from
+// regent rex install), when regent runs in a Rex terminal and the actions are
+// installed. open, if set, is an environment the prompt offers to open. It doesn't
+// wait for the answer.
+func notice(title, detail, open string) {
+	block := os.Getenv("REX_BLOCK")
+	if os.Getenv("TERM_PROGRAM") != "rex" || block == "" || !rexlua.Installed() {
+		return
+	}
+	rex := filepath.Join(os.Getenv("REX_BIN_DIR"), "rex")
+	if _, err := os.Stat(rex); err != nil {
+		if rex, err = exec.LookPath("rex"); err != nil {
+			return
+		}
+	}
+	args, _ := json.Marshal(map[string]string{"title": title, "detail": detail, "open": open})
+	cmd := exec.Command(rex, "do", "-b", block, "regent_notice", "--args", string(args))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // outlives regent and its tab
+	if cmd.Start() == nil {
+		go cmd.Wait()
+	}
 }

@@ -34,6 +34,7 @@ go build -o bin/regent ./cmd/regent
 ./bin/regent config                        # show defaults; config set|unset network|agents|share|git|rex-app
 ./bin/regent share ls                      # shared logins: log in once inside any environment; share forget
 ./bin/regent tailnet setup                 # connect to your tailnet (create runs this when needed)
+./bin/regent rex install                   # regent's commands in Rex's command palette (New, Open, Reset, Remove…)
 ./bin/regent ls
 ./bin/regent ssh dev                       # or: rex -S dev ls, or add the tailnet URL in Rex.app
 ./bin/regent stop dev && ./bin/regent start dev

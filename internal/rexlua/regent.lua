@@ -75,8 +75,7 @@ local function focus(ctx, block)
 end
 
 -- progress runs regent with args in a new tab that only shows its output: it needs no
--- keyboard and stays open after regent ends, until you close it. (A floating pane
--- opened from an action loses the focus when Rex closes the prompt or palette.)
+-- keyboard and stays open after regent ends, until you close it.
 local function progress(ctx, label, args)
   local argv = { REGENT }
   for _, a in ipairs(args) do argv[#argv + 1] = a end
@@ -191,12 +190,8 @@ rex.action{ name = "regent_new", title = "Regent: New Environment", run = functi
   return progress(ctx, "regent create " .. name, args)
 end }
 
-rex.action{ name = "regent_open", title = "Regent: Open Environment…", run = function(ctx)
-  local name = pick("Open environment", "Open")
-  if not name then return end
-  for _, e in ipairs(environments()) do
-    if e.name == name and e.state ~= "running" then regent("start", name) end
-  end
+-- open_tab opens a tab with a shell in environment name.
+local function open_tab(ctx, name)
   local r = rex.call("session.new_window", {
     session_id = ctx.session_id,
     window_label = name,
@@ -204,6 +199,15 @@ rex.action{ name = "regent_open", title = "Regent: Open Environment…", run = f
   })
   focus(ctx, r and r.block_ids and r.block_ids[1])
   return r
+end
+
+rex.action{ name = "regent_open", title = "Regent: Open Environment…", run = function(ctx)
+  local name = pick("Open environment", "Open")
+  if not name then return end
+  for _, e in ipairs(environments()) do
+    if e.name == name and e.state ~= "running" then regent("start", name) end
+  end
+  return open_tab(ctx, name)
 end }
 
 rex.action{ name = "regent_start", title = "Regent: Start Environment…", run = function()
@@ -240,4 +244,18 @@ rex.action{ name = "regent_dashboard", title = "Regent: Dashboard", run = functi
   })
   focus(ctx, r and r.block_ids and r.block_ids[1])
   return r
+end }
+
+-- regent_notice is what regent shows in the Rex app when create, reset or rm ends in a
+-- Rex terminal (regent runs it with rex do): a prompt with the outcome, and for a new
+-- environment an offer to open it.
+rex.action{ name = "regent_notice", title = "Regent: Show the Last Result", run = function(ctx, a)
+  a = a or {}
+  local items = {}
+  if a.open and a.open ~= "" and ctx.session_id then
+    items[#items + 1] = { id = "open", title = "Open " .. a.open, subtitle = "A new tab with a shell in it", icon = "terminal" }
+  end
+  items[#items + 1] = { id = "ok", title = "OK", subtitle = a.detail }
+  local r = answer(rex.ui.pick{ title = a.title or "regent", confirm = "OK", items = items })
+  if r == "open" then return open_tab(ctx, a.open) end
 end }

@@ -61,14 +61,17 @@ func (a *app) createCmd() *cobra.Command {
 			p.Stop()
 			if err != nil {
 				status("error", "Creating "+o.Name+" failed: "+failure(err))
+				notice("Creating "+o.Name+" failed", failure(err), "")
 				return err
 			}
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
 			if a.rexAppAdd(res) {
 				status("done", o.Name+" is ready · address copied: in Rex.app, Add Remote Host… and paste (⌘V)")
+				notice(o.Name+" is ready", "Address copied: in Rex.app choose Add Remote Host… and paste it (⌘V)", o.Name)
 			} else {
 				status("done", o.Name+" is ready · rex -S "+o.Name+" or regent ssh "+o.Name)
+				notice(o.Name+" is ready", "rex -S "+o.Name+" or regent ssh "+o.Name, o.Name)
 			}
 			return nil
 		},
@@ -223,9 +226,11 @@ func (a *app) resetCmd() *cobra.Command {
 			p.Stop()
 			if err != nil {
 				status("error", "Resetting "+name+" failed: "+failure(err))
+				notice("Resetting "+name+" failed", failure(err), "")
 				return err
 			}
 			status("done", name+" is reset: rebuilt from a fresh image")
+			notice(name+" is reset", "Rebuilt from a fresh image; the home is kept", name)
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
 			return nil
@@ -316,6 +321,7 @@ func (a *app) rmCmd() *cobra.Command {
 			p.Stop()
 			if err != nil {
 				status("error", "Removing "+name+" failed: "+failure(err))
+				notice("Removing "+name+" failed", failure(err), "")
 				return err
 			}
 			if out.Env.Tailscale && !out.DeviceDeleted {
@@ -330,6 +336,7 @@ func (a *app) rmCmd() *cobra.Command {
 			}
 			a.rexAppRemoved(out.Env)
 			status("done", name+" removed · if you added it in Rex.app, remove the host there")
+			notice(name+" removed", "If you added it in Rex.app, remove the host there: Remove Host…", "")
 			return nil
 		},
 	}
