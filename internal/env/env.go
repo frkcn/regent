@@ -59,6 +59,7 @@ type Devices interface {
 type Deps struct {
 	VM       vm.Backend
 	Mac      vm.Backend // macOS guests (tart); nil when not set up
+	Guard    *Guard     // regent's egress proxy, for guarded environments; nil when not set up
 	RexApp   string     // the Rex server app on this Mac, copied into macOS images
 	Rex      Registry
 	SSH      SSH
@@ -125,6 +126,11 @@ type CreateOptions struct {
 	// FromImage and HomeFrom create the environment from a snapshot (regent fork).
 	FromImage string
 	HomeFrom  string
+	// Egress guards the environment: outbound only through regent's proxy, to Allow,
+	// with Secrets injected by the proxy.
+	Egress  bool
+	Allow   []string
+	Secrets []string
 	// WaitHTTPS waits for the tailnet HTTPS certificate before returning. Otherwise the
 	// environment is registered with ssh only and Result.HTTPSPending is set; call
 	// AwaitHTTPS (in the background) to add the tailnet endpoint once it's ready.
@@ -216,6 +222,10 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS, Mounts: o.Mounts, Volumes: o.Volumes,
 		Agents: o.Agents, Share: o.Share, Tailscale: o.Tailscale, Created: time.Now().UTC(),
 		HomeVolume: HomeVolume(o.Name), Desktop: o.Desktop, User: prof.User, NodeID: randomID(),
+		Egress: o.Egress, Allow: o.Allow, Secrets: o.Secrets,
+	}
+	if e.Egress && (prof.Backend != "container" || d.Guard == nil) {
+		return fail(Invalid, fmt.Errorf("guarded egress is for Linux environments, with regent's proxy set up"))
 	}
 	if prof.Backend == "tart" {
 		e.HomeVolume = "" // macOS environments keep their home in the machine
@@ -314,12 +324,31 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 	if e.NodeID != "" {
 		runEnv["REGENT_NODE_ID"] = e.NodeID
 	}
+	network := ""
+	if e.Egress {
+		if d.Guard == nil {
+			return errors.New("guarded egress needs regent's proxy (regent egress setup)")
+		}
+		network = d.Guard.Network
+		runEnv["REGENT_PROXY"] = d.Guard.ProxyURL
+		runEnv["REGENT_PROXY_CA"] = d.Guard.CAPEM
+		var ph []string
+		for _, s := range e.Secrets {
+			if v, ok := d.Guard.Placeholders[s]; ok {
+				ph = append(ph, v)
+			}
+		}
+		if len(ph) > 0 {
+			runEnv["REGENT_SECRET_ENV"] = strings.Join(ph, ";")
+		}
+	}
 	st := ph.Step("Start " + e.ContainerName())
 	st.Start()
 	err = d.VM.Run(ctx, vm.RunSpec{
 		Name: e.ContainerName(), Image: e.Image, CPUs: e.CPUs, Memory: e.Memory, DNS: e.DNS,
 		// The default MTU (1280) is below what Tailscale's WireGuard packets need (1360).
 		MTU:     1500,
+		Network: network,
 		Env:     runEnv,
 		Labels:  map[string]string{"dev.regent.name": e.Name, "dev.regent.profile": e.Profile},
 		Volumes: volumes,
@@ -347,6 +376,10 @@ type ResetOptions struct {
 	// the home volume becomes a copy of the file HomeFrom.
 	Image    string
 	HomeFrom string
+	// Egress, Allow and Secrets, when set, change the environment's guard.
+	Egress  *bool
+	Allow   *[]string
+	Secrets *[]string
 	// WaitHTTPS: see CreateOptions.
 	WaitHTTPS bool
 }
@@ -374,6 +407,15 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	}
 	if o.Desktop != nil {
 		e.Desktop = *o.Desktop
+	}
+	if o.Egress != nil {
+		e.Egress = *o.Egress
+	}
+	if o.Allow != nil {
+		e.Allow = *o.Allow
+	}
+	if o.Secrets != nil {
+		e.Secrets = *o.Secrets
 	}
 	if e.Desktop && e.VNCPassword == "" {
 		e.VNCPassword = randomPassword()
@@ -1107,4 +1149,12 @@ func randomID() string {
 		panic(err)
 	}
 	return fmt.Sprintf("%x", b)
+}
+
+// Guard is what guarded environments get from regent's egress proxy.
+type Guard struct {
+	Network      string            // the host-only network
+	ProxyURL     string            // http://gateway:port
+	CAPEM        string            // the proxy's CA, for the guest to trust
+	Placeholders map[string]string // secret name → "ENV=placeholder"
 }

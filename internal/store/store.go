@@ -33,6 +33,10 @@ type Env struct {
 	Desktop     bool      `json:"desktop,omitempty"`      // the Linux desktop add-on (regent desktop NAME)
 	User        string    `json:"user,omitempty"`         // guest account; empty means regent
 	NodeID      string    `json:"node_id,omitempty"`      // tells a fork's copied home from its own (fresh tailnet identity)
+	Egress      bool      `json:"egress,omitempty"`       // guarded: outbound only through regent's proxy
+	Allow       []string  `json:"allow,omitempty"`        // hosts a guarded environment may reach
+	Secrets     []string  `json:"secrets,omitempty"`      // secrets the proxy injects for it
+	ProxyPort   int       `json:"proxy_port,omitempty"`   // the proxy's loopback port for it
 	VNCPassword string    `json:"vnc_password,omitempty"` // the desktop's VNC password
 	Created     time.Time `json:"created"`
 }

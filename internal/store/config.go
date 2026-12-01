@@ -13,6 +13,24 @@ type Config struct {
 	Create    Create    `toml:"create"`
 	Tailscale Tailscale `toml:"tailscale"`
 	Rex       Rex       `toml:"rex"`
+	Egress    Egress    `toml:"egress"`
+	Secrets   []Secret  `toml:"secrets,omitempty"`
+}
+
+// Egress holds defaults for guarded environments.
+type Egress struct {
+	// Allow replaces the built-in list of hosts guarded environments may reach.
+	Allow []string `toml:"allow,omitempty"`
+}
+
+// Secret is a value regent's proxy puts into requests to Hosts in place of a placeholder,
+// so guarded environments never hold it. Ref is a secret reference (op://, keychain:,
+// file:, env:).
+type Secret struct {
+	Name  string   `toml:"name"`
+	Env   string   `toml:"env"`
+	Hosts []string `toml:"hosts"`
+	Ref   string   `toml:"ref"`
 }
 
 // Rex holds how regent works with the Rex app.

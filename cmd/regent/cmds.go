@@ -29,6 +29,7 @@ func (a *app) createCmd() *cobra.Command {
 		network     string
 		agents      string
 		shareFlag   string
+		guard       guardFlags
 	)
 	cmd := &cobra.Command{
 		Use:     "create NAME",
@@ -61,13 +62,43 @@ func (a *app) createCmd() *cobra.Command {
 				return err
 			}
 			o.Tailscale, o.Agents, o.Share = c.network == netTailnet, c.agents, c.share
+			{
+				cfg, err := store.LoadConfig()
+				if err != nil {
+					return err
+				}
+				guarded, allow, secrets, err := guard.parse(cfg)
+				if err != nil {
+					return err
+				}
+				if guarded != nil && *guarded {
+					o.Egress, o.Allow = true, *allow
+					if secrets != nil {
+						o.Secrets = *secrets
+					}
+				} else if secrets != nil || guard.allow != "" {
+					return &ui.Problem{What: "--allow and --secret are for guarded environments", Fix: "add --egress guarded"}
+				}
+			}
 			if !a.quiet {
 				fmt.Fprintln(os.Stderr)
 			}
 			began := time.Now()
 			status("working", "Creating "+o.Name)
 			p, rep := a.progress()
-			res, err := env.Create(cmd.Context(), a.deps(), o, rep)
+			d := a.deps()
+			if o.Egress {
+				if d.Guard, err = ensureGuard(cmd.Context()); err != nil {
+					p.Stop()
+					return err
+				}
+			}
+			res, err := env.Create(cmd.Context(), d, o, rep)
+			if o.Egress {
+				if cfg, cerr := store.LoadConfig(); cerr == nil {
+					_ = syncPolicy(cfg)
+				}
+			}
 			p.Stop()
 			if err != nil {
 				status("error", "Creating "+o.Name+" failed: "+failure(err))
@@ -90,6 +121,7 @@ func (a *app) createCmd() *cobra.Command {
 	f.StringVar(&shareFlag, "share", "", "logins and settings to share with other environments: items separated by commas, or none (see regent share ls)")
 	f.StringVar(&o.Profile, "profile", "linux", "linux, macos (macOS 27, Tart) or xcode (macOS with Xcode and the simulators)")
 	f.BoolVar(&o.Desktop, "desktop", false, "add a Linux desktop (Xfce, Chromium) you open in your browser with regent desktop NAME")
+	guard.add(cmd)
 	f.IntVar(&o.CPUs, "cpus", 4, "virtual CPUs")
 	f.StringVar(&o.Memory, "memory", "8G", "memory, e.g. 8G")
 	f.StringVar(&o.DNS, "dns", "1.1.1.1", "DNS server for the guest and image builds")
@@ -191,6 +223,7 @@ func (a *app) resetCmd() *cobra.Command {
 		shareFlag string
 		yes       bool
 		desktop   bool
+		guard     guardFlags
 	)
 	cmd := &cobra.Command{
 		Use:   "reset NAME",
@@ -214,6 +247,13 @@ func (a *app) resetCmd() *cobra.Command {
 			}
 			if cmd.Flags().Changed("desktop") {
 				o.Desktop = &desktop
+			}
+			gcfg, err := store.LoadConfig()
+			if err != nil {
+				return err
+			}
+			if o.Egress, o.Allow, o.Secrets, err = guard.parse(gcfg); err != nil {
+				return err
 			}
 			if cmd.Flags().Changed("share") {
 				ids, err := share.Parse(shareFlag)
@@ -243,7 +283,17 @@ func (a *app) resetCmd() *cobra.Command {
 			began := time.Now()
 			status("working", "Resetting "+name)
 			p, rep := a.progress()
-			res, err := env.Reset(cmd.Context(), a.deps(), name, o, rep)
+			d := a.deps()
+			if e, lerr := store.Load(name); lerr == nil && (e.Egress || (o.Egress != nil && *o.Egress)) && !(o.Egress != nil && !*o.Egress) {
+				if d.Guard, err = ensureGuard(cmd.Context()); err != nil {
+					p.Stop()
+					return err
+				}
+			}
+			res, err := env.Reset(cmd.Context(), d, name, o, rep)
+			if cfg, cerr := store.LoadConfig(); cerr == nil {
+				_ = syncPolicy(cfg)
+			}
 			p.Stop()
 			if err != nil {
 				status("error", "Resetting "+name+" failed: "+failure(err))
@@ -260,6 +310,7 @@ func (a *app) resetCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.BoolVar(&o.Wipe, "wipe", false, "also replace the home: files, agent logins and history are lost")
 	f.BoolVar(&desktop, "desktop", false, "add the Linux desktop (--desktop=false removes it)")
+	guard.add(cmd)
 	f.StringVar(&agents, "agents", "", "change the agents: IDs separated by commas, detected or none")
 	f.StringVar(&shareFlag, "share", "", "change what it shares with other environments: items separated by commas, or none")
 	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate when it has to be issued again")

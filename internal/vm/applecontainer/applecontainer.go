@@ -52,8 +52,11 @@ func RunArgs(s vm.RunSpec) []string {
 		args = append(args, "--dns", s.DNS)
 	}
 	network := "default"
+	if s.Network != "" {
+		network = s.Network
+	}
 	if s.MTU > 0 {
-		network = fmt.Sprintf("default,mtu=%d", s.MTU)
+		network = fmt.Sprintf("%s,mtu=%d", network, s.MTU)
 	}
 	args = append(args, "--network", network)
 	if s.CPUs > 0 {

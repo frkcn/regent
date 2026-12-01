@@ -226,6 +226,7 @@ func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.R
 		Name: newName, Profile: o.Profile, CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS,
 		Mounts: o.Mounts, Volumes: o.Volumes, Agents: o.Agents, Share: o.Share,
 		Tailscale: o.Tailscale, Desktop: o.Desktop,
+		Egress: o.Egress, Allow: o.Allow, Secrets: o.Secrets,
 		FromImage: s.Image, HomeFrom: s.HomeFile,
 	}, rep)
 }

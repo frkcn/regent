@@ -52,6 +52,7 @@ type RunSpec struct {
 	Memory  string
 	DNS     string
 	MTU     int
+	Network string // backend network; default the backend's default
 	Env     map[string]string
 	Labels  map[string]string
 	Volumes []string // "host-path:guest-path[:ro]"

@@ -65,6 +65,31 @@ if [ -n "${REGENT_NODE_ID:-}" ]; then
   chown regent:regent "$idf"
 fi
 
+# Guarded egress: the only way out is regent's proxy on the Mac. Every program (and Rex's
+# built-in Tailscale) is pointed at it, the proxy's CA is trusted (it signs only the hosts
+# whose requests get secrets), and secrets are placeholders the proxy replaces.
+sed -i '/^# regent-egress begin$/,/^# regent-egress end$/d' /etc/environment
+rm -f /etc/profile.d/regent-egress.sh /etc/apt/apt.conf.d/90regent-proxy
+if [ -n "${REGENT_PROXY:-}" ]; then
+  ca=/usr/local/share/ca-certificates/regent-egress.crt
+  printf '%s\n' "${REGENT_PROXY_CA:-}" > "$ca"
+  update-ca-certificates >/dev/null 2>&1 || true
+  {
+    echo '# regent-egress begin'
+    for v in http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; do echo "$v=$REGENT_PROXY"; done
+    echo 'no_proxy=localhost,127.0.0.1,::1'
+    echo 'NO_PROXY=localhost,127.0.0.1,::1'
+    echo "NODE_EXTRA_CA_CERTS=$ca"
+    echo 'REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt'
+    echo 'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt'
+    printf '%s\n' "${REGENT_SECRET_ENV:-}" | tr ';' '\n' | grep -v '^$' || true
+    echo '# regent-egress end'
+  } >> /etc/environment
+  sed -n '/^# regent-egress begin$/,/^# regent-egress end$/p' /etc/environment | grep -v '^#' |
+    sed 's/^/export /' > /etc/profile.d/regent-egress.sh
+  printf 'Acquire::http::Proxy "%s";\nAcquire::https::Proxy "%s";\n' "$REGENT_PROXY" "$REGENT_PROXY" > /etc/apt/apt.conf.d/90regent-proxy
+fi
+
 ssh-keygen -A >/dev/null
 /usr/sbin/sshd -e
 

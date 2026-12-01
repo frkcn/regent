@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/frkcn/regent/internal/env"
+	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/ui"
 )
 
@@ -100,7 +101,15 @@ func (a *app) snapshotCmd() *cobra.Command {
 			}
 			began := time.Now()
 			p, rep := a.progress()
-			res, err := env.RestoreSnapshot(cmd.Context(), a.deps(), args[0], args[1], rep)
+			d := a.deps()
+			if e, lerr := store.Load(args[0]); lerr == nil && e.Egress {
+				var gerr error
+				if d.Guard, gerr = ensureGuard(cmd.Context()); gerr != nil {
+					p.Stop()
+					return gerr
+				}
+			}
+			res, err := env.RestoreSnapshot(cmd.Context(), d, args[0], args[1], rep)
 			p.Stop()
 			if err != nil {
 				return err
@@ -131,7 +140,18 @@ func (a *app) forkCmd() *cobra.Command {
 			}
 			began := time.Now()
 			p, rep := a.progress()
-			res, err := env.Fork(cmd.Context(), a.deps(), args[0], from, args[1], rep)
+			d := a.deps()
+			if e, lerr := store.Load(args[0]); lerr == nil && e.Egress {
+				var gerr error
+				if d.Guard, gerr = ensureGuard(cmd.Context()); gerr != nil {
+					p.Stop()
+					return gerr
+				}
+			}
+			res, err := env.Fork(cmd.Context(), d, args[0], from, args[1], rep)
+			if cfg, cerr := store.LoadConfig(); cerr == nil {
+				_ = syncPolicy(cfg)
+			}
 			p.Stop()
 			if err != nil {
 				return err
