@@ -25,13 +25,22 @@ if [ -n "${REGENT_AUTHORIZED_KEY:-}" ]; then
 fi
 
 # Shared items (regent share): settings and logins mounted from the Mac at
-# /regent-shared/<item>. Point the tools at them for every login shell, and link the
-# directories of tools that have no setting for it. A local copy is moved aside, not lost.
+# /regent-shared/<item>. Point the tools at them for every login shell (profile.d) and
+# every ssh session, including a plain `ssh host cmd` (PAM reads /etc/environment), and
+# link the directories of tools that have no setting for it. A local copy is moved aside,
+# not lost. The /etc/environment block is rewritten on each start, so a changed selection
+# replaces the old one.
 : > /etc/profile.d/regent-share.sh
+sed -i '/^# regent-share begin$/,/^# regent-share end$/d' /etc/environment
 if [ -n "${REGENT_SHARE_ENV:-}" ]; then
   printf '%s\n' "$REGENT_SHARE_ENV" | tr ';' '\n' | while IFS= read -r kv; do
     [ -n "$kv" ] && printf 'export %s="%s"\n' "${kv%%=*}" "${kv#*=}"
   done > /etc/profile.d/regent-share.sh
+  {
+    echo '# regent-share begin'
+    printf '%s\n' "$REGENT_SHARE_ENV" | tr ';' '\n' | grep -v '^$' || true
+    echo '# regent-share end'
+  } >> /etc/environment
 fi
 if [ -n "${REGENT_SHARE_LINKS:-}" ]; then
   printf '%s\n' "$REGENT_SHARE_LINKS" | tr ';' '\n' | while IFS= read -r link; do
