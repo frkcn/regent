@@ -101,7 +101,18 @@ rex.action{ name = "regent_new", title = "Regent: New Environment", run = functi
   local c = rex.json.decode(regent("rex", "choices"))
   local name = answer(rex.ui.input{ title = "New environment", placeholder = "dev", confirm = "Next" })
   if not name or name == "" then return end
-  local args = { "create", name }
+  -- The kind of environment.
+  local kinds = {}
+  for _, p in ipairs(c.profiles or {}) do
+    kinds[#kinds + 1] = { id = p.id, title = p.id, subtitle = p.name, detail = p.note,
+      icon = p.id == "linux" and "terminal" or "code" }
+  end
+  local profile = "linux"
+  if #kinds > 1 then
+    profile = answer(rex.ui.pick{ title = "What kind of environment is " .. name .. "?", confirm = "Next", items = kinds })
+    if not profile then return end
+  end
+  local args = { "create", name, "--profile=" .. profile }
   local asked = false
 
   -- Connection.
@@ -138,7 +149,7 @@ rex.action{ name = "regent_new", title = "Regent: New Environment", run = functi
   args[#args + 1] = "--agents=" .. join(agents)
 
   -- A Linux desktop (Xfce, Chromium), opened with Regent: Open Desktop….
-  local desktop = answer(rex.ui.pick{ title = "Add a Linux desktop to " .. name .. "?", confirm = "Next", items = {
+  local desktop = profile ~= "linux" and "no" or answer(rex.ui.pick{ title = "Add a Linux desktop to " .. name .. "?", confirm = "Next", items = {
     { id = "no", title = "No", subtitle = "Terminal only" },
     { id = "yes", title = "Yes", subtitle = "Xfce and Chromium, opened in your browser", icon = "globe" },
   } })

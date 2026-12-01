@@ -103,7 +103,8 @@ func (a *app) rexCmd() *cobra.Command {
 // rexChoices is what Rex's New Environment action needs to ask create's open questions
 // in Rex's own prompts.
 type rexChoices struct {
-	Network struct {
+	Profiles []rexOption `json:"profiles"`
+	Network  struct {
 		Default   string `json:"default"`
 		Connected bool   `json:"connected"`
 	} `json:"network"`
@@ -143,6 +144,22 @@ func (a *app) rexChoicesCmd() *cobra.Command {
 				return err
 			}
 			var c rexChoices
+			for _, n := range []string{"linux", "macos", "xcode"} {
+				p, err := profiles.Get(n)
+				if err != nil {
+					continue
+				}
+				o := rexOption{ID: n, Name: p.Summary}
+				if p.Backend == "tart" {
+					switch {
+					case !hasTart():
+						o.Note = "installs Tart first"
+					case !hasImage(ctx, p.Base):
+						o.Note = fmt.Sprintf("downloads about %d GB first", p.BaseGB)
+					}
+				}
+				c.Profiles = append(c.Profiles, o)
+			}
 			c.Network.Default = cfg.Create.Network
 			c.Network.Connected = a.tailnetConfigured(ctx)
 			c.Agents.Default = cfg.Create.Agents
