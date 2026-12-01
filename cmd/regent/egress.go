@@ -89,6 +89,13 @@ func ensureGuard(ctx context.Context) (*env.Guard, error) {
 	for _, s := range cfg.Secrets {
 		g.Placeholders[s.Name] = s.Env + "=" + egress.Placeholder(s.Name)
 	}
+	g.Sync = func() error {
+		cfg, err := store.LoadConfig()
+		if err != nil {
+			return err
+		}
+		return syncPolicy(cfg)
+	}
 	return g, nil
 }
 

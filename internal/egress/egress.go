@@ -42,6 +42,7 @@ var DefaultAllow = []string{
 	"proxy.golang.org", "sum.golang.org", "go.dev", "*.golang.org",
 	"mise.run", "mise.jdx.dev", "*.jdx.dev",
 	"pkgs.superlogical.com",
+	"acme-v02.api.letsencrypt.org", "*.letsencrypt.org", // tailnet HTTPS certificates
 }
 
 // Policy is what the proxy knows, written by regent (Path) and reloaded on change.

@@ -327,6 +327,11 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 			return errors.New("guarded egress needs regent's proxy (regent egress setup)")
 		}
 		network = d.Guard.Network
+		if d.Guard.Sync != nil {
+			if err := d.Guard.Sync(); err != nil {
+				return err
+			}
+		}
 		runEnv["REGENT_PROXY"] = d.Guard.ProxyURL
 		runEnv["REGENT_PROXY_CA"] = d.Guard.CAPEM
 		var ph []string
@@ -1154,4 +1159,7 @@ type Guard struct {
 	ProxyURL     string            // http://gateway:port
 	CAPEM        string            // the proxy's CA, for the guest to trust
 	Placeholders map[string]string // secret name → "ENV=placeholder"
+	// Sync updates the proxy's rules from regent's state; called before a guarded machine
+	// starts, so its tunnel is up in time (the proxy picks rules up within seconds).
+	Sync func() error
 }
