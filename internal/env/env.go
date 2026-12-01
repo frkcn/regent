@@ -214,6 +214,8 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	}
 	if prof.Backend == "tart" {
 		e.HomeVolume = "" // macOS environments keep their home in the machine
+		e.Desktop = true  // macOS has a screen: regent desktop opens it in Screen Sharing
+		e.VNCPassword = randomPassword()
 	}
 	if e.Desktop {
 		e.VNCPassword = randomPassword()

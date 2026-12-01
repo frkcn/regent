@@ -29,8 +29,15 @@ KbdInteractiveAuthentication no
 PermitRootLogin no
 SetEnv PATH=/usr/local/bin:/opt/regent/bin:/opt/regent/mise/shims:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
 EOF
-sudo launchctl disable system/com.apple.screensharing 2>/dev/null || true
-sudo launchctl bootout system/com.apple.screensharing 2>/dev/null || true
+# Screen Sharing (VNC) stays, for regent desktop: boot.sh sets a random VNC-only password
+# at each start, and the firewall below only lets the guest itself (Rex's forward)
+# connect, so other machines on the VM network can't try the admin password.
+sudo launchctl enable system/com.apple.screensharing 2>/dev/null || true
+sudo tee /etc/pf.anchors/dev.regent >/dev/null <<'EOF'
+pass in quick on lo0 proto tcp from any to any port 5900
+block drop in quick proto tcp from any to any port 5900
+EOF
+grep -q 'dev.regent' /etc/pf.conf || printf '\nanchor "dev.regent"\nload anchor "dev.regent" from "/etc/pf.anchors/dev.regent"\n' | sudo tee -a /etc/pf.conf >/dev/null
 
 # Never sleep: it's a server.
 sudo pmset -a sleep 0 displaysleep 0 disksleep 0 >/dev/null 2>&1 || true

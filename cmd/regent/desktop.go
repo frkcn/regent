@@ -19,7 +19,7 @@ func (a *app) desktopCmd() *cobra.Command {
 	var urlOnly bool
 	cmd := &cobra.Command{
 		Use:   "desktop NAME",
-		Short: "Open an environment's Linux desktop in your browser (through Rex), until Ctrl-C",
+		Short: "Open an environment's desktop (Linux: in your browser; macOS: in Screen Sharing), through Rex, until Ctrl-C",
 		Long: "Open the desktop of an environment created with --desktop: regent forwards its noVNC\n" +
 			"port through Rex (over the tailnet or ssh, never exposed elsewhere) to a free port on\n" +
 			"this Mac and opens it in your browser, signed in with the environment's VNC password.",
@@ -36,6 +36,10 @@ func (a *app) desktopCmd() *cobra.Command {
 			}
 			q := url.Values{"autoconnect": {"1"}, "resize": {"remote"}, "reconnect": {"1"}, "password": {e.VNCPassword}}
 			target := fmt.Sprintf("http://localhost:%d/vnc.html?%s", desktopPort, q.Encode())
+			if e.Backend == "tart" {
+				// macOS: its own Screen Sharing, opened in the Screen Sharing app.
+				target = "vnc://:" + url.PathEscape(e.VNCPassword) + "@localhost:5900"
+			}
 			t := ui.Stderr
 			fmt.Fprintf(os.Stderr, "%s %s's desktop → your browser %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, t.Dim("(Ctrl-C to stop)"))
 			argv := []string{"rex", "-S", name, "forward", "open", "-s", name}

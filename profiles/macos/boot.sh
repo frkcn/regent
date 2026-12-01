@@ -29,6 +29,26 @@ printf '%s\n' "${REGENT_SHARE_LINKS:-}" | tr ';' '\n' | while IFS= read -r link;
   ln -sfn "$target" "$path"
 done
 
+# Screen Sharing for regent desktop: a VNC-only password (the environment's, from regent),
+# reachable only through Rex's forward (pf, set up at provisioning).
+if [ -n "${REGENT_VNC_PASSWORD:-}" ]; then
+  # The legacy VNC password file: the password XORed with Apple's fixed key, as hex.
+  key=1734516E8BA8C5E2FF1C39567390ADCA
+  hex=$(printf '%s' "$REGENT_VNC_PASSWORD" | xxd -p | tr -d '\n')
+  enc=""
+  for i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    p=$(( 16#${hex:$((i*2)):2} + 0 )) 2>/dev/null || p=0
+    [ -z "${hex:$((i*2)):2}" ] && p=0
+    k=$(( 16#${key:$((i*2)):2} ))
+    enc+=$(printf '%02X' $(( p ^ k )))
+  done
+  printf '%s' "$enc" | sudo tee /Library/Preferences/com.apple.VNCSettings.txt >/dev/null
+  sudo chmod 600 /Library/Preferences/com.apple.VNCSettings.txt
+  sudo defaults write /Library/Preferences/com.apple.RemoteManagement VNCLegacyConnectionsEnabled -bool true
+  sudo pfctl -E -f /etc/pf.conf >/dev/null 2>&1 || true
+  sudo launchctl kickstart -k system/com.apple.screensharing 2>/dev/null || true
+fi
+
 # Restart Rex with these settings (its LaunchAgent starts it again).
 pkill -f "rex server run" 2>/dev/null || true
 echo "booted"

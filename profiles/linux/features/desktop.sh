@@ -1,5 +1,6 @@
 #!/bin/bash
-# A Linux desktop: Xfce on a virtual display (Xvfb :1), Chromium, and a VNC server that
+# A Linux desktop: Xfce on a virtual display (Xvfb :1), Chromium, tools agents use to see
+# and drive it (scrot screenshots, xdotool input, wmctrl windows, xclip), and a VNC server that
 # only listens inside the environment, served to browsers by noVNC on 127.0.0.1:6080.
 # regent desktop NAME forwards that port through Rex. Runs as regent (sudo for apt).
 set -euo pipefail
@@ -7,7 +8,8 @@ sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   xvfb x11vnc novnc websockify xauth x11-xserver-utils dbus-x11 at-spi2-core \
   xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-terminal xfce4-settings thunar \
-  adwaita-icon-theme fonts-dejavu-core fonts-noto-core chromium
+  adwaita-icon-theme fonts-dejavu-core fonts-noto-core chromium \
+  xdotool scrot wmctrl xclip
 sudo rm -rf /var/lib/apt/lists/*
 
 cat > /opt/regent/bin/regent-desktop <<'EOF'
