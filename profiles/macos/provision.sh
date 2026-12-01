@@ -29,15 +29,10 @@ KbdInteractiveAuthentication no
 PermitRootLogin no
 SetEnv PATH=/opt/regent/bin:/opt/regent/mise/shims:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
 EOF
-# Screen Sharing (VNC) stays, for regent desktop: boot.sh sets a random VNC-only password
-# at each start, and the firewall below only lets the guest itself (Rex's forward)
-# connect, so other machines on the VM network can't try the admin password.
-sudo launchctl enable system/com.apple.screensharing 2>/dev/null || true
-sudo tee /etc/pf.anchors/dev.regent >/dev/null <<'EOF'
-pass in quick on lo0 proto tcp from any to any port 5900
-block drop in quick proto tcp from any to any port 5900
-EOF
-grep -q 'dev.regent' /etc/pf.conf || printf '\nanchor "dev.regent"\nload anchor "dev.regent" from "/etc/pf.anchors/dev.regent"\n' | sudo tee -a /etc/pf.conf >/dev/null
+# No Screen Sharing: it accepts the image's admin/admin from the VM network. regent desktop
+# uses Screen Relay instead (below).
+sudo launchctl disable system/com.apple.screensharing 2>/dev/null || true
+sudo launchctl bootout system/com.apple.screensharing 2>/dev/null || true
 
 # The simulator app in /Applications, where people and open -a find it: the image's Xcode is
 # named by version (Xcode_27.2.app), and Xcode 27 calls it DeviceHub (earlier: Simulator,
@@ -61,7 +56,51 @@ sudo ln -sf /opt/regent/bin/mise /usr/local/bin/mise
 profile='export MISE_DATA_DIR=/opt/regent/mise MISE_CACHE_DIR=/opt/regent/mise/cache MISE_GLOBAL_CONFIG_FILE=/opt/regent/mise/config.toml
 export PATH="$HOME/.local/bin:/opt/regent/bin:/opt/regent/mise/shims:/usr/local/bin:/opt/homebrew/bin:$PATH"
 [ -f /etc/regent/share.sh ] && . /etc/regent/share.sh'
+profile="$profile
+export SCREEN_RELAY_URL=http://127.0.0.1:8080 SCREEN_RELAY_TOKEN_FILE=\$HOME/.local/state/screen-relay/regent/token"
 for f in "$HOME/.zprofile" "$HOME/.bash_profile"; do
   grep -q 'regent' "$f" 2>/dev/null || printf '\n# regent\n%s\n' "$profile" >> "$f"
 done
+# Screen Relay (screen-relay.dev): streams the screen to a browser on 127.0.0.1:8080 (regent
+# desktop forwards it through Rex) and gives agents screenshot/click/type commands. Its
+# engine is built here and started directly by a LaunchAgent, so macOS attributes Screen
+# Recording and Accessibility to that one binary, which we grant here (by its code hash:
+# no other program can use the grant). Node through mise for the CLI.
+export MISE_DATA_DIR=/opt/regent/mise MISE_CACHE_DIR=/opt/regent/mise/cache MISE_GLOBAL_CONFIG_FILE=/opt/regent/mise/config.toml
+export PATH="/opt/regent/bin:/opt/regent/mise/shims:$PATH"
+mise use -g node@lts >/dev/null
+npm install -g screen-relay >/dev/null 2>&1
+mise reshim
+HOME=/opt/regent/screen-relay/build screen-relay install --backend macos --yes >/dev/null
+mv /opt/regent/screen-relay/build/.local/share/screen-relay/engine /opt/regent/screen-relay/engine
+rm -rf /opt/regent/screen-relay/build
+engine=$(ls -d /opt/regent/screen-relay/engine/*/relay-engine | tail -1)
+viewer="$(npm root -g)/screen-relay/dist/viewer"
+req=$(codesign -d -r- "$engine" 2>&1 | sed -n 's/^# designated => //p')
+printf '%s\n' "$req" | csreq -r- -b /tmp/relay.csreq
+hex=$(xxd -p /tmp/relay.csreq | tr -d '\n')
+db="/Library/Application Support/com.apple.TCC/TCC.db"
+for s in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServicePostEvent; do
+  sudo sqlite3 "$db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) values ('$s', '$engine', 1, 2, 4, 1, X'$hex', 0)"
+done
+cat > "$HOME/Library/LaunchAgents/dev.regent.screen-relay.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>dev.regent.screen-relay</string>
+  <key>ProgramArguments</key><array>
+    <string>$engine</string><string>--backend</string><string>macos</string>
+    <string>--bind</string><string>127.0.0.1</string><string>--port</string><string>8080</string>
+    <string>--viewer-dir</string><string>$viewer</string>
+    <string>--token-file</string><string>$HOME/.local/state/screen-relay/regent/token</string>
+  </array>
+  <key>WorkingDirectory</key><string>$(dirname "$engine")</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>/tmp/screen-relay.log</string>
+  <key>StandardErrorPath</key><string>/tmp/screen-relay.log</string>
+</dict></plist>
+EOF
 echo "provisioned"

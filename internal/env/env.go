@@ -229,8 +229,8 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	}
 	if prof.Backend == "tart" {
 		e.HomeVolume = "" // macOS environments keep their home in the machine
-		e.Desktop = true  // macOS has a screen: regent desktop opens it in Screen Sharing
-		e.VNCPassword = randomPassword()
+		e.Desktop = true  // macOS has a screen: regent desktop opens it with Screen Relay
+		e.DesktopToken = randomID() + randomID() + randomID() + randomID()
 	}
 	if e.Agents == nil {
 		e.Agents = []string{}
@@ -315,8 +315,8 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 	for k, v := range shareEnv {
 		runEnv[k] = v
 	}
-	if e.Backend == "tart" && e.VNCPassword != "" { // macOS Screen Sharing
-		runEnv["REGENT_VNC_PASSWORD"] = e.VNCPassword
+	if e.Backend == "tart" && e.DesktopToken != "" { // macOS: Screen Relay's token
+		runEnv["REGENT_DESKTOP_TOKEN"] = e.DesktopToken
 	}
 	if e.NodeID != "" {
 		runEnv["REGENT_NODE_ID"] = e.NodeID
@@ -419,8 +419,8 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	if o.Secrets != nil {
 		e.Secrets = *o.Secrets
 	}
-	if e.Backend == "tart" && e.VNCPassword == "" {
-		e.VNCPassword = randomPassword()
+	if e.Backend == "tart" && e.DesktopToken == "" {
+		e.DesktopToken = randomID() + randomID() + randomID() + randomID()
 	}
 	prof, err := profiles.Get(e.Profile)
 	if err != nil {
@@ -1082,19 +1082,6 @@ func addOns(agents []string, desktop bool) []string {
 		ids = append(ids, "desktop")
 	}
 	return ids
-}
-
-// randomPassword is a VNC password: VNC uses at most 8 characters.
-func randomPassword() string {
-	const alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	for i := range b {
-		b[i] = alphabet[int(b[i])%len(alphabet)]
-	}
-	return string(b)
 }
 
 // backend is the VM backend for a profile's or environment's backend name.

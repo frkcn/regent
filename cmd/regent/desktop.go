@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -22,7 +21,7 @@ func (a *app) desktopCmd() *cobra.Command {
 		Short: "Open an environment's desktop (Linux: in your browser; macOS: in Screen Sharing), through Rex, until Ctrl-C",
 		Long: "Open an environment's desktop. Linux (created with --desktop): Screen Relay's viewer in\n" +
 			"your browser, forwarded through Rex (over the tailnet or ssh, never exposed elsewhere).\n" +
-			"macOS: its Screen Sharing, in the Screen Sharing app.",
+			"macOS: the same, signed in with the environment's token.",
 		Example: "  regent create web --desktop\n  regent desktop web",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -36,14 +35,15 @@ func (a *app) desktopCmd() *cobra.Command {
 			}
 			target := fmt.Sprintf("http://localhost:%d/", desktopPort) // Screen Relay's viewer
 			if e.Backend == "tart" {
-				// macOS: its own Screen Sharing, opened in the Screen Sharing app.
-				target = "vnc://:" + url.PathEscape(e.VNCPassword) + "@localhost:5900"
+				// macOS: Screen Relay needs its token; the viewer reads it from the fragment
+				// (on a localhost page only) and never sends it to a server in the URL.
+				if e.DesktopToken == "" {
+					return &ui.Problem{What: name + " predates Screen Relay on macOS", Fix: "regent reset " + name + " --wipe"}
+				}
+				target += "#token=" + e.DesktopToken
 			}
 			t := ui.Stderr
 			viewer := "your browser"
-			if e.Backend == "tart" {
-				viewer = "Screen Sharing"
-			}
 			fmt.Fprintf(os.Stderr, "%s %s's desktop → %s %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, viewer, t.Dim("(Ctrl-C to stop)"))
 			argv := []string{"rex", "-S", name, "forward", "open", "-s", name}
 			if urlOnly {
