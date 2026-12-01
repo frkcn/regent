@@ -131,6 +131,10 @@ func (a *app) doctorCmd() *cobra.Command {
 				add("Tailscale", false, false, "not connected to your tailnet", "regent tailnet setup (or create environments with --no-tailscale)")
 			}
 			add("Tailscale", false, tailscaleRunning(ctx, r), "Tailscale running on this Mac", "open Tailscale.app; until then Rex here uses the ssh endpoint")
+			add("macOS", false, hasTart(), "Tart installed (macOS environments)", "regent setup macos")
+			if hasTart() {
+				add("macOS", false, hasMacImage(ctx), "macOS image with Xcode downloaded", "regent setup macos")
+			}
 
 			failed, warned := 0, 0
 			for _, c := range checks {
@@ -155,6 +159,9 @@ func (a *app) doctorCmd() *cobra.Command {
 						note := ""
 						if group == "Tailscale" {
 							note = "  " + t.Dim("optional · skip with --no-tailscale")
+						}
+						if group == "macOS" {
+							note = "  " + t.Dim("optional · only for macOS environments")
 						}
 						if group != "Required" {
 							fmt.Println()
