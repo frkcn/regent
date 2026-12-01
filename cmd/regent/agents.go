@@ -101,9 +101,11 @@ func huhTheme() *huh.Theme {
 	th.Focused.Description = th.Focused.Description.Foreground(muted)
 	th.Focused.MultiSelectSelector = th.Focused.MultiSelectSelector.Foreground(accent).SetString("› ")
 	th.Focused.SelectSelector = th.Focused.SelectSelector.Foreground(accent).SetString("› ")
-	th.Focused.SelectedPrefix = th.Focused.SelectedPrefix.Foreground(success).SetString("✓ ")
-	th.Focused.UnselectedPrefix = th.Focused.UnselectedPrefix.Foreground(muted).SetString("○ ")
-	th.Focused.UnselectedOption = th.Focused.UnselectedOption.Foreground(muted)
+	th.Focused.SelectedPrefix = th.Focused.SelectedPrefix.Foreground(success).SetString("[✓] ")
+	th.Focused.UnselectedPrefix = th.Focused.UnselectedPrefix.Foreground(muted).SetString("[ ] ")
+	// As in the design: every option in normal text; only the box says what's chosen.
+	th.Focused.UnselectedOption = th.Focused.UnselectedOption.UnsetForeground()
+	th.Focused.SelectedOption = th.Focused.SelectedOption.UnsetForeground()
 	th.Focused.FocusedButton = th.Focused.FocusedButton.Background(accent).Foreground(lipgloss.Color("0"))
 	th.Focused.BlurredButton = th.Focused.BlurredButton.Foreground(muted)
 	th.Blurred = th.Focused

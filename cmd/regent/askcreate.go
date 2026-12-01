@@ -80,7 +80,7 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 		for _, f := range profiles.Agents() {
 			label := f.Name
 			if profiles.IsDetected(f) {
-				label += "  (on this Mac)"
+				label += "  " + ui.Stderr.Dim("(on this Mac)")
 				c.agents = append(c.agents, f.ID)
 			}
 			options = append(options, huh.NewOption(label, f.ID))
@@ -107,7 +107,7 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 				for _, it := range share.For(c.agents) {
 					label := it.Name
 					if in, known := it.IsLoggedIn(); known && in {
-						label += "  (logged in)"
+						label += "  " + ui.Stderr.Dim("logged in")
 					}
 					opts = append(opts, huh.NewOption(label, it.ID).Selected(true))
 				}
