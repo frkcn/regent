@@ -53,6 +53,18 @@ if [ -n "${REGENT_SHARE_LINKS:-}" ]; then
   done
 fi
 
+# A fork's home is a copy of another environment's: it gets its own tailnet identity (the
+# copied one would clash), so a home that belonged to another node forgets it.
+if [ -n "${REGENT_NODE_ID:-}" ]; then
+  idf="$home/.config/regent/node-id"
+  if [ -f "$idf" ] && [ "$(cat "$idf")" != "$REGENT_NODE_ID" ]; then
+    rm -rf "$home/.local/share/tailscale" "$home/.config/regent/tailscale-enrolled"
+  fi
+  install -d -o regent -g regent "$home/.config/regent"
+  printf '%s' "$REGENT_NODE_ID" > "$idf"
+  chown regent:regent "$idf"
+fi
+
 ssh-keygen -A >/dev/null
 /usr/sbin/sshd -e
 

@@ -1,0 +1,261 @@
+package env
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/frkcn/regent/internal/progress"
+	"github.com/frkcn/regent/internal/store"
+)
+
+// Snapshot is a saved copy of an environment: its system as an image (Linux: committed
+// container; macOS: a stopped clone of the VM) and, on Linux, its home volume as an APFS
+// clone of the volume's disk image. Snapshots live outside the environment, so rm keeps
+// them.
+type Snapshot struct {
+	Env      string    `json:"env"`
+	Name     string    `json:"name"`
+	Created  time.Time `json:"created"`
+	Image    string    `json:"image"`
+	HomeFile string    `json:"home_file,omitempty"`
+	Source   store.Env `json:"source"` // the environment as it was
+}
+
+// Snapshotter is what a backend needs for snapshots.
+type Snapshotter interface {
+	// Commit saves a stopped machine's system as image ref.
+	Commit(ctx context.Context, machine, ref string) error
+	// DeleteImage removes an image Commit made.
+	DeleteImage(ctx context.Context, ref string) error
+}
+
+// VolumeFiles is implemented by backends whose volumes are disk image files.
+type VolumeFiles interface {
+	VolumePath(ctx context.Context, volume string) (string, error)
+}
+
+// SnapshotsDir holds every snapshot: <state root>/_snapshots/<env>/<snapshot>.
+func SnapshotsDir() string { return filepath.Join(store.StateRoot(), "_snapshots") }
+
+func snapDir(env, snap string) string { return filepath.Join(SnapshotsDir(), env, snap) }
+
+// Snapshots lists snapshots, of one environment or (env "") all, oldest first.
+func Snapshots(env string) ([]Snapshot, error) {
+	var out []Snapshot
+	envs := []string{env}
+	if env == "" {
+		entries, err := os.ReadDir(SnapshotsDir())
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		envs = nil
+		for _, e := range entries {
+			envs = append(envs, e.Name())
+		}
+	}
+	for _, en := range envs {
+		entries, _ := os.ReadDir(filepath.Join(SnapshotsDir(), en))
+		for _, s := range entries {
+			if sn, err := LoadSnapshot(en, s.Name()); err == nil {
+				out = append(out, *sn)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	return out, nil
+}
+
+// LoadSnapshot reads one snapshot.
+func LoadSnapshot(env, snap string) (*Snapshot, error) {
+	data, err := os.ReadFile(filepath.Join(snapDir(env, snap), "snapshot.json"))
+	if err != nil {
+		return nil, fmt.Errorf("no snapshot %q of %s (see: regent snapshot ls %s)", snap, env, env)
+	}
+	var s Snapshot
+	return &s, json.Unmarshal(data, &s)
+}
+
+// TakeSnapshot saves environment name as snapshot snap: it stops the environment for a
+// consistent copy (seconds) and starts it again if it was running.
+func TakeSnapshot(ctx context.Context, d Deps, name, snap string, rep progress.Reporter) (*Snapshot, error) {
+	e, err := load("snapshot", name)
+	if err != nil {
+		return nil, err
+	}
+	d = d.forEnv(e)
+	if err := store.ValidName(snap); err != nil {
+		return nil, &Error{Op: "snapshot", Env: name, Kind: Invalid, Err: fmt.Errorf("snapshot name: %w", err)}
+	}
+	if _, err := LoadSnapshot(name, snap); err == nil {
+		return nil, &Error{Op: "snapshot", Env: name, Err: fmt.Errorf("a snapshot %q of %s already exists", snap, name)}
+	}
+	sn, ok := d.VM.(Snapshotter)
+	if !ok {
+		return nil, &Error{Op: "snapshot", Env: name, Err: errors.New("this kind of environment can't be snapshotted")}
+	}
+	info, exists, _ := d.VM.Inspect(ctx, e.ContainerName())
+	if !exists {
+		return nil, &Error{Op: "snapshot", Env: name, Err: errors.New("its machine is missing")}
+	}
+	wasRunning := info.State == "running"
+	if wasRunning {
+		st := rep.Step("Stop " + e.ContainerName())
+		st.Start()
+		if err := d.VM.Stop(ctx, e.ContainerName()); err != nil {
+			st.Fail("")
+			return nil, &Error{Op: "snapshot", Env: name, Err: err}
+		}
+		st.Done("for a consistent copy")
+	}
+	s := &Snapshot{Env: name, Name: snap, Created: time.Now().UTC(), Source: *e, Image: snapshotImage(e, snap)}
+	dir := snapDir(name, snap)
+	fail := func(err error) (*Snapshot, error) {
+		_ = os.RemoveAll(dir)
+		_ = sn.DeleteImage(context.Background(), s.Image)
+		if wasRunning {
+			_, _ = Start(context.Background(), d, name, false, progress.Nop{})
+		}
+		return nil, &Error{Op: "snapshot", Env: name, Err: err}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fail(err)
+	}
+	st := rep.Step("Save the system")
+	st.Start()
+	if err := sn.Commit(ctx, e.ContainerName(), s.Image); err != nil {
+		st.Fail("")
+		return fail(err)
+	}
+	st.Done(s.Image)
+	if e.HomeVolume != "" {
+		vf, ok := d.VM.(VolumeFiles)
+		if !ok {
+			return fail(errors.New("the home volume can't be copied"))
+		}
+		hs := rep.Step("Save the home")
+		hs.Start()
+		src, err := vf.VolumePath(ctx, e.HomeVolume)
+		if err != nil {
+			hs.Fail("")
+			return fail(err)
+		}
+		s.HomeFile = filepath.Join(dir, "home.img")
+		if err := cloneFile(ctx, src, s.HomeFile); err != nil {
+			hs.Fail("")
+			return fail(err)
+		}
+		hs.Done("APFS clone")
+	}
+	data, _ := json.MarshalIndent(s, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, "snapshot.json"), data, 0o600); err != nil {
+		return fail(err)
+	}
+	if wasRunning {
+		if _, err := Start(ctx, d, name, false, rep); err != nil {
+			return s, err
+		}
+	}
+	return s, nil
+}
+
+// DeleteSnapshot removes a snapshot. An environment forked from it keeps working on Linux
+// (its image stays while in use); on macOS a fork is an independent clone.
+func DeleteSnapshot(ctx context.Context, d Deps, env, snap string) error {
+	s, err := LoadSnapshot(env, snap)
+	if err != nil {
+		return err
+	}
+	if sn, ok := d.backend(s.Source.Backend).(Snapshotter); ok {
+		if inUse(s.Image) {
+			// Linux forks run from the snapshot's image: keep it while they exist.
+		} else if err := sn.DeleteImage(ctx, s.Image); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(snapDir(env, snap))
+}
+
+func inUse(image string) bool {
+	envs, _ := store.List()
+	for _, e := range envs {
+		if e.Image == image {
+			return true
+		}
+	}
+	return false
+}
+
+// RestoreSnapshot puts environment name back to snapshot snap: system and home.
+func RestoreSnapshot(ctx context.Context, d Deps, name, snap string, rep progress.Reporter) (*Result, error) {
+	s, err := LoadSnapshot(name, snap)
+	if err != nil {
+		return nil, &Error{Op: "restore", Env: name, Kind: Invalid, Err: err}
+	}
+	image := s.Image
+	if s.Source.Backend == "tart" {
+		// The snapshot is a VM; Reset clones the image it's given, so this restores it.
+		image = s.Image
+	}
+	return Reset(ctx, d, name, ResetOptions{Image: image, HomeFrom: s.HomeFile}, rep)
+}
+
+// Fork creates environment newName from snapshot snap of src (taken now when snap is "").
+func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.Reporter) (*Result, error) {
+	var s *Snapshot
+	var err error
+	if snap == "" {
+		snap = "fork-" + newName
+		if s, err = TakeSnapshot(ctx, d, src, snap, rep); err != nil {
+			return nil, err
+		}
+	} else if s, err = LoadSnapshot(src, snap); err != nil {
+		return nil, &Error{Op: "fork", Env: src, Kind: Invalid, Err: err}
+	}
+	o := s.Source
+	return Create(ctx, d, CreateOptions{
+		Name: newName, Profile: o.Profile, CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS,
+		Mounts: o.Mounts, Volumes: o.Volumes, Agents: o.Agents, Share: o.Share,
+		Tailscale: o.Tailscale, Desktop: o.Desktop,
+		FromImage: s.Image, HomeFrom: s.HomeFile,
+	}, rep)
+}
+
+func snapshotImage(e *store.Env, snap string) string {
+	if e.Backend == "tart" {
+		return "regent-snap-" + e.Name + "-" + snap
+	}
+	return "regent/snapshot:" + e.Name + "-" + snap
+}
+
+// cloneHomeFrom makes volume's disk image a copy of file (the volume isn't attached).
+func cloneHomeFrom(ctx context.Context, d Deps, volume, file string) error {
+	vf, ok := d.VM.(VolumeFiles)
+	if !ok {
+		return errors.New("this kind of environment has no home volume to restore")
+	}
+	dst, err := vf.VolumePath(ctx, volume)
+	if err != nil {
+		return err
+	}
+	return cloneFile(ctx, file, dst)
+}
+
+// cloneFile copies src to dst as an APFS clone (instant; blocks are shared until changed).
+func cloneFile(ctx context.Context, src, dst string) error {
+	tmp := dst + ".regent-tmp"
+	_ = os.Remove(tmp)
+	if out, err := exec.CommandContext(ctx, "cp", "-c", src, tmp).CombinedOutput(); err != nil {
+		return fmt.Errorf("copy %s: %v: %s", filepath.Base(src), err, out)
+	}
+	return os.Rename(tmp, dst)
+}

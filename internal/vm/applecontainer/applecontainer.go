@@ -177,3 +177,32 @@ func (b Backend) Exec(ctx context.Context, name, user string, stdin io.Reader, a
 	args = append(args, argv...)
 	return b.R.Output(ctx, run.Command(bin, args...).WithStdin(stdin))
 }
+
+// Commit saves a container's filesystem as image ref.
+func (b Backend) Commit(ctx context.Context, name, ref string) error {
+	_, err := b.out(ctx, "commit", name, ref)
+	return err
+}
+
+// DeleteImage removes an image.
+func (b Backend) DeleteImage(ctx context.Context, ref string) error {
+	_, err := b.out(ctx, "image", "delete", ref)
+	return err
+}
+
+// VolumePath is the disk image file behind a volume.
+func (b Backend) VolumePath(ctx context.Context, name string) (string, error) {
+	out, err := b.out(ctx, "volume", "inspect", name)
+	if err != nil {
+		return "", err
+	}
+	var v []struct {
+		Configuration struct {
+			Source string `json:"source"`
+		} `json:"configuration"`
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil || len(v) == 0 || v[0].Configuration.Source == "" {
+		return "", fmt.Errorf("volume %s: no disk image path", name)
+	}
+	return v[0].Configuration.Source, nil
+}

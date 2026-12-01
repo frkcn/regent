@@ -32,6 +32,7 @@ type Env struct {
 	TailnetName string    `json:"tailnet_name,omitempty"` // device FQDN, known once joined
 	Desktop     bool      `json:"desktop,omitempty"`      // the Linux desktop add-on (regent desktop NAME)
 	User        string    `json:"user,omitempty"`         // guest account; empty means regent
+	NodeID      string    `json:"node_id,omitempty"`      // tells a fork's copied home from its own (fresh tailnet identity)
 	VNCPassword string    `json:"vnc_password,omitempty"` // the desktop's VNC password
 	Created     time.Time `json:"created"`
 }

@@ -122,6 +122,9 @@ type CreateOptions struct {
 	Share     []string // shared items (internal/share), mounted from the Mac's store
 	Tailscale bool
 	Desktop   bool // the Linux desktop add-on
+	// FromImage and HomeFrom create the environment from a snapshot (regent fork).
+	FromImage string
+	HomeFrom  string
 	// WaitHTTPS waits for the tailnet HTTPS certificate before returning. Otherwise the
 	// environment is registered with ssh only and Result.HTTPSPending is set; call
 	// AwaitHTTPS (in the background) to add the tailnet endpoint once it's ready.
@@ -177,8 +180,8 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	if d.VM == nil || !d.VM.Ready(ctx) {
 		return fail(BackendDown, nil)
 	}
-	if o.Desktop && prof.Backend != "container" {
-		return fail(Invalid, fmt.Errorf("the desktop add-on is for Linux environments"))
+	if prof.Backend == "tart" {
+		o.Desktop = false // macOS has its own screen (set below), not the Linux add-on
 	}
 	if err := checkMacSlots(ctx, d.VM); err != nil {
 		return fail(Other, err)
@@ -202,15 +205,17 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 			return fail(NeedsAuthKey, err)
 		}
 	}
-	img, err := image.Ensure(ctx, d.VM, rep, prof, features, o.DNS, d.CacheDir, d.imageFiles(prof))
-	if err != nil {
-		return fail(Other, err)
+	img := o.FromImage
+	if img == "" {
+		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, o.DNS, d.CacheDir, d.imageFiles(prof)); err != nil {
+			return fail(Other, err)
+		}
 	}
 	e := &store.Env{
 		Name: o.Name, Profile: prof.Name, Backend: prof.Backend, Image: img,
 		CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS, Mounts: o.Mounts, Volumes: o.Volumes,
 		Agents: o.Agents, Share: o.Share, Tailscale: o.Tailscale, Created: time.Now().UTC(),
-		HomeVolume: HomeVolume(o.Name), Desktop: o.Desktop, User: prof.User,
+		HomeVolume: HomeVolume(o.Name), Desktop: o.Desktop, User: prof.User, NodeID: randomID(),
 	}
 	if prof.Backend == "tart" {
 		e.HomeVolume = "" // macOS environments keep their home in the machine
@@ -231,9 +236,26 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		if err := ensureHome(ctx, d, e, ph); err != nil {
 			return fail(Other, err)
 		}
+		if o.HomeFrom != "" {
+			hs := ph.Step("Home from the snapshot")
+			hs.Start()
+			if err := cloneHomeFrom(ctx, d, e.HomeVolume, o.HomeFrom); err != nil {
+				hs.Fail("")
+				return fail(Other, err)
+			}
+			hs.Done("")
+		}
 	}
 	if err := runMachine(ctx, d, e, ph); err != nil {
 		return fail(Other, err)
+	}
+	if o.FromImage != "" {
+		// A fork: forget the source's tailnet identity, even where the snapshot's system
+		// predates the entrypoint doing it.
+		g := guest.Guest{VM: d.VM, Name: e.ContainerName(), User: e.GuestUser()}
+		if _, err := g.Sh(ctx, `rm -rf ~/.local/share/tailscale ~/.config/regent/tailscale-enrolled "$HOME/Library/Application Support/rex/tailscale"`); err == nil {
+			_ = g.RestartRex(ctx)
+		}
 	}
 	res, err := connect(ctx, d, e, keyBytes, key, httpsWait(o.WaitHTTPS), ph, rep, true)
 	if err != nil {
@@ -289,6 +311,9 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 	if e.Desktop {
 		runEnv["REGENT_VNC_PASSWORD"] = e.VNCPassword
 	}
+	if e.NodeID != "" {
+		runEnv["REGENT_NODE_ID"] = e.NodeID
+	}
 	st := ph.Step("Start " + e.ContainerName())
 	st.Start()
 	err = d.VM.Run(ctx, vm.RunSpec{
@@ -318,6 +343,10 @@ type ResetOptions struct {
 	Share *[]string
 	// Desktop, when set, adds or removes the Linux desktop add-on.
 	Desktop *bool
+	// Image and HomeFrom restore a snapshot: the machine starts from Image (no build) and
+	// the home volume becomes a copy of the file HomeFrom.
+	Image    string
+	HomeFrom string
 	// WaitHTTPS: see CreateOptions.
 	WaitHTTPS bool
 }
@@ -334,7 +363,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 		return nil, err
 	}
 	d = d.forEnv(e)
-	if e.HomeVolume == "" && !o.Wipe {
+	if e.HomeVolume == "" && !o.Wipe && o.Image == "" {
 		return fail(NoHome, nil)
 	}
 	if o.Agents != nil {
@@ -369,9 +398,11 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 			return fail(NeedsAuthKey, err)
 		}
 	}
-	img, err := image.Ensure(ctx, d.VM, rep, prof, features, e.DNS, d.CacheDir, d.imageFiles(prof))
-	if err != nil {
-		return fail(Other, err)
+	var img string
+	if o.Image == "" {
+		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, e.DNS, d.CacheDir, d.imageFiles(prof)); err != nil {
+			return fail(Other, err)
+		}
 	}
 
 	ph := rep.Phase("Environment", "Environment ready", false)
@@ -408,14 +439,30 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 			}
 			ws.Done("")
 		}
-		e.HomeVolume = HomeVolume(name)
+		if e.Backend != "tart" {
+			e.HomeVolume = HomeVolume(name)
+		}
+	}
+	if o.Image != "" { // restore: the snapshot's system
+		img = o.Image
 	}
 	e.Image = img
 	if err := e.Save(); err != nil {
 		return fail(Other, err)
 	}
-	if err := ensureHome(ctx, d, e, ph); err != nil {
-		return fail(Other, err)
+	if e.HomeVolume != "" {
+		if err := ensureHome(ctx, d, e, ph); err != nil {
+			return fail(Other, err)
+		}
+		if o.HomeFrom != "" {
+			hs := ph.Step("Home from the snapshot")
+			hs.Start()
+			if err := cloneHomeFrom(ctx, d, e.HomeVolume, o.HomeFrom); err != nil {
+				hs.Fail("")
+				return fail(Other, err)
+			}
+			hs.Done("")
+		}
 	}
 	if err := runMachine(ctx, d, e, ph); err != nil {
 		return fail(Other, err)
@@ -1052,4 +1099,12 @@ func checkMacSlots(ctx context.Context, b vm.Backend) error {
 		return ErrMacLimit
 	}
 	return nil
+}
+
+func randomID() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("%x", b)
 }

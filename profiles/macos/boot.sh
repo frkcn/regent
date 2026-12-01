@@ -5,6 +5,16 @@
 # REGENT_SHARE_ENV and REGENT_SHARE_LINKS.
 set -euo pipefail
 
+# A fork is a copy of another environment's machine: it gets its own tailnet identity.
+if [ -n "${REGENT_NODE_ID:-}" ]; then
+  idf="$HOME/.config/regent/node-id"
+  if [ -f "$idf" ] && [ "$(cat "$idf")" != "$REGENT_NODE_ID" ]; then
+    rm -rf "$HOME/.local/share/tailscale" "$HOME/.config/regent/tailscale-enrolled" "$HOME/Library/Application Support/rex/tailscale"
+  fi
+  mkdir -p "$HOME/.config/regent"
+  printf '%s' "$REGENT_NODE_ID" > "$idf"
+fi
+
 if [ -n "${REGENT_AUTHORIZED_KEY:-}" ]; then
   install -d -m 0700 "$HOME/.ssh"
   printf '%s\n' "$REGENT_AUTHORIZED_KEY" > "$HOME/.ssh/authorized_keys"

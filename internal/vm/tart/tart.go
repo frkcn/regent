@@ -384,6 +384,9 @@ func (b Backend) Stop(ctx context.Context, name string) error {
 	if v, ok := b.find(ctx, name); ok && !v.Running {
 		return nil
 	}
+	// Flush the guest's disk first: if the guest doesn't shut down in time, tart stop
+	// switches it off, and writes still in memory would be lost (a snapshot without them).
+	_, _ = b.Exec(ctx, name, "", nil, "/bin/sync")
 	_, err := b.tart(ctx, "stop", name, "--timeout", "30")
 	return err
 }
@@ -467,3 +470,12 @@ func lastLines(s string, n int) string {
 }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// Commit saves a stopped machine as image ref (an APFS clone of the whole VM).
+func (b Backend) Commit(ctx context.Context, name, ref string) error {
+	_, err := b.tart(ctx, "clone", name, ref)
+	return err
+}
+
+// DeleteImage removes an image (a stopped VM).
+func (b Backend) DeleteImage(ctx context.Context, ref string) error { return b.Delete(ctx, ref) }
