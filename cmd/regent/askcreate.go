@@ -163,7 +163,7 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 	remember := true
 	if q.net || q.agents {
 		tabs = append(tabs, tab{"Review", []huh.Field{
-			huh.NewNote().Title(q.name+" will be created with").
+			huh.NewNote().Title(q.name+" will be created with").Height(reviewLines(q)+2).
 				DescriptionFunc(func() string { return reviewText(c, q, &in, gitName, email()) },
 					[]any{&c.network, &c.agents, &c.share, &in.method, &gitName, &gitEmail, &gitOther}),
 			huh.NewConfirm().
@@ -269,6 +269,22 @@ func tabBar(tabs []tab, active int) string {
 		}
 	}
 	return strings.Join(parts, "   ") + "   " + t.Dim(fmt.Sprintf("%d/%d", active+1, len(tabs)))
+}
+
+// reviewLines is how many lines reviewText writes, so the Review tab is sized for all of
+// them (its text is filled in after the form starts).
+func reviewLines(q *createQuestions) int {
+	n := 2 // network, agents
+	if q.setup {
+		n++ // tailnet (when Tailscale is chosen)
+	}
+	if q.git {
+		n++
+	}
+	if q.share {
+		n++
+	}
+	return n
 }
 
 // reviewText sums up the answers on the Review tab.
