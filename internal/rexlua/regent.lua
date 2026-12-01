@@ -73,16 +73,18 @@ local function window_of(ctx)
   if ok and d and d.block then return d.block.window_id end
 end
 
--- focus gives block the focus. The server focuses it now; the palette that ran the
--- action gives focus back to where it was when it closes, so the app is also asked,
--- through rex.client.queue (which runs after the action), to select the window again,
--- which takes the server's focus. (Actions can't sleep or set timers.)
-local function focus(ctx, block, window)
+-- focus gives block the focus. Rex gives focus back to where it was when the prompt
+-- or palette that ran the action closes, which happens after the action ends, and
+-- actions can't wait. So a small background process focuses the block again a moment
+-- later, through the server's API, after that has happened.
+local REX = (os.getenv("REX_BIN_DIR") or "") .. "/rex"
+local function focus(ctx, block)
   if not block then return end
+  local req = rex.json.encode({ session_id = ctx.session_id, block_id = block })
   pcall(rex.call, "session.focus_block", { session_id = ctx.session_id, block_id = block })
-  if window then
-    pcall(rex.client.queue, "session.select", { session_id = ctx.session_id, window_id = window })
-  end
+  pcall(rex.exec, { "/bin/sh", "-c",
+    'r="$0"; [ -x "$r" ] || r=rex; (for d in 0.4 0.6; do sleep "$d"; "$r" api call session.focus_block "$1"; done) >/dev/null 2>&1 &',
+    REX, req })
 end
 
 -- open_float runs regent with args in a floating terminal over the current window,
@@ -100,7 +102,7 @@ local function open_float(ctx, label, args)
     focus = true,
     layout = { block = { flavor = SHELL, label = label, options = { command = argv, interactive = true } } },
   })
-  focus(ctx, r and r.block_ids and r.block_ids[1], window)
+  focus(ctx, r and r.block_ids and r.block_ids[1])
   return r
 end
 
@@ -111,7 +113,7 @@ local float = open_float
 local function progress(ctx, label, args)
   local argv = { REGENT }
   for _, a in ipairs(args) do argv[#argv + 1] = a end
-  return rex.call("session.new_layer", {
+  local r = rex.call("session.new_layer", {
     session_id = ctx.session_id,
     window_id = window_of(ctx),
     bounds = { 0.08, 0.06, 0.84, 0.88 },
@@ -120,6 +122,8 @@ local function progress(ctx, label, args)
       command = argv, interactive = true, exit = { on_completion = false },
     } } },
   })
+  focus(ctx, r and r.block_ids and r.block_ids[1])
+  return r
 end
 
 local function running(e) return e.state == "running" end
@@ -233,7 +237,7 @@ rex.action{ name = "regent_open", title = "Regent: Open Environment…", run = f
     window_label = name,
     layout = { block = { flavor = SHELL, label = name, options = { command = { REGENT, "ssh", name }, interactive = true } } },
   })
-  focus(ctx, r and r.block_ids and r.block_ids[1], r and r.window_id)
+  focus(ctx, r and r.block_ids and r.block_ids[1])
   return r
 end }
 
