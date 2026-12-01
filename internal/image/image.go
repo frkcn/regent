@@ -40,7 +40,16 @@ func Ensure(ctx context.Context, b vm.Backend, rep progress.Reporter, prof profi
 	}
 	defer logf.Close()
 
-	t := NewTracker(rep, features)
+	var t interface {
+		Line(string)
+		Finish(error)
+		Tail() string
+	}
+	if prof.Backend == "tart" {
+		t = NewTartTracker(rep, features)
+	} else {
+		t = NewTracker(rep, features)
+	}
 	err = b.Build(ctx, vm.BuildSpec{Dir: dir, Tag: image, DNS: dns, From: prof.Base, Files: files}, func(line string) {
 		fmt.Fprintln(logf, line)
 		t.Line(line)
@@ -231,3 +240,74 @@ func (b *Tracker) Tail() string {
 	}
 	return strings.Join(b.last[len(b.last)-n:], "\n")
 }
+
+// TartTracker turns the tart backend's build output into steps: clone, boot, provision,
+// each add-on, save.
+type TartTracker struct {
+	steps map[string]progress.Step
+	cur   progress.Step
+	last  []string
+}
+
+// NewTartTracker creates the steps for a tart build of the given add-ons.
+func NewTartTracker(rep progress.Reporter, features []profiles.Feature) *TartTracker {
+	g := rep.Phase("Image", "Image built", true)
+	t := &TartTracker{steps: map[string]progress.Step{}}
+	t.steps["clone"] = g.Step("Base image (macOS)")
+	t.steps["boot"] = g.Step("Boot")
+	t.steps["provision.sh"] = g.Step("Rex, ssh and tools")
+	for _, f := range features {
+		t.steps["features/"+f.ID+".sh"] = g.Step(f.Name)
+	}
+	t.steps["stop"] = g.Step("Save image")
+	return t
+}
+
+func (t *TartTracker) start(key string) {
+	s, ok := t.steps[key]
+	if !ok {
+		return
+	}
+	if t.cur != nil && t.cur.Running() {
+		t.cur.Done("")
+	}
+	s.Start()
+	t.cur = s
+}
+
+// Line reads one line of build output.
+func (t *TartTracker) Line(line string) {
+	t.last = append(t.last, line)
+	if len(t.last) > 20 {
+		t.last = t.last[1:]
+	}
+	switch {
+	case strings.HasPrefix(line, "clone "):
+		t.start("clone")
+	case strings.HasPrefix(line, "boot "):
+		t.start("boot")
+	case strings.HasPrefix(line, "#step "):
+		t.start(strings.TrimPrefix(line, "#step "))
+	case strings.HasPrefix(line, "stop "):
+		t.start("stop")
+	default:
+		if t.cur != nil && strings.TrimSpace(line) != "" {
+			t.cur.Detail(strings.TrimSpace(line))
+		}
+	}
+}
+
+// Finish ends the running step.
+func (t *TartTracker) Finish(err error) {
+	if t.cur == nil || !t.cur.Running() {
+		return
+	}
+	if err != nil {
+		t.cur.Fail("")
+	} else {
+		t.cur.Done("")
+	}
+}
+
+// Tail is the last lines of output, for errors.
+func (t *TartTracker) Tail() string { return strings.Join(t.last, "\n") }
