@@ -49,6 +49,8 @@ func (a *app) rexCmd() *cobra.Command {
 					return &ui.Problem{What: "Nothing changed"}
 				}
 			}
+			previous, hadPrevious := os.ReadFile(rexlua.ScriptPath())
+			wasInstalled := rexlua.Installed()
 			if err := rexlua.WriteScript(self); err != nil {
 				return err
 			}
@@ -57,7 +59,13 @@ func (a *app) rexCmd() *cobra.Command {
 			}
 			t := ui.Stdout
 			if out, err := exec.Command("rex", "config", "check").CombinedOutput(); err != nil {
-				return &ui.Problem{What: "Rex doesn't accept the config", Why: strings.TrimSpace(string(out)), Fix: "regent rex uninstall, then report it"}
+				// Put things back as they were, so Rex's next reload still works.
+				if hadPrevious == nil {
+					_ = os.WriteFile(rexlua.ScriptPath(), previous, 0o644)
+				} else if !wasInstalled {
+					_ = rexlua.Remove()
+				}
+				return &ui.Problem{What: "Rex doesn't accept regent's actions; nothing changed", Why: strings.TrimSpace(string(out)), Fix: "report it"}
 			}
 			reload := exec.Command("rex", "config", "reload").Run()
 			fmt.Printf("%s Rex actions installed  %s\n", t.Paint(ui.Success, t.G(ui.GDone)), t.Dim(rexlua.ScriptPath()))

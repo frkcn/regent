@@ -59,19 +59,20 @@ local function window_of(ctx)
   if ok and d and d.block then return d.block.window_id end
 end
 
--- focus moves the keyboard to block, again a moment later: the palette that ran the
--- action gives focus back to where it was when it closes.
+-- focus moves the keyboard to block, and again after the action has returned: the
+-- palette that ran it gives focus back to where it was when it closes, which happens
+-- after the action ends.
 local function focus(ctx, block)
   if not block then return end
   local function go() pcall(rex.call, "session.focus_block", { session_id = ctx.session_id, block_id = block }) end
   go()
-  rex.sleep(0.25)
-  go()
+  rex.after(0.15, go)
+  rex.after(0.4, go)
 end
 
--- float runs regent with args in a floating terminal over the current window, and
--- keeps it open until enter so the result can be read.
-local function float(ctx, label, args)
+-- open_float runs regent with args in a floating terminal over the current window,
+-- and keeps it open until enter so the result can be read.
+local function open_float(ctx, label, args)
   local argv = { "/bin/sh", "-c", '"$@"; s=$?; echo; printf "Press enter to close"; read _; exit $s', "regent", REGENT }
   for _, a in ipairs(args) do argv[#argv + 1] = a end
   -- Through the login shell (not shell = "none"), so the PATH is the one your
@@ -86,6 +87,18 @@ local function float(ctx, label, args)
   focus(ctx, r and r.block_ids and r.block_ids[1])
   return r
 end
+
+-- float opens the floating terminal from a queued action, which the app runs after the
+-- current one has ended and the palette has closed, so the new pane keeps the focus
+-- (the palette gives focus back to where it was when it closes).
+local function float(ctx, label, args)
+  local ok = pcall(rex.client.queue, "regent_float", { label = label, args = rex.json.encode(args) })
+  if not ok then return open_float(ctx, label, args) end
+end
+
+rex.action{ name = "regent_float", title = "Regent: Open in Floating Pane (used by the others)", run = function(ctx, a)
+  return open_float(ctx, a.label or "regent", rex.json.decode(a.args or "[]") or {})
+end }
 
 local function running(e) return e.state == "running" end
 local function stopped(e) return e.state ~= "running" end
