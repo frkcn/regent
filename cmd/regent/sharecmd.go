@@ -22,7 +22,8 @@ func (a *app) shareCmd() *cobra.Command {
 			share.Dir() + " (private to you) and are mounted only into the\n" +
 			"environments that share them. Anything running in such an environment can read them.\n\n" +
 			"Choose per environment with create --share or reset --share; set the default with\n" +
-			"regent config set share ITEM,ITEM.",
+			"regent config set share ITEM,ITEM. The git identity isn't shared per environment: every\n" +
+			"environment uses the one in regent config.",
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "ls",
@@ -55,40 +56,6 @@ func (a *app) shareCmd() *cobra.Command {
 			return nil
 		},
 	})
-	var gitName, gitEmail string
-	gitCmd := &cobra.Command{
-		Use:     "git",
-		Short:   "Set the git identity environments sharing git commit with",
-		Example: "  regent share git\n  regent share git --name 'Ada' --email ada@example.com",
-		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if gitName == "" || gitEmail == "" {
-				n, e := share.MacGitIdentity(cmd.Context())
-				if gitName == "" {
-					gitName = n
-				}
-				if gitEmail == "" {
-					gitEmail = e
-				}
-				if !interactive() {
-					return &ui.Problem{What: "Name and email needed", Fix: "regent share git --name NAME --email EMAIL"}
-				}
-				if err := huh.NewForm(huh.NewGroup(
-					huh.NewInput().Title("Name").Value(&gitName).Validate(nonEmpty),
-					huh.NewInput().Title("Email").Value(&gitEmail).Validate(nonEmpty),
-				)).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
-					return cancelled(err)
-				}
-			}
-			if err := share.WriteGitIdentity(strings.TrimSpace(gitName), strings.TrimSpace(gitEmail)); err != nil {
-				return err
-			}
-			fmt.Printf("%s git identity: %s <%s>\n", ui.Stdout.Paint(ui.Success, ui.Stdout.G(ui.GDone)), gitName, gitEmail)
-			return nil
-		},
-	}
-	gitCmd.Flags().StringVar(&gitName, "name", "", "git user.name")
-	gitCmd.Flags().StringVar(&gitEmail, "email", "", "git user.email")
 	var yes bool
 	forget := &cobra.Command{
 		Use:   "forget ITEM",
@@ -120,7 +87,7 @@ func (a *app) shareCmd() *cobra.Command {
 		},
 	}
 	forget.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask")
-	cmd.AddCommand(gitCmd, forget)
+	cmd.AddCommand(forget)
 	return cmd
 }
 
@@ -133,8 +100,6 @@ func loginState(t ui.Theme, it share.Item) string {
 		return t.Dim("in use")
 	case in:
 		return t.Paint(ui.Success, t.G(ui.GDone))
-	case it.ID == "git":
-		return t.Dim("not set · regent share git")
 	default:
 		return t.Dim("no · " + it.Login + " (inside)")
 	}

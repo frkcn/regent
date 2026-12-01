@@ -8,8 +8,9 @@ Let agents install and run anything inside them, and keep your Mac clean.
 - **Tailscale first:** Rex's built-in Tailscale makes the environment reachable from any of your devices.
   ssh is the backup on this Mac and the way Regent provisions the guest.
 - **Isolated by default:** no host folders mounted, no ssh agent forwarded, one ssh key per environment.
-- **Log in once:** environments can opt in to share agent logins and settings, the GitHub CLI login and a
-  git identity. Log in inside any one of them and the others are logged in too.
+- **Log in once:** environments can opt in to share agent logins and settings and the GitHub CLI login.
+  Log in inside any one of them and the others are logged in too. The git identity is set once and every
+  environment uses it.
 
 > Status: early. Linux environments work. macOS VMs (Xcode) and k3s are planned; see [docs/PLAN.md](docs/PLAN.md).
 
@@ -28,10 +29,10 @@ Let agents install and run anything inside them, and keep your Mac clean.
 go build -o bin/regent ./cmd/regent
 
 ./bin/regent doctor
-./bin/regent create dev                    # first time: asks tailnet or ssh, and agents; can remember them
+./bin/regent create dev                    # first time: asks (in tabs) connection, agents, git identity, sharing; can remember them
                                            # --network tailnet|ssh --agents … --cpus 4 --memory 8G --mount ~/code/app[:ro]
-./bin/regent config                        # show defaults; config set|unset network|agents|share|rex-app
-./bin/regent share ls                      # shared logins: log in once inside any environment; share git, share forget
+./bin/regent config                        # show defaults; config set|unset network|agents|share|git|rex-app
+./bin/regent share ls                      # shared logins: log in once inside any environment; share forget
 ./bin/regent tailnet setup                 # connect to your tailnet (create runs this when needed)
 ./bin/regent ls
 ./bin/regent ssh dev                       # or: rex -S dev ls, or add the tailnet URL in Rex.app

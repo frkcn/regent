@@ -397,14 +397,9 @@ func (a *app) printResult(r *env.Result, took time.Duration) {
 	if len(e.Share) > 0 {
 		fmt.Printf("  %s  %s\n", t.Dim("Shared "), shareNames(e.Share))
 		var todo []string
-		gitUnset := false
 		for _, id := range e.Share {
 			if it, ok := share.Lookup(id); ok {
 				if in, known := it.IsLoggedIn(); known && !in {
-					if id == "git" {
-						gitUnset = true
-						continue
-					}
 					todo = append(todo, it.Login)
 				}
 			}
@@ -412,9 +407,9 @@ func (a *app) printResult(r *env.Result, took time.Duration) {
 		if len(todo) > 0 {
 			fmt.Printf("  %s  %s %s\n", t.Dim("Log in "), strings.Join(todo, " · "), t.Dim("(once, inside; every environment sharing it picks it up)"))
 		}
-		if gitUnset {
-			fmt.Printf("  %s  %s %s\n", t.Dim("git    "), "identity not set:", t.Paint(ui.Accent, "regent share git"))
-		}
+	}
+	if !share.GitSet() {
+		fmt.Printf("  %s  %s %s\n", t.Dim("git    "), "identity not set:", t.Paint(ui.Accent, "regent config set git 'Name <email>'"))
 	}
 	if len(r.Versions) > 0 {
 		fmt.Printf("\n%s\n", t.Bold("Agents"))

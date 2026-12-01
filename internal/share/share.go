@@ -40,7 +40,29 @@ var Items = []Item{
 	{ID: "pi", Name: "pi", Agent: "pi", Links: map[string]string{".pi": "{dir}/pi"}, LoggedIn: []string{"pi/agent/auth.json"}, Login: "pi, then /login"},
 	{ID: "antigravity", Name: "Antigravity CLI", Agent: "antigravity", Links: map[string]string{".antigravity": "{dir}/antigravity", ".gemini": "{dir}/gemini"}, Login: "agy"},
 	{ID: "gh", Name: "GitHub CLI login", Env: map[string]string{"GH_CONFIG_DIR": "{dir}"}, LoggedIn: []string{"hosts.yml"}, Login: "gh auth login"},
-	{ID: "git", Name: "git identity", Env: map[string]string{"GIT_CONFIG_GLOBAL": "{dir}/config"}, LoggedIn: []string{"config"}, Login: "regent share git"},
+}
+
+// gitItem is the git identity: not a choice per environment but set once (regent create
+// asks, or regent config set git) and given to every environment. Its config also makes
+// gh git's credential helper for GitHub.
+var gitItem = Item{ID: GitID, Name: "git identity", Env: map[string]string{"GIT_CONFIG_GLOBAL": "{dir}/config"}}
+
+// GitID is the store directory of the git identity.
+const GitID = "git"
+
+// WithGit returns ids with the git identity added when it's set (and any old "git" entry
+// from when it was a shared item dropped otherwise).
+func WithGit(ids []string) []string {
+	out := make([]string, 0, len(ids)+1)
+	for _, id := range ids {
+		if id != GitID {
+			out = append(out, id)
+		}
+	}
+	if GitSet() {
+		out = append(out, GitID)
+	}
+	return out
 }
 
 // Lookup finds an item by ID (or the agent's alias via its ID).
@@ -54,7 +76,7 @@ func Lookup(id string) (Item, bool) {
 }
 
 // For returns the items that make sense for an environment with these agents: the
-// agents' own items plus gh and git.
+// agents' own items plus gh.
 func For(agents []string) []Item {
 	has := map[string]bool{}
 	for _, a := range agents {
@@ -147,6 +169,9 @@ func Guest(ids []string) (env map[string]string, volumes []string) {
 	var envs, links []string
 	for _, id := range ids {
 		it, ok := Lookup(id)
+		if id == GitID {
+			it, ok = gitItem, true
+		}
 		if !ok {
 			continue
 		}

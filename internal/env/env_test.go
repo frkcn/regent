@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/frkcn/regent/internal/progress"
+	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/vm/fake"
@@ -32,6 +33,7 @@ type rig struct {
 }
 
 func newRig(t *testing.T) *rig {
+	t.Setenv("XDG_DATA_HOME", t.TempDir()) // never the real shared store
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
@@ -600,7 +602,10 @@ func TestSharedItemsAreMountedOnlyWhereChosen(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	ctx := context.Background()
 	o := opts("dev")
-	o.Share = []string{"claude-code", "git"}
+	o.Share = []string{"claude-code"}
+	if err := share.WriteGitIdentity("Ada", "ada@example.com"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Create(ctx, r.deps, o, progress.Nop{}); err != nil {
 		t.Fatal(err)
 	}
@@ -618,12 +623,12 @@ func TestSharedItemsAreMountedOnlyWhereChosen(t *testing.T) {
 		t.Errorf("REGENT_SHARE_ENV = %q", spec.Env["REGENT_SHARE_ENV"])
 	}
 
-	// Another environment without sharing sees none of it.
+	// Another environment without sharing gets only the git identity.
 	if _, err := Create(ctx, r.deps, opts("other"), progress.Nop{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, v := range r.vm.Machines["regent-other"].Spec.Volumes {
-		if strings.Contains(v, "regent-shared") {
+		if strings.Contains(v, "regent-shared") && !strings.HasSuffix(v, ":/regent-shared/git") {
 			t.Errorf("unshared environment got %s", v)
 		}
 	}
@@ -633,7 +638,7 @@ func TestSharedItemsAreMountedOnlyWhereChosen(t *testing.T) {
 	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{Share: &none}, progress.Nop{}); err != nil {
 		t.Fatal(err)
 	}
-	if env := r.vm.Machines["regent-dev"].Spec.Env["REGENT_SHARE_ENV"]; env != "" {
-		t.Errorf("after reset --share none: %q", env)
+	if env := r.vm.Machines["regent-dev"].Spec.Env["REGENT_SHARE_ENV"]; env != "GIT_CONFIG_GLOBAL=/regent-shared/git/config" {
+		t.Errorf("after reset --share none: %q, want only the git identity", env)
 	}
 }

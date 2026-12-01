@@ -77,9 +77,21 @@ func (a *app) tailnetSetupCmd() *cobra.Command {
 
 func askSetup(ctx context.Context, in *setupInput) error {
 	where := "1password"
-	if err := huh.NewForm(huh.NewGroup(
+	if err := huh.NewForm(huh.NewGroup(setupFields(in, &where)...)).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+		return cancelled(err)
+	}
+	return finishSetup(ctx, in, where)
+}
+
+// setupFields are the first setup questions: the method and where the credentials are.
+func setupFields(in *setupInput, where *string) []huh.Field {
+	if in.method == "" {
+		in.method = "oauth"
+	}
+	return []huh.Field{
 		huh.NewSelect[string]().
 			Title("How should regent join environments to your tailnet?").
+			Description("Asked once; regent isn't connected to a tailnet yet.").
 			Options(
 				huh.NewOption("OAuth client (recommended): a one-time key per environment, devices deleted on rm", "oauth"),
 				huh.NewOption("Reusable auth key: simpler, but removed environments leave devices behind", "authkey"),
@@ -90,10 +102,12 @@ func askSetup(ctx context.Context, in *setupInput) error {
 				huh.NewOption("1Password: pick the item and fields", "1password"),
 				huh.NewOption("Paste them now: saved in the macOS Keychain", "paste"),
 				huh.NewOption("I'll type references (op://, keychain:, file:, env:)", "refs"),
-			).Value(&where),
-	)).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
-		return cancelled(err)
+			).Value(where),
 	}
+}
+
+// finishSetup asks the rest, which depends on where the credentials are.
+func finishSetup(ctx context.Context, in *setupInput, where string) error {
 	switch where {
 	case "1password":
 		return ask1Password(ctx, in)

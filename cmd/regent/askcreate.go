@@ -1,0 +1,267 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/huh"
+
+	"github.com/frkcn/regent/internal/share"
+	"github.com/frkcn/regent/internal/store"
+	"github.com/frkcn/regent/internal/ui"
+	"github.com/frkcn/regent/profiles"
+)
+
+// createQuestions says which of create's questions are still open.
+type createQuestions struct {
+	name      string
+	connected bool // regent already has tailnet credentials
+	net       bool // how Rex reaches the environment
+	setup     bool // the one-time tailnet setup, when Tailscale is (or may be) chosen
+	agents    bool
+	git       bool // the git identity every environment uses
+	share     bool
+}
+
+func (q *createQuestions) any() bool { return q.net || q.setup || q.agents || q.git || q.share }
+
+// tab is one page of the question screen: related questions, one under the other.
+type tab struct {
+	name   string
+	fields []huh.Field
+}
+
+// askCreate shows the open questions as tabs (Connection, Agents, Git, Sharing, Review).
+// Enter on a tab's last question moves to the next tab; shift+tab goes back. With one
+// tab, there is no tab bar.
+func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestions, cfg *store.Config) error {
+	var tabs []tab
+	tailnetChosen := func() bool { return c.network == netTailnet }
+
+	// Connection, with the one-time tailnet setup under it.
+	var in setupInput
+	where := "1password"
+	if q.net || q.setup {
+		var fields []huh.Field
+		if q.net {
+			c.network = netTailnet
+			desc := "Tailscale lets you open it from any of your devices; ssh works from this Mac only."
+			fields = append(fields, huh.NewSelect[string]().
+				Title("How should Rex reach "+q.name+"?").
+				Description(desc).
+				Options(
+					huh.NewOption("Tailscale, with ssh as backup (recommended)", netTailnet),
+					huh.NewOption("ssh only: this Mac", netSSH),
+				).Value(&c.network))
+		}
+		if q.setup {
+			for _, f := range setupFields(&in, &where) {
+				fields = append(fields, showWhen(f, tailnetChosen))
+			}
+		}
+		tabs = append(tabs, tab{"Connection", fields})
+	}
+
+	// Agents.
+	if q.agents {
+		var options []huh.Option[string]
+		c.agents = []string{}
+		for _, f := range profiles.Agents() {
+			label := f.Name
+			if profiles.IsDetected(f) {
+				label += "  (on this Mac)"
+				c.agents = append(c.agents, f.ID)
+			}
+			options = append(options, huh.NewOption(label, f.ID))
+		}
+		tabs = append(tabs, tab{"Agents", []huh.Field{huh.NewMultiSelect[string]().
+			Title("Agents to install in " + q.name).
+			Description("Agents found on this Mac are pre-selected. ctrl+a selects all.").
+			Options(options...).Value(&c.agents)}})
+	}
+
+	// Git identity, once for every environment.
+	var gitName, gitEmail string
+	if q.git {
+		gitName, gitEmail = share.MacGitIdentity(ctx)
+		tabs = append(tabs, tab{"Git", []huh.Field{
+			huh.NewInput().Title("Name").Description("The git identity every environment commits with. Your Mac's is filled in; change it any time: regent config set git").
+				Value(&gitName).Validate(nonEmpty),
+			huh.NewInput().Title("Email").Value(&gitEmail).Validate(nonEmpty),
+		}})
+	}
+
+	// Sharing: the items depend on the agents chosen above.
+	if q.share {
+		c.share = []string{}
+		for _, it := range share.Items {
+			c.share = append(c.share, it.ID)
+		}
+		tabs = append(tabs, tab{"Sharing", []huh.Field{huh.NewMultiSelect[string]().
+			Title("Share logins and settings with your other environments?").
+			Description("Log in once in any environment; every one sharing it is logged in too.\n"+
+				"Anything running in "+q.name+" can read what it shares.").
+			OptionsFunc(func() []huh.Option[string] {
+				var opts []huh.Option[string]
+				for _, it := range share.For(c.agents) {
+					label := it.Name
+					if in, known := it.IsLoggedIn(); known && in {
+						label += "  (logged in)"
+					}
+					opts = append(opts, huh.NewOption(label, it.ID).Selected(true))
+				}
+				return opts
+			}, &c.agents).Value(&c.share)}})
+	}
+
+	// Review, with the offer to remember the answers, when there are defaults to save.
+	remember := true
+	if q.net || q.agents {
+		tabs = append(tabs, tab{"Review", []huh.Field{
+			huh.NewNote().Title(q.name+" will be created with").
+				DescriptionFunc(func() string { return reviewText(c, q, &in, gitName, gitEmail) },
+					[]any{&c.network, &c.agents, &c.share, &in.method, &gitName, &gitEmail}),
+			huh.NewConfirm().
+				Title("Remember these as your defaults?").
+				Description("regent create won't ask again. Change them any time: regent config").
+				Affirmative("Yes").Negative("No, just this once").Value(&remember),
+		}})
+	}
+
+	groups := make([]*huh.Group, len(tabs))
+	for i, t := range tabs {
+		groups[i] = huh.NewGroup(t.fields...)
+		if len(tabs) > 1 {
+			groups[i] = groups[i].Title(tabBar(tabs, i))
+		}
+	}
+	if err := huh.NewForm(groups...).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+		return cancelled(err)
+	}
+
+	if q.git {
+		if err := share.WriteGitIdentity(strings.TrimSpace(gitName), strings.TrimSpace(gitEmail)); err != nil {
+			return err
+		}
+	}
+	c.remember = remember && (q.net || q.agents)
+	changed := false
+	if c.remember {
+		if q.net {
+			cfg.Create.Network = c.network
+		}
+		if q.agents {
+			ids := c.agents
+			cfg.Create.Agents = &ids
+		}
+		changed = true
+	}
+	if q.share && (c.remember || !(q.net || q.agents)) {
+		ids := relevant(c.share, c.agents)
+		cfg.Create.Share = &ids
+		changed = true
+	}
+	if changed {
+		if err := cfg.Save(); err != nil {
+			return err
+		}
+	}
+
+	// The rest of the tailnet setup needs answers from 1Password or the Keychain, so it
+	// follows the screen.
+	if q.setup && c.network == netTailnet {
+		fmt.Fprintf(os.Stderr, "\n%s Connect regent to your tailnet (once).\n\n", ui.Stderr.Paint(ui.Accent, ui.Stderr.G(ui.GArrow)))
+		if err := finishSetup(ctx, &in, where); err != nil {
+			return err
+		}
+		if err := checkSetup(ctx, in); err != nil {
+			return err
+		}
+		if err := saveSetup(in, true); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr)
+	}
+	return nil
+}
+
+// tabBar renders the tabs with tab i active: done ones checked, later ones dimmed.
+func tabBar(tabs []tab, active int) string {
+	t := ui.Stderr
+	var parts []string
+	for i, tb := range tabs {
+		switch {
+		case i < active:
+			parts = append(parts, t.Paint(ui.Success, t.G(ui.GDone)+" "+tb.name))
+		case i == active:
+			parts = append(parts, t.Paint(ui.Accent, t.Bold("▸ "+tb.name)))
+		default:
+			parts = append(parts, t.Dim("  "+tb.name))
+		}
+	}
+	return strings.Join(parts, "   ") + "   " + t.Dim(fmt.Sprintf("%d/%d", active+1, len(tabs))) + "\n"
+}
+
+// reviewText sums up the answers on the Review tab.
+func reviewText(c *createChoices, q *createQuestions, in *setupInput, gitName, gitEmail string) string {
+	var b strings.Builder
+	line := func(label, value string) { fmt.Fprintf(&b, "%-8s %s\n", label, value) }
+	line("network", networkLabel(c.network))
+	if q.setup && c.network == netTailnet {
+		how := "OAuth client"
+		if in.method == "authkey" {
+			how = "reusable auth key"
+		}
+		line("tailnet", how+", set up next")
+	}
+	line("agents", profiles.Names(c.agents))
+	if q.git {
+		line("git", strings.TrimSpace(gitName)+" <"+strings.TrimSpace(gitEmail)+">")
+	}
+	if q.share {
+		line("shared", shareNames(relevant(c.share, c.agents)))
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// conditional is a field shown only while show() is true; hidden, it takes no space
+// and focus skips it.
+type conditional struct {
+	huh.Field
+	show func() bool
+}
+
+func showWhen(f huh.Field, show func() bool) huh.Field { return &conditional{f, show} }
+
+func (c *conditional) Skip() bool { return !c.show() || c.Field.Skip() }
+
+func (c *conditional) View() string {
+	if !c.show() {
+		return ""
+	}
+	return c.Field.View()
+}
+
+func (c *conditional) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m, cmd := c.Field.Update(msg)
+	if f, ok := m.(huh.Field); ok {
+		c.Field = f
+	}
+	return c, cmd
+}
+
+func (c *conditional) WithTheme(t *huh.Theme) huh.Field { c.Field = c.Field.WithTheme(t); return c }
+func (c *conditional) WithKeyMap(k *huh.KeyMap) huh.Field {
+	c.Field = c.Field.WithKeyMap(k)
+	return c
+}
+func (c *conditional) WithAccessible(v bool) huh.Field { c.Field = c.Field.WithAccessible(v); return c }
+func (c *conditional) WithWidth(w int) huh.Field       { c.Field = c.Field.WithWidth(w); return c }
+func (c *conditional) WithHeight(h int) huh.Field      { c.Field = c.Field.WithHeight(h); return c }
+func (c *conditional) WithPosition(p huh.FieldPosition) huh.Field {
+	c.Field = c.Field.WithPosition(p)
+	return c
+}

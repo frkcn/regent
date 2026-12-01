@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 
 	"github.com/frkcn/regent/internal/share"
@@ -36,9 +35,10 @@ type createChoices struct {
 	remember bool // the user asked to keep the answers as defaults
 }
 
-// chooseForCreate settles the network and agents for a new environment, in order:
-// flags, saved defaults, then one question screen in a terminal (which can save the
-// answers as defaults). Choosing Tailscale before regent is connected runs the setup.
+// chooseForCreate settles the network, agents and shared items for a new environment,
+// in order: flags, saved defaults, then one tabbed question screen in a terminal (which
+// can save the answers as defaults). It also asks, once, for what every environment
+// uses: the tailnet credentials when Tailscale is chosen, and the git identity.
 func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, networkFlag, agentsFlag, shareFlag string) (createChoices, error) {
 	var c createChoices
 	cfg, err := store.LoadConfig()
@@ -46,10 +46,10 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, net
 		return c, err
 	}
 	connected := a.tailnetConfigured(ctx)
-	netNote, agentNote := "", ""
+	netNote, agentNote, shareNote := "", "", ""
+	q := createQuestions{name: name, connected: connected}
 
 	// Network.
-	askNet := false
 	switch {
 	case networkFlag != "":
 		if networkFlag != netTailnet && networkFlag != netSSH {
@@ -59,16 +59,19 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, net
 	case cfg.Create.Network != "":
 		c.network, netNote = cfg.Create.Network, "your default"
 	case interactive():
-		askNet = true
+		q.net = true
 	case connected:
 		c.network = netTailnet
 	default:
 		return c, &ui.Problem{What: "Regent doesn't know how Rex should reach " + name,
 			Fix: "--network ssh, or connect your tailnet first: regent tailnet setup"}
 	}
+	if !q.net && c.network == netTailnet && !connected && !interactive() {
+		return c, &ui.Problem{What: "Regent isn't connected to your tailnet yet", Fix: "regent tailnet setup\nor --network ssh"}
+	}
+	q.setup = !connected && interactive() && (q.net || c.network == netTailnet)
 
 	// Agents.
-	askAgents := false
 	switch {
 	case cmd.Flags().Changed("agents"):
 		ids, err := profiles.ParseList(agentsFlag)
@@ -79,38 +82,15 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, net
 	case cfg.Create.Agents != nil:
 		c.agents, agentNote = *cfg.Create.Agents, "your default"
 	case interactive():
-		askAgents = true
+		q.agents = true
 	default:
 		c.agents, agentNote = []string{}, "no default and no terminal to ask; use --agents"
 	}
 
-	if askNet || askAgents {
-		if err := a.askCreate(name, &c, askNet, askAgents, connected, cfg); err != nil {
-			return c, err
-		}
-	}
-
-	// Tailscale chosen but not connected: connect now, then carry on.
-	if c.network == netTailnet && !connected {
-		if !interactive() {
-			return c, &ui.Problem{What: "Regent isn't connected to your tailnet yet", Fix: "regent tailnet setup\nor --network ssh"}
-		}
-		fmt.Fprintf(os.Stderr, "\n%s Connect regent to your tailnet (once).\n\n", ui.Stderr.Paint(ui.Accent, ui.Stderr.G(ui.GArrow)))
-		var in setupInput
-		if err := askSetup(ctx, &in); err != nil {
-			return c, err
-		}
-		if err := checkSetup(ctx, in); err != nil {
-			return c, err
-		}
-		if err := saveSetup(in, true); err != nil {
-			return c, err
-		}
-		fmt.Fprintln(os.Stderr)
-	}
+	// The git identity every environment uses: asked once.
+	q.git = interactive() && !share.GitSet()
 
 	// Shared logins and settings.
-	shareNote := ""
 	switch {
 	case cmd.Flags().Changed("share"):
 		ids, err := share.Parse(shareFlag)
@@ -119,30 +99,29 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, net
 		}
 		c.share = ids
 	case cfg.Create.Share != nil:
-		c.share, shareNote = relevant(*cfg.Create.Share, c.agents), "your default"
+		c.share, shareNote = *cfg.Create.Share, "your default"
 	case interactive():
-		if err := askShare(name, &c); err != nil {
-			return c, err
-		}
-		if c.remember || !(askNet || askAgents) {
-			ids := c.share
-			cfg.Create.Share = &ids
-			if err := cfg.Save(); err != nil {
-				return c, err
-			}
-		}
+		q.share = true
 	default:
 		c.share = []string{}
 	}
-	if interactive() {
-		if err := setupShared(ctx, c.share); err != nil {
+
+	if q.any() {
+		if err := a.askCreate(ctx, &c, &q, cfg); err != nil {
 			return c, err
 		}
 	}
+	if c.agents == nil {
+		c.agents = []string{}
+	}
+	c.share = relevant(c.share, c.agents)
 
 	a.choiceLine("network", networkLabel(c.network), netNote)
 	a.choiceLine("agents", profiles.Names(c.agents), agentNote)
 	a.choiceLine("shared", shareNames(c.share), shareNote)
+	if name, email, ok := share.GitIdentity(); ok {
+		a.choiceLine("git", name+" <"+email+">", "")
+	}
 	return c, nil
 }
 
@@ -174,104 +153,6 @@ func shareNames(ids []string) string {
 	return strings.Join(names, ", ")
 }
 
-// askShare asks which logins and settings to share with the user's other environments.
-func askShare(name string, c *createChoices) error {
-	items := share.For(c.agents)
-	var opts []huh.Option[string]
-	c.share = []string{}
-	for _, it := range items {
-		opts = append(opts, huh.NewOption(it.Name, it.ID))
-		c.share = append(c.share, it.ID)
-	}
-	return cancelled(huh.NewForm(huh.NewGroup(huh.NewMultiSelect[string]().
-		Title("Share logins and settings with your other environments?").
-		Description("Log in once in any environment and every environment sharing it is logged in too.\n" +
-			"Anything running in " + name + " can read what it shares. Space toggles; enter confirms.").
-		Options(opts...).Value(&c.share))).WithOutput(os.Stderr).WithTheme(huhTheme()).Run())
-}
-
-// setupShared asks for what can't come from a login: the git identity, when git is
-// shared and not set yet. Logins happen once, inside any environment sharing the item.
-func setupShared(ctx context.Context, ids []string) error {
-	shared := false
-	for _, id := range ids {
-		shared = shared || id == "git"
-	}
-	if !shared || !share.Empty("git") {
-		return nil
-	}
-	name, email := share.MacGitIdentity(ctx)
-	if err := huh.NewForm(huh.NewGroup(
-		huh.NewNote().Title("git identity for your environments").Description("Commits made in them use this. Your Mac's global identity is filled in."),
-		huh.NewInput().Title("Name").Value(&name).Validate(nonEmpty),
-		huh.NewInput().Title("Email").Value(&email).Validate(nonEmpty),
-	)).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
-		return cancelled(err)
-	}
-	return share.WriteGitIdentity(strings.TrimSpace(name), strings.TrimSpace(email))
-}
-
-// askCreate shows one screen with the unanswered questions and an offer to remember them.
-func (a *app) askCreate(name string, c *createChoices, askNet, askAgents, connected bool, cfg *store.Config) error {
-	var fields []huh.Field
-	if askNet {
-		c.network = netTailnet
-		netDesc := "Tailscale lets you open it from any of your devices; ssh works from this Mac only."
-		if !connected {
-			netDesc += " Tailscale needs a one-time setup, which comes next."
-		}
-		fields = append(fields, huh.NewSelect[string]().
-			Title("How should Rex reach "+name+"?").
-			Description(netDesc).
-			Options(
-				huh.NewOption("Tailscale, with ssh as backup (recommended)", netTailnet),
-				huh.NewOption("ssh only: this Mac", netSSH),
-			).Value(&c.network))
-	}
-	if askAgents {
-		var options []huh.Option[string]
-		c.agents = []string{}
-		for _, f := range profiles.Agents() {
-			label := f.Name
-			if profiles.IsDetected(f) {
-				label += "  (on this Mac)"
-				c.agents = append(c.agents, f.ID)
-			}
-			options = append(options, huh.NewOption(label, f.ID))
-		}
-		fields = append(fields, huh.NewMultiSelect[string]().
-			Title("Agents to install in "+name).
-			Description("↑/↓ move · space toggle · ctrl+a all · enter confirm. Agents found on this Mac are pre-selected.").
-			Options(options...).Value(&c.agents))
-	}
-	remember := true
-	fields = append(fields, huh.NewConfirm().
-		Title("Remember these as your defaults?").
-		Description("regent create won't ask again. Change them any time: regent config").
-		Affirmative("Yes").Negative("No, just this once").Value(&remember))
-
-	if err := huh.NewForm(huh.NewGroup(fields...)).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
-		return cancelled(err)
-	}
-	if c.agents == nil {
-		c.agents = []string{}
-	}
-	c.remember = remember
-	if remember {
-		if askNet {
-			cfg.Create.Network = c.network
-		}
-		if askAgents {
-			ids := c.agents
-			cfg.Create.Agents = &ids
-		}
-		if err := cfg.Save(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // tailnetConfigured reports whether credentials for the tailnet are set up.
 func (a *app) tailnetConfigured(ctx context.Context) bool {
 	_, ok := a.deps().FindKey(ctx)
@@ -295,10 +176,11 @@ func (a *app) choiceLine(label, value, note string) {
 func (a *app) configCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
-		Short: "Show or change regent's defaults (network, agents, tailnet credentials)",
+		Short: "Show or change regent's defaults (network, agents, sharing, git identity)",
 		Example: "  regent config\n" +
 			"  regent config set network ssh\n" +
 			"  regent config set agents claude,codex\n" +
+			"  regent config set git 'Ada Lovelace <ada@example.com>'\n" +
 			"  regent config unset network      # regent create asks again",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -324,6 +206,10 @@ func (a *app) configCmd() *cobra.Command {
 			case ts.AuthKey != "":
 				creds = "auth key  " + t.Dim(ts.AuthKey)
 			}
+			git := t.Dim("not set: regent create asks")
+			if n, e, ok := share.GitIdentity(); ok {
+				git = n + " <" + e + ">"
+			}
 			shared := unset
 			if cfg.Create.Share != nil {
 				shared = shareNames(*cfg.Create.Share)
@@ -336,6 +222,7 @@ func (a *app) configCmd() *cobra.Command {
 				{t.Bold("network"), network},
 				{t.Bold("agents"), agents},
 				{t.Bold("share"), shared},
+				{t.Bold("git"), git},
 				{t.Bold("rex-app"), rexApp},
 				{t.Bold("tailnet"), creds},
 			})
@@ -344,8 +231,8 @@ func (a *app) configCmd() *cobra.Command {
 		},
 	}
 	cmd.AddCommand(&cobra.Command{
-		Use:   "set network|agents|share|rex-app VALUE",
-		Short: "Set a default: network tailnet|ssh, agents ID,ID|detected|none, share ITEM,ITEM|none, rex-app copy|off",
+		Use:   "set network|agents|share|git|rex-app VALUE",
+		Short: "Set a default: network tailnet|ssh, agents ID,ID|detected|none, share ITEM,ITEM|none, git 'Name <email>', rex-app copy|off",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := store.LoadConfig()
@@ -370,13 +257,23 @@ func (a *app) configCmd() *cobra.Command {
 					return &ui.Problem{What: err.Error(), Fix: "regent share ls"}
 				}
 				cfg.Create.Share = &ids
+			case "git":
+				name, email, ok := parseIdentity(args[1])
+				if !ok {
+					return &ui.Problem{What: fmt.Sprintf("Not a git identity: %q", args[1]), Fix: "regent config set git 'Ada Lovelace <ada@example.com>'"}
+				}
+				if err := share.WriteGitIdentity(name, email); err != nil {
+					return err
+				}
+				fmt.Printf("%s git identity: %s <%s>\n", ui.Stdout.Paint(ui.Success, ui.Stdout.G(ui.GDone)), name, email)
+				return nil
 			case "rex-app":
 				if args[1] != "copy" && args[1] != "off" {
 					return &ui.Problem{What: fmt.Sprintf("Unknown rex-app %q", args[1]), Fix: "regent config set rex-app copy, or off"}
 				}
 				cfg.Rex.AppHosts = args[1]
 			default:
-				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network or agents (tailnet credentials: regent tailnet setup)"}
+				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network, agents, share, git or rex-app (tailnet credentials: regent tailnet setup)"}
 			}
 			if err := cfg.Save(); err != nil {
 				return err
@@ -386,7 +283,7 @@ func (a *app) configCmd() *cobra.Command {
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
-		Use:   "unset network|agents|share",
+		Use:   "unset network|agents|share|git",
 		Short: "Forget a default, so regent create asks again",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -401,6 +298,10 @@ func (a *app) configCmd() *cobra.Command {
 				cfg.Create.Agents = nil
 			case "share":
 				cfg.Create.Share = nil
+			case "git":
+				if err := share.ForgetGitIdentity(); err != nil {
+					return err
+				}
 			default:
 				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network or agents"}
 			}
@@ -412,4 +313,14 @@ func (a *app) configCmd() *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// parseIdentity reads "Name <email>".
+func parseIdentity(s string) (name, email string, ok bool) {
+	i, j := strings.LastIndex(s, "<"), strings.LastIndex(s, ">")
+	if i < 1 || j < i+2 {
+		return "", "", false
+	}
+	name, email = strings.TrimSpace(s[:i]), strings.TrimSpace(s[i+1:j])
+	return name, email, name != "" && strings.Contains(email, "@")
 }

@@ -28,7 +28,7 @@ func TestForAndParse(t *testing.T) {
 	for _, it := range For([]string{"codex"}) {
 		ids = append(ids, it.ID)
 	}
-	if want := []string{"codex", "gh", "git"}; !reflect.DeepEqual(ids, want) {
+	if want := []string{"codex", "gh"}; !reflect.DeepEqual(ids, want) {
 		t.Errorf("For(codex) = %v, want %v", ids, want)
 	}
 	if got, err := Parse("claude, gh"); err != nil || !reflect.DeepEqual(got, []string{"claude-code", "gh"}) {
@@ -56,9 +56,20 @@ func TestGitIdentityAndLoginDetection(t *testing.T) {
 		t.Errorf("store mode = %v, want 0700", fi.Mode().Perm())
 	}
 
-	it, _ := Lookup("git")
-	if in, known := it.IsLoggedIn(); !in || !known {
-		t.Error("git identity not detected")
+	if name, email, ok := GitIdentity(); !ok || name != "Ada" || email != "ada@example.com" {
+		t.Errorf("GitIdentity = %q %q %v", name, email, ok)
+	}
+	if got := WithGit([]string{"gh", "git"}); !reflect.DeepEqual(got, []string{"gh", "git"}) {
+		t.Errorf("WithGit = %v", got)
+	}
+	if _, err := Parse("git"); err == nil {
+		t.Error("git accepted as a shared item")
+	}
+	if err := ForgetGitIdentity(); err != nil || GitSet() {
+		t.Errorf("ForgetGitIdentity: %v, still set %v", err, GitSet())
+	}
+	if got := WithGit([]string{"gh", "git"}); !reflect.DeepEqual(got, []string{"gh"}) {
+		t.Errorf("WithGit without an identity = %v", got)
 	}
 	gh, _ := Lookup("gh")
 	if in, known := gh.IsLoggedIn(); in || !known {

@@ -251,10 +251,11 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 	if e.HomeVolume != "" {
 		volumes = append(volumes, e.HomeVolume+":/home/regent")
 	}
-	if err := share.Ensure(e.Share); err != nil {
+	shared := share.WithGit(e.Share) // the git identity goes to every environment
+	if err := share.Ensure(shared); err != nil {
 		return err
 	}
-	shareEnv, shareVolumes := share.Guest(e.Share)
+	shareEnv, shareVolumes := share.Guest(shared)
 	volumes = append(volumes, shareVolumes...)
 	runEnv := map[string]string{
 		"REGENT_AUTHORIZED_KEY": pub,
