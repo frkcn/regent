@@ -332,8 +332,7 @@ func confirmByName(name string) error {
 		return &ui.Problem{What: "Deleting an environment needs confirmation", Fix: fmt.Sprintf("regent rm %s --yes", name)}
 	}
 	t := ui.Stderr
-	fmt.Fprintf(os.Stderr, "%s This deletes %s: its system, home, Rex host and ssh keys.\n", t.Paint(ui.Warning, t.Bold(t.G(ui.GWarning))), t.Bold(name))
-	fmt.Fprintln(os.Stderr, "  Files, agent logins and history in it are lost (use --keep-home to keep them).")
+	fmt.Fprint(os.Stderr, rmNotice(t, name, keptFor(name)))
 	fmt.Fprintf(os.Stderr, "\nType %s to confirm: ", t.Bold(name))
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil || strings.TrimSpace(line) != name {
@@ -341,6 +340,36 @@ func confirmByName(name string) error {
 	}
 	fmt.Fprintln(os.Stderr)
 	return nil
+}
+
+// keptFor names what an environment uses from the Mac's shared store: its shared items
+// and the git identity. rm leaves them for the other environments.
+func keptFor(name string) []string {
+	var kept []string
+	if e, err := store.Load(name); err == nil {
+		for _, id := range e.Share {
+			if it, ok := share.Lookup(id); ok {
+				kept = append(kept, it.Name)
+			}
+		}
+	}
+	if share.GitSet() {
+		kept = append(kept, "git identity")
+	}
+	return kept
+}
+
+// rmNotice says what rm deletes and, when there is any, what stays on the Mac.
+func rmNotice(t ui.Theme, name string, kept []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s This deletes %s: its system, home, Rex host and ssh keys.\n", t.Paint(ui.Warning, t.Bold(t.G(ui.GWarning))), t.Bold(name))
+	if len(kept) == 0 {
+		b.WriteString("  Files, agent logins and history in it are lost (use --keep-home to keep them).\n")
+		return b.String()
+	}
+	b.WriteString("  Files, history and logins kept only in its home are lost (use --keep-home to keep them).\n")
+	fmt.Fprintf(&b, "  %s Kept on this Mac for your other environments: %s.\n", t.Paint(ui.Success, t.G(ui.GDone)), strings.Join(kept, ", "))
+	return b.String()
 }
 
 func (a *app) sshCmd() *cobra.Command {
