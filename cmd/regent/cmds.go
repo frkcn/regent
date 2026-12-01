@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/charmbracelet/huh"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/ui"
+	"github.com/frkcn/regent/internal/vm/tart"
 	"github.com/frkcn/regent/profiles"
 )
 
@@ -373,7 +375,7 @@ func (a *app) forwardCmd() *cobra.Command {
 }
 
 func (a *app) rmCmd() *cobra.Command {
-	var yes, keepHome bool
+	var yes, keepHome, keepImage, deleteImage bool
 	cmd := &cobra.Command{
 		Use:   "rm NAME",
 		Short: "Delete an environment, its tailnet node, Rex host, ssh config and keys",
@@ -388,9 +390,25 @@ func (a *app) rmCmd() *cobra.Command {
 					return err
 				}
 			}
+			// The image, when this was the last thing using it: ask (in a terminal).
+			if !keepImage && !deleteImage && interactive() {
+				if e, err := store.Load(name); err == nil && e.Image != "" && !env.ImageInUse(e.Image, name) {
+					del := true
+					if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
+						Title(fmt.Sprintf("Also delete its image (%s%s)?", e.Image, imageSize(cmd.Context(), e))).
+						Description("No other environment or snapshot uses it. Keeping it makes the next create with the same setup faster.").
+						Affirmative("Delete image").Negative("Keep it").Value(&del))).
+						WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+						return cancelled(err)
+					}
+					keepImage = !del
+				}
+			}
 			status("working", "Removing "+name)
 			p, rep := a.progress()
-			out, err := env.Remove(cmd.Context(), a.deps(), name, keepHome, rep)
+			d := a.deps()
+			d.KeepImages = keepImage
+			out, err := env.Remove(cmd.Context(), d, name, keepHome, rep)
 			p.Stop()
 			if err != nil {
 				status("error", "Removing "+name+" failed: "+failure(err))
@@ -415,6 +433,8 @@ func (a *app) rmCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask for confirmation (for scripts)")
 	cmd.Flags().BoolVar(&keepHome, "keep-home", false, "keep the home volume; a later create with the same name reuses it")
+	cmd.Flags().BoolVar(&keepImage, "keep-image", false, "keep its image even when nothing else uses it (a later create with the same setup skips the build)")
+	cmd.Flags().BoolVar(&deleteImage, "delete-image", false, "delete its image when nothing else uses it, without asking (the default without a terminal)")
 	return cmd
 }
 
@@ -605,4 +625,25 @@ func ensureFor(ctx context.Context, name string) error {
 		return ensureTart(ctx)
 	}
 	return ensureLinux(ctx)
+}
+
+// imageSize is ", about N GB" for an environment's image when the backend says.
+func imageSize(ctx context.Context, e *store.Env) string {
+	if e.Backend == "tart" {
+		out, err := exec.CommandContext(ctx, "tart", "list", "--format", "json").Output()
+		if err != nil {
+			return ""
+		}
+		vms, err := tart.ParseList(string(out))
+		if err != nil {
+			return ""
+		}
+		for _, v := range vms {
+			if v.Name == e.Image && v.Size > 0 {
+				return fmt.Sprintf(", about %d GB", v.Size)
+			}
+		}
+		return ""
+	}
+	return ", a few GB"
 }

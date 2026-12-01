@@ -57,15 +57,17 @@ type Devices interface {
 
 // Deps are env's collaborators.
 type Deps struct {
-	VM       vm.Backend
-	Mac      vm.Backend // macOS guests (tart); nil when not set up
-	Guard    *Guard     // regent's egress proxy, for guarded environments; nil when not set up
-	RexApp   string     // the Rex server app on this Mac, copied into macOS images
-	Rex      Registry
-	SSH      SSH
-	FindKey  func(ctx context.Context) (KeySource, bool)
-	Devices  Devices // nil without an OAuth client: devices can't be deleted
-	CacheDir string  // image build contexts and logs
+	VM    vm.Backend
+	Mac   vm.Backend // macOS guests (tart); nil when not set up
+	Guard *Guard     // regent's egress proxy, for guarded environments; nil when not set up
+	// KeepImages stops rm from deleting the environment's image when nothing else uses it.
+	KeepImages bool
+	RexApp     string // the Rex server app on this Mac, copied into macOS images
+	Rex        Registry
+	SSH        SSH
+	FindKey    func(ctx context.Context) (KeySource, bool)
+	Devices    Devices // nil without an OAuth client: devices can't be deleted
+	CacheDir   string  // image build contexts and logs
 }
 
 // Kind classifies errors so callers can explain them.
@@ -1007,6 +1009,17 @@ func Remove(ctx context.Context, d Deps, name string, keepHome bool, rep progres
 			return nil, &Error{Op: "rm", Env: name, Err: err}
 		}
 		hs.Done("")
+	}
+	if !d.KeepImages && e.Image != "" && !ImageInUse(e.Image, name) {
+		if sn, ok := d.VM.(Snapshotter); ok {
+			is := rep.Step("Delete image " + e.Image)
+			is.Start()
+			if err := sn.DeleteImage(ctx, e.Image); err != nil {
+				is.Fail(err.Error()) // not worth failing rm over: regent prune tries again
+			} else {
+				is.Done("no other environment uses it")
+			}
+		}
 	}
 	st = rep.Step("Remove Rex host, ssh config and keys")
 	st.Start()

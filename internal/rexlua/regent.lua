@@ -263,7 +263,14 @@ rex.action{ name = "regent_rm", title = "Regent: Remove Environment…", run = f
   local name = pick("Remove environment", "Remove")
   if not name then return end
   if confirm("Remove " .. name .. "?", "Remove " .. name, "Deletes its system and home; shared logins stay on this Mac") then
-    return progress(ctx, "regent rm " .. name, { "rm", name, "--yes" })
+    local img = answer(rex.ui.pick{ title = "And its image?", confirm = "Remove", items = {
+      { id = "delete", title = "Delete it", subtitle = "When no other environment or snapshot uses it (macOS images take tens of GB)" },
+      { id = "keep", title = "Keep it", subtitle = "The next create with the same setup skips the build" },
+    } })
+    if not img then return end
+    local args = { "rm", name, "--yes" }
+    if img == "keep" then args[#args + 1] = "--keep-image" end
+    return progress(ctx, "regent rm " .. name, args)
   end
 end }
 

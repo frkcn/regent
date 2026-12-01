@@ -31,6 +31,7 @@ go build -o bin/regent ./cmd/regent
 ./bin/regent setup                         # first time: installs what's missing (Apple container, its kernel), asking first
 ./bin/regent setup macos                   # the same for macOS environments: Tart and the macOS image
 ./bin/regent completion install            # Tab completion (zsh, fish, carapace → nushell): names, snapshots, flags
+./bin/regent prune                         # delete images no environment or snapshot uses (rm asks about its own)
 ./bin/regent doctor
 ./bin/regent create dev                    # first time: asks (in tabs) connection, agents, git identity, sharing; can remember them
                                            # --network tailnet|ssh --agents … --cpus 4 --memory 8G --mount ~/code/app[:ro]

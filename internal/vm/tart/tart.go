@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -479,3 +480,21 @@ func (b Backend) Commit(ctx context.Context, name, ref string) error {
 
 // DeleteImage removes an image (a stopped VM).
 func (b Backend) DeleteImage(ctx context.Context, ref string) error { return b.Delete(ctx, ref) }
+
+// RegentImages lists regent's images: built ones (regent-<profile>-<hash>) and snapshots
+// (regent-snap-...), not machines.
+func (b Backend) RegentImages(ctx context.Context) ([]string, error) {
+	vms, err := b.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, v := range vms {
+		if v.Source == "local" && !v.Running && imageName.MatchString(v.Name) {
+			out = append(out, v.Name)
+		}
+	}
+	return out, nil
+}
+
+var imageName = regexp.MustCompile(`^regent-(linux|macos|xcode)-[0-9a-f]{12}$|^regent-snap-`)

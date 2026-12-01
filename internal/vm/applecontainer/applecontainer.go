@@ -209,3 +209,19 @@ func (b Backend) VolumePath(ctx context.Context, name string) (string, error) {
 	}
 	return v[0].Configuration.Source, nil
 }
+
+// RegentImages lists the images regent built or committed (regent/...).
+func (b Backend) RegentImages(ctx context.Context) ([]string, error) {
+	out, err := b.out(ctx, "image", "ls")
+	if err != nil {
+		return nil, err
+	}
+	var refs []string
+	for _, l := range strings.Split(out, "\n")[1:] {
+		f := strings.Fields(l)
+		if len(f) >= 2 && (strings.HasPrefix(f[0], "regent/") || strings.HasPrefix(f[0], "docker.io/regent/")) {
+			refs = append(refs, strings.TrimPrefix(f[0], "docker.io/")+":"+f[1])
+		}
+	}
+	return refs, nil
+}
