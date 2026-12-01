@@ -17,7 +17,7 @@ import (
 
 // Ensure returns the image for the profile with the given add-ons, building it if it
 // doesn't exist. Build contexts and logs go under cacheDir.
-func Ensure(ctx context.Context, b vm.Backend, rep progress.Reporter, prof profiles.Profile, features []profiles.Feature, dns, cacheDir string) (string, error) {
+func Ensure(ctx context.Context, b vm.Backend, rep progress.Reporter, prof profiles.Profile, features []profiles.Feature, dns, cacheDir string, files map[string]string) (string, error) {
 	image, err := prof.Image(features)
 	if err != nil {
 		return "", err
@@ -41,7 +41,7 @@ func Ensure(ctx context.Context, b vm.Backend, rep progress.Reporter, prof profi
 	defer logf.Close()
 
 	t := NewTracker(rep, features)
-	err = b.Build(ctx, vm.BuildSpec{Dir: dir, Tag: image, DNS: dns}, func(line string) {
+	err = b.Build(ctx, vm.BuildSpec{Dir: dir, Tag: image, DNS: dns, From: prof.Base, Files: files}, func(line string) {
 		fmt.Fprintln(logf, line)
 		t.Line(line)
 	})

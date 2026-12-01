@@ -26,6 +26,7 @@ import (
 	"github.com/frkcn/regent/internal/tui"
 	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/internal/vm/applecontainer"
+	"github.com/frkcn/regent/internal/vm/tart"
 )
 
 var version = "dev"
@@ -47,6 +48,8 @@ func (a *app) deps() env.Deps {
 	}
 	d := env.Deps{
 		VM:       applecontainer.Backend{R: r},
+		Mac:      tart.Backend{StateDir: filepath.Join(store.StateRoot(), "tart")},
+		RexApp:   rexServerApp(),
 		Rex:      rexhost.CLI{R: r},
 		SSH:      sshconf.Manager{R: r},
 		CacheDir: filepath.Join(cache, "regent", "build"),

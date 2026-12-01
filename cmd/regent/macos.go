@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -13,18 +14,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/frkcn/regent/internal/ui"
+	"github.com/frkcn/regent/profiles"
 )
 
-// macImage is the image macOS environments start from: macOS 27 with Xcode, the
-// simulators and the Tart guest agent (Cirrus Labs, now OpenAI).
-const macImage = "ghcr.io/cirruslabs/macos-golden-gate-xcode:latest"
-
-// macImageGB is roughly what the image takes on disk; macImageFreeGB is what regent wants
-// free before downloading it (the image plus room for environments).
-const (
-	macImageGB     = 70
-	macImageFreeGB = 120
-)
+// macImageFreeGB is how much free disk regent wants beyond a macOS image before
+// downloading it: room for the environments' own changes.
+const macImageFreeGB = 50
 
 // tartInstall is how Tart gets installed: its formula lives in OpenAI's Homebrew tap,
 // which Homebrew installs from only once it's trusted.
@@ -49,21 +44,26 @@ func (a *app) setupCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(&cobra.Command{
+	var xcode bool
+	mac := &cobra.Command{
 		Use:   "macos",
-		Short: "Install Tart and download the macOS image with Xcode (asks first)",
+		Short: "Install Tart and download the macOS image (asks first); --xcode for the one with Xcode",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := ensureTart(cmd.Context()); err != nil {
+			name := "macos"
+			if xcode {
+				name = "xcode"
+			}
+			p, _ := profiles.Get(name)
+			if err := ensureMac(cmd.Context(), p); err != nil {
 				return err
 			}
-			if err := ensureMacImage(cmd.Context()); err != nil {
-				return err
-			}
-			fmt.Printf("%s Ready for macOS environments  %s\n", ui.Stdout.Paint(ui.Success, ui.Stdout.G(ui.GDone)), ui.Stdout.Dim(macImage))
+			fmt.Printf("%s Ready for %s environments: regent create NAME --profile %s\n", ui.Stdout.Paint(ui.Success, ui.Stdout.G(ui.GDone)), name, name)
 			return nil
 		},
-	})
+	}
+	mac.Flags().BoolVar(&xcode, "xcode", false, "the image with Xcode and the simulators (about 70 GB) instead of plain macOS (about 30 GB)")
+	cmd.AddCommand(mac)
 	return cmd
 }
 
@@ -83,8 +83,8 @@ func ensureTart(ctx context.Context) error {
 	})
 }
 
-// hasMacImage reports whether the image is downloaded.
-func hasMacImage(ctx context.Context) bool {
+// hasImage reports whether tart has the OCI image ref.
+func hasImage(ctx context.Context, ref string) bool {
 	out, err := exec.CommandContext(ctx, "tart", "list", "--format", "json").Output()
 	if err != nil {
 		return false
@@ -94,46 +94,95 @@ func hasMacImage(ctx context.Context) bool {
 		return false
 	}
 	for _, v := range vms {
-		if v.Source == "OCI" && (v.Name == macImage || strings.HasPrefix(v.Name, strings.TrimSuffix(macImage, ":latest")+"@")) {
+		if v.Source == "OCI" && (v.Name == ref || strings.HasPrefix(v.Name, strings.TrimSuffix(ref, ":latest")+"@")) {
 			return true
 		}
 	}
 	return false
 }
 
-// ensureMacImage downloads the macOS image after asking, checking the disk first.
-func ensureMacImage(ctx context.Context) error {
-	if hasMacImage(ctx) {
+// ensureMacImage downloads a macOS profile's base image after asking, checking the disk
+// first.
+func ensureMacImage(ctx context.Context, p profiles.Profile) error {
+	if hasImage(ctx, p.Base) {
 		return nil
 	}
-	pull := "tart pull " + macImage
+	pull := "tart pull " + p.Base
 	free := freeGB(os.Getenv("HOME"))
-	if free >= 0 && free < macImageFreeGB {
-		return &ui.Problem{What: fmt.Sprintf("Not enough disk for the macOS image: %d GB free", free),
-			Why: fmt.Sprintf("the image takes about %d GB, and environments need room on top", macImageGB),
-			Fix: fmt.Sprintf("free up to %d GB, then: %s", macImageFreeGB, pull)}
+	need := p.BaseGB + macImageFreeGB
+	if free >= 0 && free < need {
+		return &ui.Problem{What: fmt.Sprintf("Not enough disk for the %s image: %d GB free", p.Name, free),
+			Why: fmt.Sprintf("the image takes about %d GB, and environments need room on top", p.BaseGB),
+			Fix: fmt.Sprintf("free up to %d GB, then: %s", need, pull)}
 	}
 	if !interactive() {
-		return &ui.Problem{What: "The macOS image isn't downloaded yet", Fix: pull}
+		return &ui.Problem{What: "The " + p.Name + " image isn't downloaded yet", Fix: pull}
 	}
 	ok := true
 	if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
-		Title(fmt.Sprintf("Download the macOS image with Xcode? About %d GB; it's shared by every macOS environment.", macImageGB)).
-		Description(fmt.Sprintf("%s\n%d GB free on this Mac. Takes a while; Ctrl-C stops it, and a later run resumes.", pull, free)).
+		Title(fmt.Sprintf("Download the %s image (%s)? About %d GB; every %s environment shares it.", p.Name, p.Summary, p.BaseGB, p.Name)).
+		Description(fmt.Sprintf("%s\n%d GB free on this Mac. At 100 Mbit/s that's about %s; Ctrl-C stops it, and a later run resumes.", pull, free, downloadTime(p.BaseGB, 100))).
 		Affirmative("Download").Negative("Not now").Value(&ok))).
 		WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
 		return cancelled(err)
 	}
 	if !ok {
-		return &ui.Problem{What: "The macOS image isn't downloaded yet", Fix: pull}
+		return &ui.Problem{What: "The " + p.Name + " image isn't downloaded yet", Fix: pull}
 	}
-	status("working", "Downloading the macOS image")
-	if err := runShown(ctx, []string{"tart", "pull", macImage}); err != nil {
-		status("error", "Downloading the macOS image failed")
-		return &ui.Problem{What: "Downloading the macOS image failed", Why: err.Error(), Fix: pull}
+	status("working", "Downloading the "+p.Name+" image")
+	if err := runShown(ctx, []string{"tart", "pull", p.Base}); err != nil {
+		status("error", "Downloading the "+p.Name+" image failed")
+		return &ui.Problem{What: "Downloading the " + p.Name + " image failed", Why: err.Error(), Fix: pull}
 	}
-	status("done", "The macOS image is downloaded")
+	status("done", "The "+p.Name+" image is downloaded")
 	return nil
+}
+
+// downloadTime estimates how long gb takes at mbit Mbit/s (compressed images are a bit
+// smaller than their size on disk; this errs long).
+func downloadTime(gb, mbit int) string {
+	min := gb * 8 * 1000 / mbit / 60
+	if min < 90 {
+		return fmt.Sprintf("%d minutes", min)
+	}
+	return fmt.Sprintf("%.1f hours", float64(min)/60)
+}
+
+// ensureMac makes sure a macOS profile can run: Tart, its image, and the Rex app to copy
+// into the guest.
+func ensureMac(ctx context.Context, p profiles.Profile) error {
+	if err := ensureTart(ctx); err != nil {
+		return err
+	}
+	if rexServerApp() == "" {
+		return &ui.Problem{What: "macOS environments need the Rex app on this Mac (regent copies its server into them)",
+			Fix: "install Rex from https://www.superlogical.com/rex and open it once"}
+	}
+	return ensureMacImage(ctx, p)
+}
+
+// rexServerApp finds this Mac's "Rex Server.app" (where the rex CLI lives).
+func rexServerApp() string {
+	candidates := []string{}
+	if d := os.Getenv("REX_BIN_DIR"); d != "" {
+		candidates = append(candidates, filepath.Join(d, "rex"))
+	}
+	if p, err := exec.LookPath("rex"); err == nil {
+		candidates = append(candidates, p)
+	}
+	for _, c := range candidates {
+		if real, err := filepath.EvalSymlinks(c); err == nil {
+			c = real
+		}
+		// .../Rex Server.app/Contents/MacOS/rex
+		app := filepath.Dir(filepath.Dir(filepath.Dir(c)))
+		if strings.HasSuffix(app, ".app") {
+			if _, err := os.Stat(app); err == nil {
+				return app
+			}
+		}
+	}
+	return ""
 }
 
 // runShown runs argv with its output on the terminal, after printing it.

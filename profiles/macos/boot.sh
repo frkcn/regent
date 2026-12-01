@@ -1,0 +1,34 @@
+#!/bin/bash
+# regent's boot script for macOS environments: run (as the auto-login user) each time the
+# machine starts, with the environment's settings in its environment, like the Linux
+# entrypoint: REGENT_AUTHORIZED_KEY, REGENT_TS_HOSTNAME, REGENT_TS_TAGS,
+# REGENT_SHARE_ENV and REGENT_SHARE_LINKS.
+set -euo pipefail
+
+if [ -n "${REGENT_AUTHORIZED_KEY:-}" ]; then
+  install -d -m 0700 "$HOME/.ssh"
+  printf '%s\n' "$REGENT_AUTHORIZED_KEY" > "$HOME/.ssh/authorized_keys"
+  chmod 0600 "$HOME/.ssh/authorized_keys"
+fi
+
+# The tailnet name and tags, for the Rex launcher.
+printf 'REGENT_TS_HOSTNAME=%q\nREGENT_TS_TAGS=%q\n' "${REGENT_TS_HOSTNAME:-}" "${REGENT_TS_TAGS:-tag:regent}" |
+  sudo tee /etc/regent/env >/dev/null
+
+# Shared items: tart mounts them in /Volumes/My Shared Files/<item>.
+{
+  printf '%s\n' "${REGENT_SHARE_ENV:-}" | tr ';' '\n' | while IFS= read -r kv; do
+    [ -n "$kv" ] && printf 'export %s="%s"\n' "${kv%%=*}" "${kv#*=}"
+  done
+} | sudo tee /etc/regent/share.sh >/dev/null
+printf '%s\n' "${REGENT_SHARE_LINKS:-}" | tr ';' '\n' | while IFS= read -r link; do
+  [ -n "$link" ] || continue
+  path="$HOME/${link%%=*}" target="${link#*=}"
+  mkdir -p "$target" "$(dirname "$path")"
+  if [ -e "$path" ] && [ ! -L "$path" ]; then mv "$path" "$path.local-$(date +%Y%m%d%H%M%S)"; fi
+  ln -sfn "$target" "$path"
+done
+
+# Restart Rex with these settings (its LaunchAgent starts it again).
+pkill -f "rex server run" 2>/dev/null || true
+echo "booted"

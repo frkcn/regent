@@ -19,6 +19,7 @@ import (
 	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/internal/vm/applecontainer"
+	"github.com/frkcn/regent/profiles"
 )
 
 func (a *app) lsCmd() *cobra.Command {
@@ -133,7 +134,11 @@ func (a *app) doctorCmd() *cobra.Command {
 			add("Tailscale", false, tailscaleRunning(ctx, r), "Tailscale running on this Mac", "open Tailscale.app; until then Rex here uses the ssh endpoint")
 			add("macOS", false, hasTart(), "Tart installed (macOS environments)", "regent setup macos")
 			if hasTart() {
-				add("macOS", false, hasMacImage(ctx), "macOS image with Xcode downloaded", "regent setup macos")
+				for _, n := range []string{"macos", "xcode"} {
+					if p, err := profiles.Get(n); err == nil && hasImage(ctx, p.Base) {
+						add("macOS", false, true, n+" image downloaded", "")
+					}
+				}
 			}
 
 			failed, warned := 0, 0

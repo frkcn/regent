@@ -15,7 +15,7 @@ import (
 	"github.com/frkcn/regent/internal/vm"
 )
 
-// User is the guest account regent and Rex run as.
+// User is the default guest account regent and Rex run as (Linux).
 const User = "regent"
 
 const enrolledMarker = ".config/regent/tailscale-enrolled"
@@ -24,17 +24,33 @@ const enrolledMarker = ".config/regent/tailscale-enrolled"
 type Guest struct {
 	VM   vm.Backend
 	Name string // backend machine name
+	User string // guest account; default User
+}
+
+func (g Guest) user() string {
+	if g.User == "" {
+		return User
+	}
+	return g.User
+}
+
+// home is the account's home directory in the guest.
+func (g Guest) home() string {
+	if g.user() == User {
+		return "/home/" + User
+	}
+	return "/Users/" + g.user()
 }
 
 func (g Guest) exec(ctx context.Context, stdin io.Reader, argv ...string) (string, error) {
-	return g.VM.Exec(ctx, g.Name, User, stdin, argv...)
+	return g.VM.Exec(ctx, g.Name, g.user(), stdin, argv...)
 }
 
 // Sh runs a shell snippet in a fresh login shell with a clean environment, exactly like
 // a Rex or ssh session (container exec would otherwise pass the image's ENV along and
 // hide problems those sessions have).
 func (g Guest) Sh(ctx context.Context, script string) (string, error) {
-	return g.exec(ctx, nil, "env", "-i", "HOME=/home/"+User, "USER="+User, "LOGNAME="+User, "TERM=dumb", "bash", "-lc", script)
+	return g.exec(ctx, nil, "env", "-i", "HOME="+g.home(), "USER="+g.user(), "LOGNAME="+g.user(), "TERM=dumb", "bash", "-lc", script)
 }
 
 // Tailscale is the Tailscale part of the guest Rex server's status.
@@ -134,7 +150,7 @@ func (g Guest) WaitOnline(ctx context.Context, timeout time.Duration) error {
 // seconds, now with --tailscale). Enabling Tailscale on a running server doesn't always
 // bring the node online; a fresh start with the same flags as every later boot does.
 func (g Guest) RestartRex(ctx context.Context) error {
-	_, err := g.exec(ctx, nil, "pkill", "-u", User, "-f", "rex server run")
+	_, err := g.exec(ctx, nil, "pkill", "-u", g.user(), "-f", "rex server run")
 	return err
 }
 

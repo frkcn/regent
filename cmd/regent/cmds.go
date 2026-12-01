@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -35,10 +36,14 @@ func (a *app) createCmd() *cobra.Command {
 		Example: "  regent create dev\n  regent create api --agents claude,codex --mount ~/code/api:ro",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if o.Profile == "" || o.Profile == "linux" {
-				if err := ensureLinux(cmd.Context()); err != nil {
+			if prof, err := profiles.Get(o.Profile); err != nil {
+				return &ui.Problem{What: err.Error()}
+			} else if prof.Backend == "tart" {
+				if err := ensureMac(cmd.Context(), prof); err != nil {
 					return err
 				}
+			} else if err := ensureLinux(cmd.Context()); err != nil {
+				return err
 			}
 			o.Name = args[0]
 			if noTailscale {
@@ -83,7 +88,7 @@ func (a *app) createCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&shareFlag, "share", "", "logins and settings to share with other environments: items separated by commas, or none (see regent share ls)")
-	f.StringVar(&o.Profile, "profile", "linux", "environment profile")
+	f.StringVar(&o.Profile, "profile", "linux", "linux, macos (macOS 27, Tart) or xcode (macOS with Xcode and the simulators)")
 	f.BoolVar(&o.Desktop, "desktop", false, "add a Linux desktop (Xfce, Chromium) you open in your browser with regent desktop NAME")
 	f.IntVar(&o.CPUs, "cpus", 4, "virtual CPUs")
 	f.StringVar(&o.Memory, "memory", "8G", "memory, e.g. 8G")
@@ -103,7 +108,7 @@ func (a *app) startCmd() *cobra.Command {
 		Short: "Start a stopped environment and refresh its ssh and Rex host entries",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := ensureLinux(cmd.Context()); err != nil {
+			if err := ensureFor(cmd.Context(), args[0]); err != nil {
 				return err
 			}
 			if !a.quiet {
@@ -196,7 +201,7 @@ func (a *app) resetCmd() *cobra.Command {
 		Example: "  regent reset dev\n  regent reset dev --agents claude,pi\n  regent reset dev --wipe",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := ensureLinux(cmd.Context()); err != nil {
+			if err := ensureFor(cmd.Context(), args[0]); err != nil {
 				return err
 			}
 			name := args[0]
@@ -541,4 +546,12 @@ func failure(err error) string {
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return s
+}
+
+// ensureFor checks what an existing environment's backend needs.
+func ensureFor(ctx context.Context, name string) error {
+	if e, err := store.Load(name); err == nil && e.Backend == "tart" {
+		return ensureTart(ctx)
+	}
+	return ensureLinux(ctx)
 }

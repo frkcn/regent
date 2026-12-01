@@ -70,19 +70,24 @@ func (f Files) EnsureInclude() (added bool, err error) {
 	return true, os.WriteFile(cfg, []byte(content), 0o600)
 }
 
-// Entry is the Host block for an environment.
+// Entry is the Host block for a Linux environment (user regent).
 func Entry(alias, ip, key, knownHosts string) string {
+	return EntryFor(alias, ip, "regent", key, knownHosts)
+}
+
+// EntryFor is the Host block for an environment whose guest account is user.
+func EntryFor(alias, ip, user, key, knownHosts string) string {
 	return fmt.Sprintf(`# Managed by regent. Rewritten on every start.
 Host %s
   HostName %s
-  User regent
+  User %s
   IdentityFile %s
   IdentitiesOnly yes
   UserKnownHostsFile %s
   StrictHostKeyChecking accept-new
   ForwardAgent no
   ConnectTimeout 5
-`, alias, ip, key, knownHosts)
+`, alias, ip, user, key, knownHosts)
 }
 
 // Write writes the Host block for an environment. Called whenever its IP may have changed
@@ -91,7 +96,7 @@ func (f Files) Write(env *store.Env, ip string) error {
 	if err := os.MkdirAll(f.dir(), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(f.entry(env.Name), []byte(Entry(env.ContainerName(), ip, store.KeyPath(env.Name), store.KnownHostsPath(env.Name))), 0o600)
+	return os.WriteFile(f.entry(env.Name), []byte(EntryFor(env.ContainerName(), ip, env.GuestUser(), store.KeyPath(env.Name), store.KnownHostsPath(env.Name))), 0o600)
 }
 
 // Remove deletes an environment's Host block.

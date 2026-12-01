@@ -31,6 +31,7 @@ type Env struct {
 	TailnetURL  string    `json:"tailnet_url,omitempty"`
 	TailnetName string    `json:"tailnet_name,omitempty"` // device FQDN, known once joined
 	Desktop     bool      `json:"desktop,omitempty"`      // the Linux desktop add-on (regent desktop NAME)
+	User        string    `json:"user,omitempty"`         // guest account; empty means regent
 	VNCPassword string    `json:"vnc_password,omitempty"` // the desktop's VNC password
 	Created     time.Time `json:"created"`
 }
@@ -140,4 +141,12 @@ func List() ([]*Env, error) {
 	}
 	sort.Slice(envs, func(i, j int) bool { return envs[i].Name < envs[j].Name })
 	return envs, nil
+}
+
+// GuestUser is the guest account regent and Rex use: regent on Linux, admin on macOS.
+func (e *Env) GuestUser() string {
+	if e.User == "" {
+		return "regent"
+	}
+	return e.User
 }

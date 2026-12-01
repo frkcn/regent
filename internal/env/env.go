@@ -58,6 +58,8 @@ type Devices interface {
 // Deps are env's collaborators.
 type Deps struct {
 	VM       vm.Backend
+	Mac      vm.Backend // macOS guests (tart); nil when not set up
+	RexApp   string     // the Rex server app on this Mac, copied into macOS images
 	Rex      Registry
 	SSH      SSH
 	FindKey  func(ctx context.Context) (KeySource, bool)
@@ -171,8 +173,15 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	if err != nil {
 		return fail(Invalid, err)
 	}
-	if !d.VM.Ready(ctx) {
+	d.VM = d.backend(prof.Backend)
+	if d.VM == nil || !d.VM.Ready(ctx) {
 		return fail(BackendDown, nil)
+	}
+	if o.Desktop && prof.Backend != "container" {
+		return fail(Invalid, fmt.Errorf("the desktop add-on is for Linux environments"))
+	}
+	if err := checkMacSlots(ctx, d.VM); err != nil {
+		return fail(Other, err)
 	}
 	var key KeySource
 	if o.Tailscale {
@@ -193,7 +202,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 			return fail(NeedsAuthKey, err)
 		}
 	}
-	img, err := image.Ensure(ctx, d.VM, rep, prof, features, o.DNS, d.CacheDir)
+	img, err := image.Ensure(ctx, d.VM, rep, prof, features, o.DNS, d.CacheDir, d.imageFiles(prof))
 	if err != nil {
 		return fail(Other, err)
 	}
@@ -201,7 +210,10 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		Name: o.Name, Profile: prof.Name, Backend: prof.Backend, Image: img,
 		CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS, Mounts: o.Mounts, Volumes: o.Volumes,
 		Agents: o.Agents, Share: o.Share, Tailscale: o.Tailscale, Created: time.Now().UTC(),
-		HomeVolume: HomeVolume(o.Name), Desktop: o.Desktop,
+		HomeVolume: HomeVolume(o.Name), Desktop: o.Desktop, User: prof.User,
+	}
+	if prof.Backend == "tart" {
+		e.HomeVolume = "" // macOS environments keep their home in the machine
 	}
 	if e.Desktop {
 		e.VNCPassword = randomPassword()
@@ -213,8 +225,10 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		return fail(Other, err)
 	}
 	ph := rep.Phase("Environment", "Environment ready", false)
-	if err := ensureHome(ctx, d, e, ph); err != nil {
-		return fail(Other, err)
+	if e.HomeVolume != "" {
+		if err := ensureHome(ctx, d, e, ph); err != nil {
+			return fail(Other, err)
+		}
 	}
 	if err := runMachine(ctx, d, e, ph); err != nil {
 		return fail(Other, err)
@@ -260,7 +274,7 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 	if err := share.Ensure(shared); err != nil {
 		return err
 	}
-	shareEnv, shareVolumes := share.Guest(shared)
+	shareEnv, shareVolumes := share.GuestAt(shared, shareRoot(e))
 	volumes = append(volumes, shareVolumes...)
 	runEnv := map[string]string{
 		"REGENT_AUTHORIZED_KEY": pub,
@@ -317,6 +331,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	if err != nil {
 		return nil, err
 	}
+	d = d.forEnv(e)
 	if e.HomeVolume == "" && !o.Wipe {
 		return fail(NoHome, nil)
 	}
@@ -352,7 +367,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 			return fail(NeedsAuthKey, err)
 		}
 	}
-	img, err := image.Ensure(ctx, d.VM, rep, prof, features, e.DNS, d.CacheDir)
+	img, err := image.Ensure(ctx, d.VM, rep, prof, features, e.DNS, d.CacheDir, d.imageFiles(prof))
 	if err != nil {
 		return fail(Other, err)
 	}
@@ -416,6 +431,7 @@ func Start(ctx context.Context, d Deps, name string, waitHTTPS bool, rep progres
 	if err != nil {
 		return nil, err
 	}
+	d = d.forEnv(e)
 	info, ok, err := d.VM.Inspect(ctx, e.ContainerName())
 	if err != nil {
 		return nil, &Error{Op: "start", Env: name, Err: err}
@@ -427,6 +443,9 @@ func Start(ctx context.Context, d Deps, name string, waitHTTPS bool, rep progres
 	if info.State != "running" {
 		st := ph.Step("Start " + e.ContainerName())
 		st.Start()
+		if err := checkMacSlots(ctx, d.VM); err != nil {
+			return nil, &Error{Op: "start", Env: name, Err: err}
+		}
 		if err := d.VM.Start(ctx, e.ContainerName()); err != nil {
 			st.Fail("")
 			return nil, &Error{Op: "start", Env: name, Err: err}
@@ -476,7 +495,7 @@ func wrap(op, name string, err error) error {
 // keyBytes is the auth key when already read; otherwise key is read only if the guest
 // hasn't joined yet.
 func connect(ctx context.Context, d Deps, e *store.Env, keyBytes []byte, key KeySource, httpsTimeout time.Duration, envPhase progress.Phase, rep progress.Reporter, checkAgents bool) (*Result, error) {
-	g := guest.Guest{VM: d.VM, Name: e.ContainerName()}
+	g := guest.Guest{VM: d.VM, Name: e.ContainerName(), User: e.GuestUser()}
 	res := &Result{Env: e}
 
 	// Declare every step up front so displays keep a stable order.
@@ -737,7 +756,8 @@ func AwaitHTTPS(ctx context.Context, d Deps, name string, timeout time.Duration)
 	if err != nil {
 		return err
 	}
-	g := guest.Guest{VM: d.VM, Name: e.ContainerName()}
+	d = d.forEnv(e)
+	g := guest.Guest{VM: d.VM, Name: e.ContainerName(), User: e.GuestUser()}
 	st, err := g.WaitHTTPS(ctx, timeout, nil)
 	if err != nil {
 		return &Error{Op: "tailnet", Env: name, Err: err}
@@ -759,6 +779,7 @@ func Stop(ctx context.Context, d Deps, name string, rep progress.Reporter) error
 	if err != nil {
 		return err
 	}
+	d = d.forEnv(e)
 	st := rep.Step("Stop " + e.ContainerName())
 	st.Start()
 	if err := d.VM.Stop(ctx, e.ContainerName()); err != nil {
@@ -844,6 +865,7 @@ func Remove(ctx context.Context, d Deps, name string, keepHome bool, rep progres
 	if err != nil {
 		return nil, err
 	}
+	d = d.forEnv(e)
 	out := &Removed{Env: e}
 	info, exists, _ := d.VM.Inspect(ctx, e.ContainerName())
 	if e.Tailscale && d.Devices != nil {
@@ -867,7 +889,7 @@ func Remove(ctx context.Context, d Deps, name string, keepHome bool, rep progres
 	} else if e.Tailscale {
 		st := rep.Step("Sign out of the tailnet")
 		st.Start()
-		g := guest.Guest{VM: d.VM, Name: e.ContainerName()}
+		g := guest.Guest{VM: d.VM, Name: e.ContainerName(), User: e.GuestUser()}
 		if exists && info.State == "running" && g.Logout(ctx) == nil {
 			out.LoggedOut = true
 			st.Done("")
@@ -941,8 +963,10 @@ func List(ctx context.Context, d Deps) ([]Row, error) {
 		if r.Mounts == nil {
 			r.Mounts = []string{}
 		}
-		if info, ok, _ := d.VM.Inspect(ctx, e.ContainerName()); ok {
-			r.State, r.IP = info.State, info.IP
+		if b := d.backend(e.Backend); b != nil {
+			if info, ok, _ := b.Inspect(ctx, e.ContainerName()); ok {
+				r.State, r.IP = info.State, info.IP
+			}
 		}
 		rows = append(rows, r)
 	}
@@ -978,4 +1002,52 @@ func randomPassword() string {
 		b[i] = alphabet[int(b[i])%len(alphabet)]
 	}
 	return string(b)
+}
+
+// backend is the VM backend for a profile's or environment's backend name.
+func (d Deps) backend(name string) vm.Backend {
+	if name == "tart" {
+		return d.Mac
+	}
+	return d.VM
+}
+
+// forEnv is d with VM set to e's backend.
+func (d Deps) forEnv(e *store.Env) Deps {
+	d.VM = d.backend(e.Backend)
+	return d
+}
+
+// imageFiles are the host files a profile's image needs (macOS: the Rex app).
+func (d Deps) imageFiles(p profiles.Profile) map[string]string {
+	if p.Backend == "tart" && d.RexApp != "" {
+		return map[string]string{"/Applications": d.RexApp}
+	}
+	return nil
+}
+
+// shareRoot is where shared items are mounted in e's guest: tart mounts --dir shares in
+// /Volumes/My Shared Files (macOS's root volume is read-only).
+func shareRoot(e *store.Env) string {
+	if e.Backend == "tart" {
+		return "/Volumes/My Shared Files"
+	}
+	return share.GuestRoot
+}
+
+// ErrMacLimit means Apple's limit of running macOS VMs is reached.
+var ErrMacLimit = errors.New("two macOS VMs are already running on this Mac, Apple's limit")
+
+// checkMacSlots refuses to start another macOS VM past Apple's limit of two.
+func checkMacSlots(ctx context.Context, b vm.Backend) error {
+	c, ok := b.(interface {
+		Running(context.Context) (int, error)
+	})
+	if !ok {
+		return nil
+	}
+	if n, err := c.Running(ctx); err == nil && n >= 2 {
+		return ErrMacLimit
+	}
+	return nil
 }

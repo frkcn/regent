@@ -166,6 +166,13 @@ func Size(id string) int64 {
 //
 // and returns the volume specs that mount each item.
 func Guest(ids []string) (env map[string]string, volumes []string) {
+	return GuestAt(ids, GuestRoot)
+}
+
+// GuestAt is Guest for a guest that sees the items under root (macOS guests: where tart
+// mounts shared folders). The volume specs still name /regent-shared/<id>; the last part
+// is the share's name.
+func GuestAt(ids []string, root string) (env map[string]string, volumes []string) {
 	var envs, links []string
 	for _, id := range ids {
 		it, ok := Lookup(id)
@@ -175,8 +182,8 @@ func Guest(ids []string) (env map[string]string, volumes []string) {
 		if !ok {
 			continue
 		}
-		dir := GuestRoot + "/" + id
-		volumes = append(volumes, ItemDir(id)+":"+dir)
+		dir := root + "/" + id
+		volumes = append(volumes, ItemDir(id)+":"+GuestRoot+"/"+id)
 		for _, k := range sortedKeys(it.Env) {
 			envs = append(envs, k+"="+strings.ReplaceAll(it.Env[k], "{dir}", dir))
 		}

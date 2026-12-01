@@ -37,6 +37,11 @@ type BuildSpec struct {
 	Dir string // build context
 	Tag string
 	DNS string
+	// From is the base image, for backends that build from one (tart).
+	From string
+	// Files are host files or directories to copy into the image, keyed by guest
+	// directory (tart: the Rex app).
+	Files map[string]string
 }
 
 // RunSpec is a new machine.

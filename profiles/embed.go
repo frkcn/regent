@@ -15,24 +15,61 @@ import (
 	"strings"
 )
 
-//go:embed linux
+//go:embed linux macos
 var files embed.FS
 
 // Profile is a named build context for one backend.
 type Profile struct {
 	Name    string
 	Backend string // "container" (Apple container) or "tart"
+	Dir     string // its files in this package; default Name
+	// Base is the image a tart profile builds from; BaseGB about its size on disk.
+	Base   string
+	BaseGB int
+	// User is the guest account regent and Rex use (regent on Linux, admin on macOS).
+	User string
+	// FeatureDir holds the add-on scripts; default Dir.
+	FeatureDir string
+	Summary    string
 }
 
 var known = map[string]Profile{
-	"linux": {Name: "linux", Backend: "container"},
+	"linux": {Name: "linux", Backend: "container", User: "regent", Summary: "Debian, headless (Apple container)"},
+	"macos": {Name: "macos", Backend: "tart", Dir: "macos", FeatureDir: "linux", User: "admin",
+		Base: "ghcr.io/cirruslabs/macos-golden-gate-base:latest", BaseGB: 30, Summary: "macOS 27 without Xcode (Tart)"},
+	"xcode": {Name: "xcode", Backend: "tart", Dir: "macos", FeatureDir: "linux", User: "admin",
+		Base: "ghcr.io/cirruslabs/macos-golden-gate-xcode:latest", BaseGB: 70, Summary: "macOS 27 with Xcode and the simulators (Tart)"},
+}
+
+func (p Profile) dir() string {
+	if p.Dir != "" {
+		return p.Dir
+	}
+	return p.Name
+}
+
+func (p Profile) featureDir() string {
+	if p.FeatureDir != "" {
+		return p.FeatureDir
+	}
+	return p.dir()
+}
+
+// ProfileNames lists the profiles, sorted.
+func ProfileNames() []string {
+	var n []string
+	for k := range known {
+		n = append(n, k)
+	}
+	sort.Strings(n)
+	return n
 }
 
 // Get returns the profile with the given name.
 func Get(name string) (Profile, error) {
 	p, ok := known[name]
 	if !ok {
-		return Profile{}, fmt.Errorf("unknown profile %q (available: linux)", name)
+		return Profile{}, fmt.Errorf("unknown profile %q (available: %s)", name, strings.Join(ProfileNames(), ", "))
 	}
 	return p, nil
 }
@@ -42,7 +79,7 @@ const featureMarker = "# @regent-features"
 // baseFiles are the profile's files other than add-on scripts, sorted.
 func (p Profile) baseFiles() ([]string, error) {
 	var paths []string
-	err := fs.WalkDir(files, p.Name, func(fp string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(files, p.dir(), func(fp string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -58,7 +95,7 @@ func (p Profile) baseFiles() ([]string, error) {
 	return paths, err
 }
 
-func featurePath(p Profile, id string) string { return path.Join(p.Name, "features", id+".sh") }
+func featurePath(p Profile, id string) string { return path.Join(p.featureDir(), "features", id+".sh") }
 
 // Image returns the image reference for the profile with the given add-ons (already
 // resolved, see Resolve). The tag is a hash of every file that goes into the image, so a
@@ -73,6 +110,9 @@ func (p Profile) Image(features []Feature) (string, error) {
 		all = append(all, featurePath(p, f.ID))
 	}
 	h := sha256.New()
+	if p.Base != "" {
+		fmt.Fprintf(h, "base\x00%s\x00", p.Base)
+	}
 	for _, fp := range all {
 		b, err := files.ReadFile(fp)
 		if err != nil {
@@ -81,7 +121,11 @@ func (p Profile) Image(features []Feature) (string, error) {
 		fmt.Fprintf(h, "%s\x00%d\x00", fp, len(b))
 		h.Write(b)
 	}
-	return fmt.Sprintf("regent/%s:%s", p.Name, hex.EncodeToString(h.Sum(nil))[:12]), nil
+	sum := hex.EncodeToString(h.Sum(nil))[:12]
+	if p.Backend == "tart" { // a tart VM name
+		return fmt.Sprintf("regent-%s-%s", p.Name, sum), nil
+	}
+	return fmt.Sprintf("regent/%s:%s", p.Name, sum), nil
 }
 
 // Extract writes a build context for the profile with the given add-ons to dir: the base
@@ -96,7 +140,7 @@ func (p Profile) Extract(dir string, features []Feature) error {
 		if err != nil {
 			return err
 		}
-		rel := strings.TrimPrefix(fp, p.Name+"/")
+		rel := strings.TrimPrefix(strings.TrimPrefix(fp, p.dir()+"/"), p.featureDir()+"/")
 		dst := filepath.Join(dir, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
@@ -115,10 +159,15 @@ func (p Profile) Extract(dir string, features []Feature) error {
 			return err
 		}
 	}
+	var ids []string
 	for _, f := range features {
 		if err := write(featurePath(p, f.ID)); err != nil {
 			return err
 		}
+		ids = append(ids, f.ID)
+	}
+	if p.Backend == "tart" { // the order the add-ons run in
+		return os.WriteFile(filepath.Join(dir, "features.list"), []byte(strings.Join(ids, "\n")+"\n"), 0o644)
 	}
 	return nil
 }
