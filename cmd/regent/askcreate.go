@@ -28,13 +28,16 @@ type createQuestions struct {
 
 func (q *createQuestions) any() bool { return q.net || q.setup || q.agents || q.git || q.share }
 
+// otherEmail is the email choice that asks for an address to type.
+const otherEmail = "\x00other"
+
 // tab is one page of the question screen: related questions, one under the other.
 type tab struct {
 	name   string
 	fields []huh.Field
 }
 
-// askCreate shows the open questions as tabs (Connection, Agents, Git, Sharing, Review).
+// askCreate shows the open questions as tabs (Connection, Agents, Sharing, Review).
 // Enter on a tab's last question moves to the next tab; shift+tab goes back. With one
 // tab, there is no tab bar.
 func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestions, cfg *store.Config) error {
@@ -83,27 +86,17 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 			Options(options...).Value(&c.agents)}})
 	}
 
-	// Git identity, once for every environment.
-	var gitName, gitEmail string
-	if q.git {
-		gitName, gitEmail = share.MacGitIdentity(ctx)
-		tabs = append(tabs, tab{"Git", []huh.Field{
-			huh.NewInput().Title("Name").Description("The git identity every environment commits with. Your Mac's is filled in; change it any time: regent config set git").
-				Value(&gitName).Validate(nonEmpty),
-			huh.NewInput().Title("Email").Value(&gitEmail).Validate(nonEmpty),
-		}})
-	}
-
-	// Sharing: the items depend on the agents chosen above.
+	// Sharing: the items depend on the agents chosen above. Under them, once, the git
+	// identity every environment uses (not a per-environment choice).
+	var sharing []huh.Field
 	if q.share {
 		c.share = []string{}
 		for _, it := range share.Items {
 			c.share = append(c.share, it.ID)
 		}
-		tabs = append(tabs, tab{"Sharing", []huh.Field{huh.NewMultiSelect[string]().
+		sharing = append(sharing, huh.NewMultiSelect[string]().
 			Title("Share logins and settings with your other environments?").
-			Description("Log in once in any environment; every one sharing it is logged in too.\n"+
-				"Anything running in "+q.name+" can read what it shares.").
+			Description("Log in once anywhere; all sharing environments are logged in and can read it.").
 			OptionsFunc(func() []huh.Option[string] {
 				var opts []huh.Option[string]
 				for _, it := range share.For(c.agents) {
@@ -114,7 +107,43 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 					opts = append(opts, huh.NewOption(label, it.ID).Selected(true))
 				}
 				return opts
-			}, &c.agents).Value(&c.share)}})
+			}, &c.agents).Height(len(share.Items)+2).Value(&c.share))
+	}
+	var gitName, gitEmail, gitOther string
+	if q.git {
+		var choices []share.EmailChoice
+		gitName, choices = share.EmailChoices(ctx)
+		var opts []huh.Option[string]
+		for _, ch := range choices {
+			opts = append(opts, huh.NewOption(ch.Email+"  ("+ch.Source+")", ch.Email))
+		}
+		opts = append(opts, huh.NewOption("Another address…", otherEmail))
+		gitEmail = otherEmail
+		if len(choices) > 0 {
+			gitEmail = choices[0].Email
+		}
+		sharing = append(sharing,
+			huh.NewInput().Title("git name, for every environment").
+				Description("Change it later: regent config set git").
+				Value(&gitName).Validate(nonEmpty),
+			huh.NewSelect[string]().Title("git email").Options(opts...).Value(&gitEmail),
+			showWhen(huh.NewInput().Title("Email").Placeholder("you@example.com").Value(&gitOther).
+				Validate(func(s string) error {
+					if gitEmail == otherEmail && !strings.Contains(s, "@") {
+						return fmt.Errorf("an email address, like you@example.com")
+					}
+					return nil
+				}), func() bool { return gitEmail == otherEmail }),
+		)
+	}
+	if len(sharing) > 0 {
+		tabs = append(tabs, tab{"Sharing", sharing})
+	}
+	email := func() string {
+		if gitEmail == otherEmail {
+			return strings.TrimSpace(gitOther)
+		}
+		return gitEmail
 	}
 
 	// Review, with the offer to remember the answers, when there are defaults to save.
@@ -122,8 +151,8 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 	if q.net || q.agents {
 		tabs = append(tabs, tab{"Review", []huh.Field{
 			huh.NewNote().Title(q.name+" will be created with").
-				DescriptionFunc(func() string { return reviewText(c, q, &in, gitName, gitEmail) },
-					[]any{&c.network, &c.agents, &c.share, &in.method, &gitName, &gitEmail}),
+				DescriptionFunc(func() string { return reviewText(c, q, &in, gitName, email()) },
+					[]any{&c.network, &c.agents, &c.share, &in.method, &gitName, &gitEmail, &gitOther}),
 			huh.NewConfirm().
 				Title("Remember these as your defaults?").
 				Description("regent create won't ask again. Change them any time: regent config").
@@ -143,7 +172,7 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 	}
 
 	if q.git {
-		if err := share.WriteGitIdentity(strings.TrimSpace(gitName), strings.TrimSpace(gitEmail)); err != nil {
+		if err := share.WriteGitIdentity(strings.TrimSpace(gitName), email()); err != nil {
 			return err
 		}
 	}
