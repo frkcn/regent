@@ -54,7 +54,7 @@ func TestClassify(t *testing.T) {
 		"[linux/arm64 9/20] RUN bash -l /opt/regent/features/claude-code.sh":                 "feature:claude-code",
 		"[linux/arm64 1/6] RUN apt-get update && apt-get install -y":                         "packages",
 		"[linux/arm64 3/6] RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh": "rex",
-		"[linux/arm64 4/6] RUN curl -fsSL https://mise.run | sh":                             "mise",
+		"[linux/arm64 4/6] RUN set -eu; v=$(curl -fsSL https://nodejs.org/dist/index.json":   "node",
 		"[resolver] fetching image...docker.io/library/debian:trixie-slim":                   "base",
 		"exporting to oci image format":                                                      "save",
 		"[linux/arm64 5/20] COPY features/pi.sh /opt/regent/features/pi.sh":                  "",

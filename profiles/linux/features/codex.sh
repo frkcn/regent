@@ -1,6 +1,5 @@
 #!/bin/bash
-# OpenAI Codex CLI from npm, into mise's Node under /opt/regent/mise. Runs as regent.
+# OpenAI Codex CLI from npm, into /opt/regent/npm (the image's Node). Runs as regent.
 set -euo pipefail
-mise exec -- npm install --global @openai/codex
-mise reshim
-mise exec -- codex --version
+npm install --global @openai/codex
+codex --version

@@ -16,7 +16,6 @@ sudo rm -rf /var/lib/apt/lists/*
 # packages with apt) into /opt/regent/screen-relay. The engine normally lives in the home,
 # which is a separate volume at run time: regent-desktop links it there.
 npm install -g screen-relay >/dev/null 2>&1
-mise reshim
 HOME=/opt/regent/screen-relay/build screen-relay install --backend x11 --desktop none --yes
 mkdir -p /opt/regent/screen-relay
 mv /opt/regent/screen-relay/build/.local/share/screen-relay/engine /opt/regent/screen-relay/engine
@@ -72,7 +71,6 @@ chmod 0755 /opt/regent/bin/regent-desktop
 # The shared browser's MCP server (Google's Chrome DevTools MCP), for agents: it attaches to
 # the Chromium the desktop shows, so you watch what the agent does and can take over.
 npm install -g chrome-devtools-mcp >/dev/null 2>&1
-mise reshim
 cat > /opt/regent/bin/regent-browser-mcp <<'EOF'
 #!/bin/sh
 # Chrome DevTools MCP, attached to the desktop's browser (started by regent-desktop).
@@ -80,4 +78,4 @@ exec chrome-devtools-mcp --browserUrl http://127.0.0.1:9222 "$@"
 EOF
 chmod 0755 /opt/regent/bin/regent-browser-mcp
 chromium --version
-chrome-devtools-mcp --version 2>/dev/null || ls /opt/regent/mise/shims | grep chrome
+chrome-devtools-mcp --version 2>/dev/null || command -v chrome-devtools-mcp

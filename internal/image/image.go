@@ -94,7 +94,7 @@ func NewTracker(rep progress.Reporter, features []profiles.Feature) *Tracker {
 	add("packages", "System packages")
 	add("user", "User and sshd")
 	add("rex", "Rex")
-	add("mise", "mise")
+	add("node", "Node.js and uv")
 	for _, f := range features {
 		add("feature:"+f.ID, f.Name)
 	}
@@ -112,8 +112,8 @@ func classify(header string) string {
 		return "user"
 	case strings.Contains(header, "rex/install.sh"):
 		return "rex"
-	case strings.Contains(header, "mise.run"):
-		return "mise"
+	case strings.Contains(header, "nodejs.org/dist"):
+		return "node"
 	case strings.HasPrefix(header, "[resolver]"), strings.HasPrefix(header, "oci-layout"), strings.Contains(header, "load metadata"):
 		return "base"
 	case strings.HasPrefix(header, "exporting"):

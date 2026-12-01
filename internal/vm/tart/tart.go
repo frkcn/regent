@@ -35,7 +35,7 @@ import (
 const MaxRunning = 2
 
 // guestPath is the PATH commands run with in the guest.
-const guestPath = "/opt/regent/bin:/opt/regent/mise/shims:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+const guestPath = "/opt/regent/bin:/opt/regent/npm/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 // Backend drives the tart CLI. StateDir keeps each machine's run settings (shared folders
 // and boot environment), which tart itself doesn't store.

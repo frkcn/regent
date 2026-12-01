@@ -57,8 +57,10 @@ Results go to stdout and progress to stderr. Output follows `NO_COLOR`, `TERM=du
 
 Inside, you are `regent` with passwordless sudo. `/home/regent` is a persistent volume: files, agent
 logins, shell history and the tailnet identity survive `reset`. Regent's tools live in `/opt/regent`
-and come from the image; put your own in `~/.local/bin`. The image has git, build tools, Python, ripgrep, jq,
-and [mise](https://mise.jdx.dev) for any language runtime.
+and come from the image; put your own in `~/.local/bin`. The image has git, gh, build tools, ripgrep, fd, jq,
+tmux, sqlite3, Python 3 with [uv](https://docs.astral.sh/uv/), and one Node.js (the current LTS; `npm i -g` works
+without sudo). Other languages and versions are up to each project: apt, `uv python install`, or a version manager
+in `~/.local/bin` (`curl https://mise.run | sh`), which survives `reset`.
 
 ## Agents
 

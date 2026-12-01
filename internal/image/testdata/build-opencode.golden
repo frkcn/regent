@@ -3,8 +3,6 @@ start Base image (Debian)
 done Base image (Debian)
 start Rex
 cached Rex
-start mise
-cached mise
 start System packages
 cached System packages
 start User and sshd
@@ -13,3 +11,4 @@ start opencode
 done opencode
 start Save image
 done Save image
+cached Node.js and uv

@@ -6,7 +6,7 @@ set -euo pipefail
 B=/tmp/regent-build
 
 # regent's directories, as on Linux: tools in /opt/regent, owned by the user.
-sudo mkdir -p /opt/regent/bin /opt/regent/agents /opt/regent/mise /usr/local/bin /usr/local/libexec /etc/regent
+sudo mkdir -p /opt/regent/bin /opt/regent/agents /opt/regent/npm /usr/local/bin /usr/local/libexec /etc/regent
 sudo chown -R "$USER" /opt/regent
 
 # Rex, from the app bundle (a lone binary out of a bundle isn't guaranteed to run).
@@ -27,7 +27,7 @@ sudo tee /etc/ssh/sshd_config.d/100-regent.conf >/dev/null <<'EOF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
-SetEnv PATH=/opt/regent/bin:/opt/regent/mise/shims:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+SetEnv PATH=/opt/regent/bin:/opt/regent/npm/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
 EOF
 # No Screen Sharing: it accepts the image's admin/admin from the VM network. regent desktop
 # uses Screen Relay instead (below).
@@ -47,14 +47,23 @@ fi
 # Never sleep: it's a server.
 sudo pmset -a sleep 0 displaysleep 0 disksleep 0 >/dev/null 2>&1 || true
 
-# mise for language runtimes (Node for npm-based agents), as on Linux.
-curl -fsSL https://mise.run | MISE_INSTALL_PATH=/opt/regent/bin/mise sh
-sudo ln -sf /opt/regent/bin/mise /usr/local/bin/mise
+# One Node.js, the current LTS from nodejs.org, checked against its checksums, with global
+# npm packages in /opt/regent/npm; plus uv. As on Linux: other versions are each project's.
+# (no python3 or jq on a fresh macOS: the first release whose "lts" is a name)
+curl -fsSL https://nodejs.org/dist/index.json -o /tmp/node-index.json
+v=$(grep -oE '"version":"v[0-9.]+"[^}]*"lts":"' /tmp/node-index.json | head -1 | cut -d'"' -f4)
+rm /tmp/node-index.json
+f="node-$v-darwin-arm64.tar.gz"
+(cd /tmp && curl -fsSLO "https://nodejs.org/dist/$v/$f" && curl -fsSL "https://nodejs.org/dist/$v/SHASUMS256.txt" | grep " $f\$" | shasum -a 256 -c -)
+sudo tar -xzf "/tmp/$f" -C /usr/local --strip-components=1 --exclude='*.md' --exclude=LICENSE --exclude=doc
+rm "/tmp/$f"
+sudo mkdir -p /usr/local/etc /opt/regent/npm && sudo chown "$(id -un)" /opt/regent/npm
+printf 'prefix=/opt/regent/npm\nupdate-notifier=false\nfund=false\n' | sudo tee /usr/local/etc/npmrc >/dev/null
+curl -LsSf https://astral.sh/uv/install.sh | sudo env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh >/dev/null
 
-# Login shells (zsh is the default; bash for regent's scripts): regent's PATH and mise,
+# Login shells (zsh is the default; bash for regent's scripts): regent's PATH,
 # then what boot.sh writes for the shared items.
-profile='export MISE_DATA_DIR=/opt/regent/mise MISE_CACHE_DIR=/opt/regent/mise/cache MISE_GLOBAL_CONFIG_FILE=/opt/regent/mise/config.toml
-export PATH="$HOME/.local/bin:/opt/regent/bin:/opt/regent/mise/shims:/usr/local/bin:/opt/homebrew/bin:$PATH"
+profile='export PATH="$HOME/.local/bin:/opt/regent/bin:/opt/regent/npm/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
 [ -f /etc/regent/share.sh ] && . /etc/regent/share.sh'
 profile="$profile
 export SCREEN_RELAY_URL=http://127.0.0.1:8080 SCREEN_RELAY_TOKEN_FILE=\$HOME/.local/state/screen-relay/regent/token"
@@ -65,12 +74,9 @@ done
 # desktop forwards it through Rex) and gives agents screenshot/click/type commands. Its
 # engine is built here and started directly by a LaunchAgent, so macOS attributes Screen
 # Recording and Accessibility to that one binary, which we grant here (by its code hash:
-# no other program can use the grant). Node through mise for the CLI.
-export MISE_DATA_DIR=/opt/regent/mise MISE_CACHE_DIR=/opt/regent/mise/cache MISE_GLOBAL_CONFIG_FILE=/opt/regent/mise/config.toml
-export PATH="/opt/regent/bin:/opt/regent/mise/shims:$PATH"
-mise use -g node@lts >/dev/null
+# no other program can use the grant).
+export PATH="/opt/regent/bin:/opt/regent/npm/bin:/usr/local/bin:$PATH"
 npm install -g screen-relay >/dev/null 2>&1
-mise reshim
 HOME=/opt/regent/screen-relay/build screen-relay install --backend macos --yes >/dev/null
 mv /opt/regent/screen-relay/build/.local/share/screen-relay/engine /opt/regent/screen-relay/engine
 rm -rf /opt/regent/screen-relay/build

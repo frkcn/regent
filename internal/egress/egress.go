@@ -40,7 +40,7 @@ var DefaultAllow = []string{
 	"pypi.org", "files.pythonhosted.org",
 	"deb.debian.org", "security.debian.org",
 	"proxy.golang.org", "sum.golang.org", "go.dev", "*.golang.org",
-	"mise.run", "mise.jdx.dev", "*.jdx.dev",
+	"astral.sh", "*.astral.sh", "mise.run", "mise.jdx.dev", "*.jdx.dev",
 	"pkgs.superlogical.com",
 	"acme-v02.api.letsencrypt.org", "*.letsencrypt.org", // tailnet HTTPS certificates
 }

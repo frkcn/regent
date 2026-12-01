@@ -7,7 +7,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       openssh-server sudo ca-certificates curl git less procps iproute2 locales tini \
       libatomic1 xz-utils unzip jq ripgrep python3 python3-venv build-essential gh \
+      wget zip rsync tmux fd-find tree sqlite3 lsof git-lfs file vim-tiny nano \
  && rm -rf /var/lib/apt/lists/* \
+ && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && mkdir -p /run/sshd \
  && sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen
 
@@ -23,27 +25,32 @@ RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball
  && rex version
 
 # Tools live in /opt/regent (part of the image); /home/regent is a persistent volume
-# (your files, logins, history), mounted over the image's home. Agents and runtimes must
-# therefore never install into $HOME at build time.
-ENV MISE_DATA_DIR=/opt/regent/mise \
-    MISE_CACHE_DIR=/opt/regent/mise/cache \
-    MISE_GLOBAL_CONFIG_FILE=/opt/regent/mise/config.toml
-RUN install -d -o regent -g regent /opt/regent /opt/regent/bin /opt/regent/agents /opt/regent/mise
+# (your files, logins, history), mounted over the image's home. Agents must therefore never
+# install into $HOME at build time.
+RUN install -d -o regent -g regent /opt/regent /opt/regent/bin /opt/regent/agents /opt/regent/npm
 
-# mise manages language runtimes (Node for npm-based agents, and whatever projects need).
-RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
- && mise --version \
- && chown -R regent:regent /opt/regent
+# One Node.js, the current LTS from nodejs.org (Debian's is too old for the npm-based
+# agents), checked against its published checksums; global npm packages go to
+# /opt/regent/npm, which the regent user owns. Plus uv, for Python tools and versions.
+# Language versions beyond these are each project's business: apt, uv, or a version manager
+# the project or agent installs (curl https://mise.run | sh puts mise in ~/.local/bin, which
+# survives reset).
+RUN set -eu; \
+    v=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r '[.[] | select(.lts != false)][0].version'); \
+    f="node-$v-linux-$(dpkg --print-architecture | sed 's/amd64/x64/').tar.xz"; \
+    cd /tmp && curl -fsSLO "https://nodejs.org/dist/$v/$f" \
+ && curl -fsSL "https://nodejs.org/dist/$v/SHASUMS256.txt" | grep " $f\$" | sha256sum -c - \
+ && tar -xJf "$f" -C /usr/local --strip-components=1 --no-same-owner --exclude='*.md' --exclude=LICENSE --exclude=doc \
+ && rm "$f" \
+ && printf 'prefix=/opt/regent/npm\nupdate-notifier=false\nfund=false\n' > /usr/local/etc/npmrc \
+ && curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh \
+ && node --version && npm --version && uv --version
 
-# Login shells (Rex sessions, ssh): your own tools first, then regent's, then runtimes.
-# The ENV above only reaches processes started by the container runtime; ssh and Rex
-# sessions are new logins, so repeat it for login shells and PAM (/etc/environment).
-RUN printf '%s\n' \
-      'export MISE_DATA_DIR=/opt/regent/mise MISE_CACHE_DIR=/opt/regent/mise/cache MISE_GLOBAL_CONFIG_FILE=/opt/regent/mise/config.toml' \
-      'export PATH="$HOME/.local/bin:/opt/regent/bin:/opt/regent/mise/shims:$PATH"' \
-      > /etc/profile.d/regent.sh \
- && printf '%s\n' MISE_DATA_DIR=/opt/regent/mise MISE_CACHE_DIR=/opt/regent/mise/cache MISE_GLOBAL_CONFIG_FILE=/opt/regent/mise/config.toml \
-      >> /etc/environment
+# Login shells (Rex sessions, ssh): your own tools first, then regent's and npm's globals.
+# The ENV reaches processes the container runtime starts; ssh and Rex sessions are new
+# logins, so the profile repeats it.
+ENV PATH="/opt/regent/bin:/opt/regent/npm/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+RUN printf '%s\n' 'export PATH="$HOME/.local/bin:/opt/regent/bin:/opt/regent/npm/bin:$PATH"' > /etc/profile.d/regent.sh
 
 COPY entrypoint.sh /usr/local/bin/regent-entrypoint
 RUN chmod 0755 /usr/local/bin/regent-entrypoint

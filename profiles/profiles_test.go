@@ -19,7 +19,7 @@ func TestResolveAddsDependenciesFirstInStableOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"node", "claude-code", "codex", "pi"}
+	want := []string{"claude-code", "codex", "pi"}
 	if !reflect.DeepEqual(ids(got), want) {
 		t.Fatalf("Resolve = %v, want %v", ids(got), want)
 	}
@@ -76,15 +76,12 @@ func TestContainerfileGetsOneLayerPerFeature(t *testing.T) {
 	fs, _ := Resolve([]string{"codex"})
 	out := withFeatures("FROM x\n"+featureMarker+"\nENTRYPOINT [\"y\"]\n", fs)
 	for _, want := range []string{
-		"COPY features/node.sh /opt/regent/features/node.sh",
+		"COPY features/codex.sh /opt/regent/features/codex.sh",
 		"RUN bash -l /opt/regent/features/codex.sh",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("Containerfile missing %q:\n%s", want, out)
 		}
-	}
-	if strings.Index(out, "node.sh") > strings.Index(out, "codex.sh") {
-		t.Error("node must be installed before codex")
 	}
 	if !strings.HasSuffix(strings.TrimSpace(out), `ENTRYPOINT ["y"]`) {
 		t.Error("features must be inserted before the entrypoint")

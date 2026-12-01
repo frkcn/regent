@@ -60,7 +60,7 @@ if [ -n "${REGENT_NODE_ID:-}" ]; then
   if [ -f "$idf" ] && [ "$(cat "$idf")" != "$REGENT_NODE_ID" ]; then
     rm -rf "$home/.local/share/tailscale" "$home/.config/regent/tailscale-enrolled"
   fi
-  install -d -o regent -g regent "$home/.config/regent"
+  install -d -o regent -g regent "$home/.config" "$home/.config/regent" # both: not a root-owned ~/.config
   printf '%s' "$REGENT_NODE_ID" > "$idf"
   chown regent:regent "$idf"
 fi

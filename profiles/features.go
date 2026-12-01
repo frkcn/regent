@@ -21,13 +21,12 @@ type Feature struct {
 // Features is every add-on, in the order they are offered.
 var Features = []Feature{
 	{ID: "claude-code", Name: "Claude Code", Aliases: []string{"claude"}, Bins: []string{"claude"}, Version: "claude --version"},
-	{ID: "codex", Name: "Codex CLI", Bins: []string{"codex"}, Needs: []string{"node"}, Version: "codex --version"},
+	{ID: "codex", Name: "Codex CLI", Bins: []string{"codex"}, Version: "codex --version"},
 	{ID: "opencode", Name: "opencode", Bins: []string{"opencode"}, Version: "opencode --version"},
-	{ID: "pi", Name: "pi", Bins: []string{"pi"}, Needs: []string{"node"}, Version: "pi --version"},
+	{ID: "pi", Name: "pi", Bins: []string{"pi"}, Version: "pi --version"},
 	{ID: "antigravity", Name: "Antigravity CLI", Aliases: []string{"agy", "gemini", "gemini-cli"}, Bins: []string{"agy"}, Version: "agy --version"},
-	{ID: "node", Name: "Node.js (LTS, via mise)", Hidden: true, Version: "node --version"},
 	// desktop is chosen with create --desktop, not as an agent.
-	{ID: "desktop", Name: "Linux desktop (Xfce, Chromium, Screen Relay)", Hidden: true, Needs: []string{"node"}},
+	{ID: "desktop", Name: "Linux desktop (Xfce, Chromium, Screen Relay)", Hidden: true},
 }
 
 // Agents are the features offered to users (everything not hidden).
