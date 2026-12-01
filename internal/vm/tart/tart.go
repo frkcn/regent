@@ -34,7 +34,7 @@ import (
 const MaxRunning = 2
 
 // guestPath is the PATH commands run with in the guest.
-const guestPath = "/usr/local/bin:/opt/homebrew/bin:/opt/regent/bin:/opt/regent/mise/shims:/usr/bin:/bin:/usr/sbin:/sbin"
+const guestPath = "/opt/regent/bin:/opt/regent/mise/shims:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 // Backend drives the tart CLI. StateDir keeps each machine's run settings (shared folders
 // and boot environment), which tart itself doesn't store.
@@ -253,7 +253,7 @@ func (b Backend) Run(ctx context.Context, s vm.RunSpec) error {
 	if _, err := b.tart(ctx, "clone", s.Image, s.Name); err != nil {
 		return err
 	}
-	args := []string{"set", s.Name}
+	args := []string{"set", s.Name, "--display", "1440x900"}
 	if s.CPUs > 0 {
 		args = append(args, "--cpu", strconv.Itoa(s.CPUs))
 	}

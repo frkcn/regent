@@ -26,7 +26,10 @@ func Ensure(ctx context.Context, b vm.Backend, rep progress.Reporter, prof profi
 		rep.Step("Image " + image).Cached()
 		return image, nil
 	}
-	_, hash, _ := strings.Cut(image, ":")
+	_, hash, found := strings.Cut(image, ":")
+	if !found { // a tart image name: regent-<profile>-<hash>
+		hash = image[strings.LastIndex(image, "-")+1:]
+	}
 	dir := filepath.Join(cacheDir, prof.Name+"-"+hash)
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err

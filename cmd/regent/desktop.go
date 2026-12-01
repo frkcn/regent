@@ -41,7 +41,11 @@ func (a *app) desktopCmd() *cobra.Command {
 				target = "vnc://:" + url.PathEscape(e.VNCPassword) + "@localhost:5900"
 			}
 			t := ui.Stderr
-			fmt.Fprintf(os.Stderr, "%s %s's desktop → your browser %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, t.Dim("(Ctrl-C to stop)"))
+			viewer := "your browser"
+			if e.Backend == "tart" {
+				viewer = "Screen Sharing"
+			}
+			fmt.Fprintf(os.Stderr, "%s %s's desktop → %s %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, viewer, t.Dim("(Ctrl-C to stop)"))
 			argv := []string{"rex", "-S", name, "forward", "open", "-s", name}
 			if urlOnly {
 				argv = append(argv, "--url-only")

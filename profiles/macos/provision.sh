@@ -27,7 +27,7 @@ sudo tee /etc/ssh/sshd_config.d/100-regent.conf >/dev/null <<'EOF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
-SetEnv PATH=/usr/local/bin:/opt/regent/bin:/opt/regent/mise/shims:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+SetEnv PATH=/opt/regent/bin:/opt/regent/mise/shims:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
 EOF
 # Screen Sharing (VNC) stays, for regent desktop: boot.sh sets a random VNC-only password
 # at each start, and the firewall below only lets the guest itself (Rex's forward)
@@ -38,6 +38,12 @@ pass in quick on lo0 proto tcp from any to any port 5900
 block drop in quick proto tcp from any to any port 5900
 EOF
 grep -q 'dev.regent' /etc/pf.conf || printf '\nanchor "dev.regent"\nload anchor "dev.regent" from "/etc/pf.anchors/dev.regent"\n' | sudo tee -a /etc/pf.conf >/dev/null
+
+# The iOS Simulator where open -a Simulator (and people) find it: the image's Xcode may be
+# named by version (Xcode_27.2.app).
+if dev=$(xcode-select -p 2>/dev/null) && [ -d "$dev/Applications/Simulator.app" ]; then
+  sudo ln -sfn "$dev/Applications/Simulator.app" /Applications/Simulator.app
+fi
 
 # Never sleep: it's a server.
 sudo pmset -a sleep 0 displaysleep 0 disksleep 0 >/dev/null 2>&1 || true
