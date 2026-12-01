@@ -30,6 +30,8 @@ type Env struct {
 	Tailscale   bool      `json:"tailscale"`
 	TailnetURL  string    `json:"tailnet_url,omitempty"`
 	TailnetName string    `json:"tailnet_name,omitempty"` // device FQDN, known once joined
+	Desktop     bool      `json:"desktop,omitempty"`      // the Linux desktop add-on (regent desktop NAME)
+	VNCPassword string    `json:"vnc_password,omitempty"` // the desktop's VNC password
 	Created     time.Time `json:"created"`
 }
 

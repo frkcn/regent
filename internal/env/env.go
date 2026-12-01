@@ -6,6 +6,7 @@ package env
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -118,6 +119,7 @@ type CreateOptions struct {
 	Agents    []string // feature IDs
 	Share     []string // shared items (internal/share), mounted from the Mac's store
 	Tailscale bool
+	Desktop   bool // the Linux desktop add-on
 	// WaitHTTPS waits for the tailnet HTTPS certificate before returning. Otherwise the
 	// environment is registered with ssh only and Result.HTTPSPending is set; call
 	// AwaitHTTPS (in the background) to add the tailnet endpoint once it's ready.
@@ -179,7 +181,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 			return fail(NeedsAuthKey, nil)
 		}
 	}
-	features, err := profiles.Resolve(o.Agents)
+	features, err := profiles.Resolve(addOns(o.Agents, o.Desktop))
 	if err != nil {
 		return fail(Invalid, err)
 	}
@@ -199,7 +201,10 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		Name: o.Name, Profile: prof.Name, Backend: prof.Backend, Image: img,
 		CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS, Mounts: o.Mounts, Volumes: o.Volumes,
 		Agents: o.Agents, Share: o.Share, Tailscale: o.Tailscale, Created: time.Now().UTC(),
-		HomeVolume: HomeVolume(o.Name),
+		HomeVolume: HomeVolume(o.Name), Desktop: o.Desktop,
+	}
+	if e.Desktop {
+		e.VNCPassword = randomPassword()
 	}
 	if e.Agents == nil {
 		e.Agents = []string{}
@@ -265,6 +270,9 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 	for k, v := range shareEnv {
 		runEnv[k] = v
 	}
+	if e.Desktop {
+		runEnv["REGENT_VNC_PASSWORD"] = e.VNCPassword
+	}
 	st := ph.Step("Start " + e.ContainerName())
 	st.Start()
 	err = d.VM.Run(ctx, vm.RunSpec{
@@ -292,6 +300,8 @@ type ResetOptions struct {
 	Agents *[]string
 	// Share, when set, replaces the environment's shared items.
 	Share *[]string
+	// Desktop, when set, adds or removes the Linux desktop add-on.
+	Desktop *bool
 	// WaitHTTPS: see CreateOptions.
 	WaitHTTPS bool
 }
@@ -316,11 +326,17 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	if o.Share != nil {
 		e.Share = *o.Share
 	}
+	if o.Desktop != nil {
+		e.Desktop = *o.Desktop
+	}
+	if e.Desktop && e.VNCPassword == "" {
+		e.VNCPassword = randomPassword()
+	}
 	prof, err := profiles.Get(e.Profile)
 	if err != nil {
 		return fail(Invalid, err)
 	}
-	features, err := profiles.Resolve(e.Agents)
+	features, err := profiles.Resolve(addOns(e.Agents, e.Desktop))
 	if err != nil {
 		return fail(Invalid, err)
 	}
@@ -905,6 +921,7 @@ type Row struct {
 	Memory     string    `json:"memory"`
 	Image      string    `json:"image"`
 	Mounts     []string  `json:"mounts"`
+	Desktop    bool      `json:"desktop"`
 	Created    time.Time `json:"created"`
 }
 
@@ -917,7 +934,7 @@ func List(ctx context.Context, d Deps) ([]Row, error) {
 	rows := []Row{}
 	for _, e := range envs {
 		r := Row{Name: e.Name, State: "missing", Profile: e.Profile, Agents: e.Agents, Tailscale: e.Tailscale,
-			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Created: e.Created}
+			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Desktop: e.Desktop, Created: e.Created}
 		if r.Agents == nil {
 			r.Agents = []string{}
 		}
@@ -939,4 +956,26 @@ func FindKey(ctx context.Context) (KeySource, bool) {
 		return nil, false
 	}
 	return s, true
+}
+
+// addOns is the image's add-ons: the agents, plus the desktop when chosen.
+func addOns(agents []string, desktop bool) []string {
+	ids := append([]string(nil), agents...)
+	if desktop {
+		ids = append(ids, "desktop")
+	}
+	return ids
+}
+
+// randomPassword is a VNC password: VNC uses at most 8 characters.
+func randomPassword() string {
+	const alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	for i := range b {
+		b[i] = alphabet[int(b[i])%len(alphabet)]
+	}
+	return string(b)
 }

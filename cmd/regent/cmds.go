@@ -79,6 +79,7 @@ func (a *app) createCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&shareFlag, "share", "", "logins and settings to share with other environments: items separated by commas, or none (see regent share ls)")
 	f.StringVar(&o.Profile, "profile", "linux", "environment profile")
+	f.BoolVar(&o.Desktop, "desktop", false, "add a Linux desktop (Xfce, Chromium) you open in your browser with regent desktop NAME")
 	f.IntVar(&o.CPUs, "cpus", 4, "virtual CPUs")
 	f.StringVar(&o.Memory, "memory", "8G", "memory, e.g. 8G")
 	f.StringVar(&o.DNS, "dns", "1.1.1.1", "DNS server for the guest and image builds")
@@ -176,6 +177,7 @@ func (a *app) resetCmd() *cobra.Command {
 		agents    string
 		shareFlag string
 		yes       bool
+		desktop   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "reset NAME",
@@ -193,6 +195,9 @@ func (a *app) resetCmd() *cobra.Command {
 					return &ui.Problem{What: err.Error(), Fix: "regent agents ls"}
 				}
 				o.Agents = &ids
+			}
+			if cmd.Flags().Changed("desktop") {
+				o.Desktop = &desktop
 			}
 			if cmd.Flags().Changed("share") {
 				ids, err := share.Parse(shareFlag)
@@ -238,6 +243,7 @@ func (a *app) resetCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.BoolVar(&o.Wipe, "wipe", false, "also replace the home: files, agent logins and history are lost")
+	f.BoolVar(&desktop, "desktop", false, "add the Linux desktop (--desktop=false removes it)")
 	f.StringVar(&agents, "agents", "", "change the agents: IDs separated by commas, detected or none")
 	f.StringVar(&shareFlag, "share", "", "change what it shares with other environments: items separated by commas, or none")
 	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate when it has to be issued again")

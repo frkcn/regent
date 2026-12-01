@@ -61,6 +61,13 @@ func (a *app) lsCmd() *cobra.Command {
 						ts = "pending"
 					}
 				}
+				if r.Desktop {
+					if len(r.Agents) == 0 {
+						ag = t.Dim("desktop")
+					} else {
+						ag += t.Dim(" +desktop")
+					}
+				}
 				table = append(table, []string{t.Bold(r.Name), ui.StateText(t, r.State), ip, ag, ts, fmt.Sprint(r.CPUs), r.Memory})
 			}
 			ui.Table(os.Stdout, t, []string{"NAME", "STATE", "IP", "AGENTS", "TAILNET", "CPU", "MEM"}, table)

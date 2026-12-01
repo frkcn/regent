@@ -137,6 +137,14 @@ rex.action{ name = "regent_new", title = "Regent: New Environment", run = functi
   end
   args[#args + 1] = "--agents=" .. join(agents)
 
+  -- A Linux desktop (Xfce, Chromium), opened with Regent: Open Desktop….
+  local desktop = answer(rex.ui.pick{ title = "Add a Linux desktop to " .. name .. "?", confirm = "Next", items = {
+    { id = "no", title = "No", subtitle = "Terminal only" },
+    { id = "yes", title = "Yes", subtitle = "Xfce and Chromium, opened in your browser", icon = "globe" },
+  } })
+  if not desktop then return end
+  if desktop == "yes" then args[#args + 1] = "--desktop" end
+
   -- Sharing: the items for the chosen agents, plus the GitHub login.
   local shared = c.share.default
   local askedShare = false
@@ -210,6 +218,16 @@ rex.action{ name = "regent_open", title = "Regent: Open Environment…", run = f
     if e.name == name and e.state ~= "running" then regent("start", name) end
   end
   return open_tab(ctx, name)
+end }
+
+rex.action{ name = "regent_desktop", title = "Regent: Open Desktop…", run = function(ctx)
+  local name = pick("Open desktop", "Open", function(e) return e.desktop end)
+  if not name then return end
+  for _, e in ipairs(environments()) do
+    if e.name == name and e.state ~= "running" then regent("start", name) end
+  end
+  -- The tab keeps the forward open; closing it closes the desktop.
+  return progress(ctx, name .. " desktop", { "desktop", name })
 end }
 
 rex.action{ name = "regent_start", title = "Regent: Start Environment…", run = function()

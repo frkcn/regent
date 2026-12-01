@@ -72,6 +72,20 @@ rex_loop() {
   done
 }
 
+# Desktop add-on (create --desktop): a virtual display with Xfce, served by noVNC on
+# 127.0.0.1:6080. Programs find it through DISPLAY.
+if [ -x /opt/regent/bin/regent-desktop ]; then
+  grep -q '^DISPLAY=' /etc/environment || echo 'DISPLAY=:1' >> /etc/environment
+  echo 'export DISPLAY=:1' > /etc/profile.d/regent-desktop.sh
+  desktop_loop() {
+    while :; do
+      runuser -u regent -- env HOME="$home" USER=regent REGENT_VNC_PASSWORD="${REGENT_VNC_PASSWORD:-}" /opt/regent/bin/regent-desktop || true
+      sleep 2
+    done
+  }
+  desktop_loop &
+fi
+
 rex_loop &
 # Keep PID 1's child alive as long as sshd runs; sshd is the backup path.
 while pgrep -x sshd >/dev/null; do sleep 5; done
