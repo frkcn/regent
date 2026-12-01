@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -23,18 +24,34 @@ func (a *app) rexClipboard() bool {
 	return err == nil && cfg.Rex.AppHosts != "off"
 }
 
-// rexAppAdd copies the environment's address for Rex.app's Add Remote Host.
-func (a *app) rexAppAdd(r *env.Result) {
+// rexAppAdd copies the environment's address for Rex.app's Add Remote Host, and
+// reports whether it did.
+func (a *app) rexAppAdd(r *env.Result) bool {
 	if r == nil || !a.rexClipboard() {
-		return
+		return false
 	}
 	addr, _ := rexAddress(r)
 	if copyToClipboard(addr) != nil {
-		return
+		return false
 	}
 	t := ui.Stderr
 	fmt.Fprintf(os.Stderr, "\n%s Copied %s: in Rex.app choose Add Remote Host… and paste it (⌘V)\n",
 		t.Paint(ui.Accent, t.G(ui.GArrow)), t.Bold(addr))
+	return true
+}
+
+// status reports regent's state to Rex (OSC 7501), which shows it in its activity
+// list, on the tab and as an in-app notification: state is working, done or error.
+// Only in a Rex terminal; elsewhere it does nothing.
+func status(state, msg string) {
+	if !interactive() || os.Getenv("TERM_PROGRAM") != "rex" {
+		return
+	}
+	fmt.Fprint(os.Stderr, statusSeq(state, msg))
+}
+
+func statusSeq(state, msg string) string {
+	return "\x1b]7501;state=" + state + ":app=regent:msg=" + base64.StdEncoding.EncodeToString([]byte(msg)) + "\x07"
 }
 
 // rexAppRemoved tells the user which host to remove from Rex.app.

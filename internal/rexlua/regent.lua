@@ -68,56 +68,21 @@ local function confirm(title, yes, subtitle)
   return r == "yes"
 end
 
-local function window_of(ctx)
-  local ok, d = pcall(rex.call, "session.describe_block", { session_id = ctx.session_id, block_id = ctx.block_id })
-  if ok and d and d.block then return d.block.window_id end
-end
-
--- focus gives block the focus. Rex gives focus back to where it was when the prompt
--- or palette that ran the action closes, which happens after the action ends, and
--- actions can't wait. So a small background process focuses the block again a moment
--- later, through the server's API, after that has happened.
-local REX = (os.getenv("REX_BIN_DIR") or "") .. "/rex"
+-- focus gives block the focus.
 local function focus(ctx, block)
   if not block then return end
-  local req = rex.json.encode({ session_id = ctx.session_id, block_id = block })
   pcall(rex.call, "session.focus_block", { session_id = ctx.session_id, block_id = block })
-  pcall(rex.exec, { "/bin/sh", "-c",
-    'r="$0"; [ -x "$r" ] || r=rex; (for d in 0.4 0.6; do sleep "$d"; "$r" api call session.focus_block "$1"; done) >/dev/null 2>&1 &',
-    REX, req })
 end
 
--- open_float runs regent with args in a floating terminal over the current window,
--- and keeps it open until enter so the result can be read.
-local function open_float(ctx, label, args)
-  local argv = { "/bin/sh", "-c", '"$@"; s=$?; echo; printf "Press enter to close"; read _; exit $s', "regent", REGENT }
-  for _, a in ipairs(args) do argv[#argv + 1] = a end
-  -- Through the login shell (not shell = "none"), so the PATH is the one your
-  -- terminals have and regent finds your agents and tools.
-  local window = window_of(ctx)
-  local r = rex.call("session.new_layer", {
-    session_id = ctx.session_id,
-    window_id = window,
-    bounds = { 0.08, 0.06, 0.84, 0.88 },
-    focus = true,
-    layout = { block = { flavor = SHELL, label = label, options = { command = argv, interactive = true } } },
-  })
-  focus(ctx, r and r.block_ids and r.block_ids[1])
-  return r
-end
-
-local float = open_float
-
--- progress runs regent with args in a floating pane that only shows its output: it
--- needs no keyboard and stays open after regent ends, until you close it.
+-- progress runs regent with args in a new tab that only shows its output: it needs no
+-- keyboard and stays open after regent ends, until you close it. (A floating pane
+-- opened from an action loses the focus when Rex closes the prompt or palette.)
 local function progress(ctx, label, args)
   local argv = { REGENT }
   for _, a in ipairs(args) do argv[#argv + 1] = a end
-  local r = rex.call("session.new_layer", {
+  local r = rex.call("session.new_window", {
     session_id = ctx.session_id,
-    window_id = window_of(ctx),
-    bounds = { 0.08, 0.06, 0.84, 0.88 },
-    focus = true,
+    window_label = label,
     layout = { block = { flavor = SHELL, label = label, options = {
       command = argv, interactive = true, exit = { on_completion = false },
     } } },
@@ -268,5 +233,11 @@ rex.action{ name = "regent_rm", title = "Regent: Remove Environment…", run = f
 end }
 
 rex.action{ name = "regent_dashboard", title = "Regent: Dashboard", run = function(ctx)
-  return float(ctx, "regent", {})
+  local r = rex.call("session.new_window", {
+    session_id = ctx.session_id,
+    window_label = "regent",
+    layout = { block = { flavor = SHELL, label = "regent", options = { command = { REGENT }, interactive = true } } },
+  })
+  focus(ctx, r and r.block_ids and r.block_ids[1])
+  return r
 end }

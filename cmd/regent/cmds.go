@@ -55,15 +55,21 @@ func (a *app) createCmd() *cobra.Command {
 				fmt.Fprintln(os.Stderr)
 			}
 			began := time.Now()
+			status("working", "Creating "+o.Name)
 			p, rep := a.progress()
 			res, err := env.Create(cmd.Context(), a.deps(), o, rep)
 			p.Stop()
 			if err != nil {
+				status("error", "Creating "+o.Name+" failed: "+failure(err))
 				return err
 			}
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
-			a.rexAppAdd(res)
+			if a.rexAppAdd(res) {
+				status("done", o.Name+" is ready · address copied: in Rex.app, Add Remote Host… and paste (⌘V)")
+			} else {
+				status("done", o.Name+" is ready · rex -S "+o.Name+" or regent ssh "+o.Name)
+			}
 			return nil
 		},
 	}
@@ -211,12 +217,15 @@ func (a *app) resetCmd() *cobra.Command {
 				}
 			}
 			began := time.Now()
+			status("working", "Resetting "+name)
 			p, rep := a.progress()
 			res, err := env.Reset(cmd.Context(), a.deps(), name, o, rep)
 			p.Stop()
 			if err != nil {
+				status("error", "Resetting "+name+" failed: "+failure(err))
 				return err
 			}
+			status("done", name+" is reset: rebuilt from a fresh image")
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
 			return nil
@@ -301,10 +310,12 @@ func (a *app) rmCmd() *cobra.Command {
 					return err
 				}
 			}
+			status("working", "Removing "+name)
 			p, rep := a.progress()
 			out, err := env.Remove(cmd.Context(), a.deps(), name, keepHome, rep)
 			p.Stop()
 			if err != nil {
+				status("error", "Removing "+name+" failed: "+failure(err))
 				return err
 			}
 			if out.Env.Tailscale && !out.DeviceDeleted {
@@ -318,6 +329,7 @@ func (a *app) rmCmd() *cobra.Command {
 				ui.Callout(ui.Warning, msg, fix)
 			}
 			a.rexAppRemoved(out.Env)
+			status("done", name+" removed · if you added it in Rex.app, remove the host there")
 			return nil
 		},
 	}
@@ -492,4 +504,17 @@ func expandHome(p string) string {
 		return filepath.Join(home, strings.TrimPrefix(p, "~"))
 	}
 	return p
+}
+
+// failure is the one-line reason an error gives the user, as regent prints it.
+func failure(err error) string {
+	if p, ok := explain(err).(*ui.Problem); ok && p.What != "" {
+		return p.What
+	}
+	return firstLine(err.Error())
+}
+
+func firstLine(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	return s
 }
