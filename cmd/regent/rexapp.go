@@ -74,12 +74,12 @@ func copyToClipboard(s string) error {
 }
 
 // notice shows the outcome in the Rex app as a prompt (the regent_notice action from
-// regent rex install), when regent runs in a Rex terminal and the actions are
-// installed. open, if set, is an environment the prompt offers to open. It doesn't
+// regent rex install), when Rex's command center started regent (REGENT_NOTICE=1, set
+// by those actions; typed in a pane, the pane shows the result) in a Rex terminal. open, if set, is an environment the prompt offers to open. It doesn't
 // wait for the answer.
 func notice(title, detail, open string) {
 	block := os.Getenv("REX_BLOCK")
-	if os.Getenv("TERM_PROGRAM") != "rex" || block == "" || !rexlua.Installed() {
+	if os.Getenv("REGENT_NOTICE") != "1" || os.Getenv("TERM_PROGRAM") != "rex" || block == "" || !rexlua.Installed() {
 		return
 	}
 	rex := filepath.Join(os.Getenv("REX_BIN_DIR"), "rex")

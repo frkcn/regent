@@ -77,7 +77,9 @@ end
 -- progress runs regent with args in a new tab that only shows its output: it needs no
 -- keyboard and stays open after regent ends, until you close it.
 local function progress(ctx, label, args)
-  local argv = { REGENT }
+  -- REGENT_NOTICE: regent shows its result in a Rex prompt only when the command center
+  -- started it; typed in a pane, the pane shows it.
+  local argv = { "/usr/bin/env", "REGENT_NOTICE=1", REGENT }
   for _, a in ipairs(args) do argv[#argv + 1] = a end
   local r = rex.call("session.new_window", {
     session_id = ctx.session_id,
@@ -240,14 +242,14 @@ rex.action{ name = "regent_dashboard", title = "Regent: Dashboard", run = functi
   local r = rex.call("session.new_window", {
     session_id = ctx.session_id,
     window_label = "regent",
-    layout = { block = { flavor = SHELL, label = "regent", options = { command = { REGENT }, interactive = true } } },
+    layout = { block = { flavor = SHELL, label = "regent", options = { command = { "/usr/bin/env", "REGENT_NOTICE=1", REGENT }, interactive = true } } },
   })
   focus(ctx, r and r.block_ids and r.block_ids[1])
   return r
 end }
 
--- regent_notice is what regent shows in the Rex app when create, reset or rm ends in a
--- Rex terminal (regent runs it with rex do): a prompt with the outcome, and for a new
+-- regent_notice is what regent shows in the Rex app when create, reset or rm that the
+-- command center started ends (regent runs it with rex do): a prompt with the outcome, and for a new
 -- environment an offer to open it.
 rex.action{ name = "regent_notice", title = "Regent: Show the Last Result", run = function(ctx, a)
   a = a or {}
