@@ -38,7 +38,7 @@ go build -o bin/regent ./cmd/regent
 ./bin/regent tailnet setup                 # connect to your tailnet (create runs this when needed)
 ./bin/regent rex install                   # regent's commands in Rex's command palette (New, Open, Reset, Remove…)
 ./bin/regent create web --desktop          # with a Linux desktop (Xfce, Chromium); DISPLAY=:1 for agents and Playwright
-./bin/regent desktop web                   # open that desktop in your browser, through Rex (noVNC)
+./bin/regent desktop web                   # open that desktop in your browser, through Rex (Screen Relay)
 ./bin/regent ls
 ./bin/regent ssh dev                       # or: rex -S dev ls, or add the tailnet URL in Rex.app
 ./bin/regent stop dev && ./bin/regent start dev

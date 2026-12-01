@@ -1,41 +1,57 @@
 #!/bin/bash
-# A Linux desktop: Xfce on a virtual display (Xvfb :1), Chromium, tools agents use to see
-# and drive it (scrot screenshots, xdotool input, wmctrl windows, xclip), and a VNC server that
-# only listens inside the environment, served to browsers by noVNC on 127.0.0.1:6080.
-# regent desktop NAME forwards that port through Rex. Runs as regent (sudo for apt).
+# A Linux desktop: Xfce on a virtual display (Xvfb :1), Chromium, and Screen Relay
+# (screen-relay.dev), which streams it as H.264 to a browser from 127.0.0.1:8080 and gives
+# agents screenshot/click/type commands. regent desktop NAME forwards that port through Rex.
+# Also scrot, xdotool, wmctrl and xclip. Runs as regent (sudo for apt).
 set -euo pipefail
 sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  xvfb x11vnc novnc websockify xauth x11-xserver-utils dbus-x11 at-spi2-core \
+  xvfb xauth x11-xserver-utils x11-utils dbus-x11 at-spi2-core \
   xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-terminal xfce4-settings thunar \
   adwaita-icon-theme fonts-dejavu-core fonts-noto-core fonts-noto-cjk chromium \
   xdotool scrot wmctrl xclip
+sudo rm -rf /var/lib/apt/lists/*
+
+# Screen Relay: the CLI from npm, and its engine built here (it installs its build
+# packages with apt) into /opt/regent/screen-relay. The engine normally lives in the home,
+# which is a separate volume at run time: regent-desktop links it there.
+npm install -g screen-relay >/dev/null 2>&1
+mise reshim
+HOME=/opt/regent/screen-relay/build screen-relay install --backend x11 --desktop none --yes
+mkdir -p /opt/regent/screen-relay
+mv /opt/regent/screen-relay/build/.local/share/screen-relay/engine /opt/regent/screen-relay/engine
+rm -rf /opt/regent/screen-relay/build
 sudo rm -rf /var/lib/apt/lists/*
 
 cat > /opt/regent/bin/regent-desktop <<'EOF'
 #!/bin/sh
 # Started by the entrypoint (as regent) and restarted if it exits.
 export DISPLAY=:1
-mkdir -p "$HOME/.vnc"
+. /etc/profile.d/regent.sh 2>/dev/null
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 Xvfb :1 -screen 0 1920x1080x24 -nolisten tcp &
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/.X11-unix/X1 ] && break; sleep 0.3; done
 dbus-launch --exit-with-session startxfce4 >/dev/null 2>&1 &
-if [ -n "${REGENT_VNC_PASSWORD:-}" ]; then
-  x11vnc -storepasswd "$REGENT_VNC_PASSWORD" "$HOME/.vnc/passwd" >/dev/null 2>&1
-  auth="-rfbauth $HOME/.vnc/passwd"
-else
-  auth="-nopw"
-fi
-# shellcheck disable=SC2086
-x11vnc -display :1 -localhost -rfbport 5900 -forever -shared -quiet -noxdamage $auth >/dev/null 2>&1 &
-websockify --web /usr/share/novnc 127.0.0.1:6080 127.0.0.1:5900 >/dev/null 2>&1 &
+
+# Screen Relay on the environment's loopback (no token needed there; regent desktop
+# reaches it through Rex). The engine built into the image, linked into the home.
+mkdir -p "$HOME/.local/share/screen-relay"
+link="$HOME/.local/share/screen-relay/engine"
+if [ -e "$link" ] && [ ! -L "$link" ]; then mv "$link" "$link.local-$(date +%s)"; fi
+ln -sfn /opt/regent/screen-relay/engine "$link"
+(
+  while :; do
+    screen-relay down >/dev/null 2>&1
+    screen-relay up --backend x11 --display :1 --bind 127.0.0.1 --port 8080 >/dev/null 2>&1
+    sleep 2
+  done
+) &
 
 # The shared browser: what agents drive (through regent-browser-mcp) is what you see.
 # Debugging only on the environment's localhost; started again if it's closed.
 (
   while :; do
-    chromium --no-first-run --no-default-browser-check --start-maximized \
+    chromium --no-first-run --no-default-browser-check --start-maximized --hide-crash-restore-bubble \
       --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
       --user-data-dir="$HOME/.config/regent-browser" about:blank >/dev/null 2>&1
     sleep 2
@@ -44,7 +60,6 @@ websockify --web /usr/share/novnc 127.0.0.1:6080 127.0.0.1:5900 >/dev/null 2>&1 
 
 # Tell Claude Code about it (once; its user settings may be shared with other environments).
 (
-  . /etc/profile.d/regent.sh 2>/dev/null
   . /etc/profile.d/regent-share.sh 2>/dev/null
   if command -v claude >/dev/null 2>&1 && ! claude mcp get browser >/dev/null 2>&1; then
     claude mcp add --scope user browser -- /opt/regent/bin/regent-browser-mcp >/dev/null 2>&1

@@ -109,14 +109,14 @@ rex_loop() {
   done
 }
 
-# Desktop add-on (create --desktop): a virtual display with Xfce, served by noVNC on
-# 127.0.0.1:6080. Programs find it through DISPLAY.
+# Desktop add-on (create --desktop): a virtual display with Xfce, streamed by Screen Relay
+# on 127.0.0.1:8080. Programs find it through DISPLAY.
 if [ -x /opt/regent/bin/regent-desktop ]; then
   grep -q '^DISPLAY=' /etc/environment || echo 'DISPLAY=:1' >> /etc/environment
   echo 'export DISPLAY=:1' > /etc/profile.d/regent-desktop.sh
   desktop_loop() {
     while :; do
-      runuser -u regent -- env HOME="$home" USER=regent REGENT_VNC_PASSWORD="${REGENT_VNC_PASSWORD:-}" /opt/regent/bin/regent-desktop || true
+      runuser -u regent -- env HOME="$home" USER=regent /opt/regent/bin/regent-desktop || true
       sleep 2
     done
   }

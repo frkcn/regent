@@ -232,9 +232,6 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		e.Desktop = true  // macOS has a screen: regent desktop opens it in Screen Sharing
 		e.VNCPassword = randomPassword()
 	}
-	if e.Desktop {
-		e.VNCPassword = randomPassword()
-	}
 	if e.Agents == nil {
 		e.Agents = []string{}
 	}
@@ -318,7 +315,7 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 	for k, v := range shareEnv {
 		runEnv[k] = v
 	}
-	if e.Desktop {
+	if e.Backend == "tart" && e.VNCPassword != "" { // macOS Screen Sharing
 		runEnv["REGENT_VNC_PASSWORD"] = e.VNCPassword
 	}
 	if e.NodeID != "" {
@@ -417,7 +414,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	if o.Secrets != nil {
 		e.Secrets = *o.Secrets
 	}
-	if e.Desktop && e.VNCPassword == "" {
+	if e.Backend == "tart" && e.VNCPassword == "" {
 		e.VNCPassword = randomPassword()
 	}
 	prof, err := profiles.Get(e.Profile)

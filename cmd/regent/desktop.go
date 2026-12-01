@@ -12,17 +12,17 @@ import (
 	"github.com/frkcn/regent/internal/ui"
 )
 
-// desktopPort is where the desktop add-on serves noVNC inside the environment.
-const desktopPort = 6080
+// desktopPort is where the desktop add-on serves Screen Relay inside the environment.
+const desktopPort = 8080
 
 func (a *app) desktopCmd() *cobra.Command {
 	var urlOnly bool
 	cmd := &cobra.Command{
 		Use:   "desktop NAME",
 		Short: "Open an environment's desktop (Linux: in your browser; macOS: in Screen Sharing), through Rex, until Ctrl-C",
-		Long: "Open the desktop of an environment created with --desktop: regent forwards its noVNC\n" +
-			"port through Rex (over the tailnet or ssh, never exposed elsewhere) to a free port on\n" +
-			"this Mac and opens it in your browser, signed in with the environment's VNC password.",
+		Long: "Open an environment's desktop. Linux (created with --desktop): Screen Relay's viewer in\n" +
+			"your browser, forwarded through Rex (over the tailnet or ssh, never exposed elsewhere).\n" +
+			"macOS: its Screen Sharing, in the Screen Sharing app.",
 		Example: "  regent create web --desktop\n  regent desktop web",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -34,8 +34,7 @@ func (a *app) desktopCmd() *cobra.Command {
 			if !e.Desktop {
 				return &ui.Problem{What: name + " has no desktop", Fix: "regent reset " + name + " --desktop"}
 			}
-			q := url.Values{"autoconnect": {"1"}, "resize": {"remote"}, "reconnect": {"1"}, "password": {e.VNCPassword}}
-			target := fmt.Sprintf("http://localhost:%d/vnc.html?%s", desktopPort, q.Encode())
+			target := fmt.Sprintf("http://localhost:%d/", desktopPort) // Screen Relay's viewer
 			if e.Backend == "tart" {
 				// macOS: its own Screen Sharing, opened in the Screen Sharing app.
 				target = "vnc://:" + url.PathEscape(e.VNCPassword) + "@localhost:5900"
