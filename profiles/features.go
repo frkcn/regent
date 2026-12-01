@@ -27,7 +27,7 @@ var Features = []Feature{
 	{ID: "antigravity", Name: "Antigravity CLI", Aliases: []string{"agy", "gemini", "gemini-cli"}, Bins: []string{"agy"}, Version: "agy --version"},
 	{ID: "node", Name: "Node.js (LTS, via mise)", Hidden: true, Version: "node --version"},
 	// desktop is chosen with create --desktop, not as an agent.
-	{ID: "desktop", Name: "Linux desktop (Xfce, Chromium, noVNC)", Hidden: true},
+	{ID: "desktop", Name: "Linux desktop (Xfce, Chromium, noVNC)", Hidden: true, Needs: []string{"node"}},
 }
 
 // Agents are the features offered to users (everything not hidden).
