@@ -35,6 +35,11 @@ func (a *app) createCmd() *cobra.Command {
 		Example: "  regent create dev\n  regent create api --agents claude,codex --mount ~/code/api:ro",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.Profile == "" || o.Profile == "linux" {
+				if err := ensureLinux(cmd.Context()); err != nil {
+					return err
+				}
+			}
 			o.Name = args[0]
 			if noTailscale {
 				network = netSSH
@@ -98,6 +103,9 @@ func (a *app) startCmd() *cobra.Command {
 		Short: "Start a stopped environment and refresh its ssh and Rex host entries",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := ensureLinux(cmd.Context()); err != nil {
+				return err
+			}
 			if !a.quiet {
 				if e, err := store.Load(args[0]); err == nil {
 					ui.Header("start "+e.Name, fmt.Sprintf("%s · %d CPU · %s", e.Profile, e.CPUs, e.Memory))
@@ -188,6 +196,9 @@ func (a *app) resetCmd() *cobra.Command {
 		Example: "  regent reset dev\n  regent reset dev --agents claude,pi\n  regent reset dev --wipe",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := ensureLinux(cmd.Context()); err != nil {
+				return err
+			}
 			name := args[0]
 			if cmd.Flags().Changed("agents") {
 				ids, err := profiles.ParseList(agents)
