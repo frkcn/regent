@@ -88,7 +88,7 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, net
 	}
 
 	// The git identity every environment uses: asked once.
-	q.git = interactive() && !share.GitSet()
+	q.git = interactive() && !share.GitSet() && cfg.Create.Git != "off"
 
 	// Shared logins and settings.
 	switch {
@@ -121,6 +121,8 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, net
 	a.choiceLine("shared", shareNames(c.share), shareNote)
 	if name, email, ok := share.GitIdentity(); ok {
 		a.choiceLine("git", name+" <"+email+">", "")
+	} else if cfg.Create.Git == "off" {
+		a.choiceLine("git", "yours to set in each environment", "")
 	}
 	return c, nil
 }
@@ -209,6 +211,8 @@ func (a *app) configCmd() *cobra.Command {
 			git := t.Dim("not set: regent create asks")
 			if n, e, ok := share.GitIdentity(); ok {
 				git = n + " <" + e + ">"
+			} else if cfg.Create.Git == "off" {
+				git = "off  " + t.Dim("(each environment sets its own)")
 			}
 			shared := unset
 			if cfg.Create.Share != nil {
@@ -232,7 +236,7 @@ func (a *app) configCmd() *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "set network|agents|share|git|rex-app VALUE",
-		Short: "Set a default: network tailnet|ssh, agents ID,ID|detected|none, share ITEM,ITEM|none, git 'Name <email>', rex-app copy|off",
+		Short: "Set a default: network tailnet|ssh, agents ID,ID|detected|none, share ITEM,ITEM|none, git 'Name <email>'|off, rex-app copy|off",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := store.LoadConfig()
@@ -258,12 +262,29 @@ func (a *app) configCmd() *cobra.Command {
 				}
 				cfg.Create.Share = &ids
 			case "git":
+				if args[1] == "off" {
+					if err := share.ForgetGitIdentity(); err != nil {
+						return err
+					}
+					cfg.Create.Git = "off"
+					if err := cfg.Save(); err != nil {
+						return err
+					}
+					fmt.Printf("%s git off: new environments get no identity from regent %s\n", ui.Stdout.Paint(ui.Success, ui.Stdout.G(ui.GDone)), ui.Stdout.Dim("(regent reset NAME for existing ones)"))
+					return nil
+				}
 				name, email, ok := parseIdentity(args[1])
 				if !ok {
 					return &ui.Problem{What: fmt.Sprintf("Not a git identity: %q", args[1]), Fix: "regent config set git 'Ada Lovelace <ada@example.com>'"}
 				}
 				if err := share.WriteGitIdentity(name, email); err != nil {
 					return err
+				}
+				if cfg.Create.Git != "" {
+					cfg.Create.Git = ""
+					if err := cfg.Save(); err != nil {
+						return err
+					}
 				}
 				fmt.Printf("%s git identity: %s <%s>\n", ui.Stdout.Paint(ui.Success, ui.Stdout.G(ui.GDone)), name, email)
 				return nil
@@ -302,6 +323,7 @@ func (a *app) configCmd() *cobra.Command {
 				if err := share.ForgetGitIdentity(); err != nil {
 					return err
 				}
+				cfg.Create.Git = ""
 			default:
 				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network or agents"}
 			}

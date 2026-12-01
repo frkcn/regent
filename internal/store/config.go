@@ -46,6 +46,9 @@ type Create struct {
 	// Share lists the items (logins and settings) new environments share; nil means
 	// "not chosen yet" (regent asks).
 	Share *[]string `toml:"share,omitempty"`
+	// Git "off" means regent leaves git to each environment: no shared identity, and
+	// regent create doesn't ask for one.
+	Git string `toml:"git,omitempty"`
 }
 
 // ConfigPath is the config file location.

@@ -408,7 +408,7 @@ func (a *app) printResult(r *env.Result, took time.Duration) {
 			fmt.Printf("  %s  %s %s\n", t.Dim("Log in "), strings.Join(todo, " · "), t.Dim("(once, inside; every environment sharing it picks it up)"))
 		}
 	}
-	if !share.GitSet() {
+	if cfg, _ := store.LoadConfig(); !share.GitSet() && (cfg == nil || cfg.Create.Git != "off") {
 		fmt.Printf("  %s  %s %s\n", t.Dim("git    "), "identity not set:", t.Paint(ui.Accent, "regent config set git 'Name <email>'"))
 	}
 	if len(r.Versions) > 0 {

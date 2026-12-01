@@ -31,6 +31,9 @@ func (q *createQuestions) any() bool { return q.net || q.setup || q.agents || q.
 // otherEmail is the email choice that asks for an address to type.
 const otherEmail = "\x00other"
 
+// noGit is the email choice that leaves git to each environment.
+const noGit = "\x00none"
+
 // tab is one page of the question screen: related questions, one under the other.
 type tab struct {
 	name   string
@@ -117,16 +120,17 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 		for _, ch := range choices {
 			opts = append(opts, huh.NewOption(ch.Email+"  ("+ch.Source+")", ch.Email))
 		}
-		opts = append(opts, huh.NewOption("Another address…", otherEmail))
+		opts = append(opts,
+			huh.NewOption("Another address…", otherEmail),
+			huh.NewOption("None: I'll set git up in each environment myself", noGit))
 		gitEmail = otherEmail
 		if len(choices) > 0 {
 			gitEmail = choices[0].Email
 		}
+		gitWanted := func() bool { return gitEmail != noGit }
 		sharing = append(sharing,
-			huh.NewInput().Title("git name, for every environment").
-				Description("Change it later: regent config set git").
-				Value(&gitName).Validate(nonEmpty),
-			huh.NewSelect[string]().Title("git email").Options(opts...).Value(&gitEmail),
+			huh.NewSelect[string]().Title("git identity for every environment  (later: regent config set git)").
+				Options(opts...).Value(&gitEmail),
 			showWhen(huh.NewInput().Title("Email").Placeholder("you@example.com").Value(&gitOther).
 				Validate(func(s string) error {
 					if gitEmail == otherEmail && !strings.Contains(s, "@") {
@@ -134,6 +138,13 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 					}
 					return nil
 				}), func() bool { return gitEmail == otherEmail }),
+			showWhen(huh.NewInput().Title("Name").Value(&gitName).
+				Validate(func(s string) error {
+					if gitWanted() {
+						return nonEmpty(s)
+					}
+					return nil
+				}), gitWanted),
 		)
 	}
 	if len(sharing) > 0 {
@@ -171,13 +182,19 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 		return cancelled(err)
 	}
 
-	if q.git {
-		if err := share.WriteGitIdentity(strings.TrimSpace(gitName), email()); err != nil {
-			return err
-		}
-	}
 	c.remember = remember && (q.net || q.agents)
 	changed := false
+	if q.git {
+		if gitEmail == noGit {
+			cfg.Create.Git = "off"
+		} else {
+			if err := share.WriteGitIdentity(strings.TrimSpace(gitName), email()); err != nil {
+				return err
+			}
+			cfg.Create.Git = ""
+		}
+		changed = true
+	}
 	if c.remember {
 		if q.net {
 			cfg.Create.Network = c.network
@@ -231,7 +248,7 @@ func tabBar(tabs []tab, active int) string {
 			parts = append(parts, t.Dim("  "+tb.name))
 		}
 	}
-	return strings.Join(parts, "   ") + "   " + t.Dim(fmt.Sprintf("%d/%d", active+1, len(tabs))) + "\n"
+	return strings.Join(parts, "   ") + "   " + t.Dim(fmt.Sprintf("%d/%d", active+1, len(tabs)))
 }
 
 // reviewText sums up the answers on the Review tab.
@@ -248,7 +265,11 @@ func reviewText(c *createChoices, q *createQuestions, in *setupInput, gitName, g
 	}
 	line("agents", profiles.Names(c.agents))
 	if q.git {
-		line("git", strings.TrimSpace(gitName)+" <"+strings.TrimSpace(gitEmail)+">")
+		if gitEmail == noGit {
+			line("git", "not set by regent: each environment sets its own")
+		} else {
+			line("git", strings.TrimSpace(gitName)+" <"+strings.TrimSpace(gitEmail)+">")
+		}
 	}
 	if q.share {
 		line("shared", shareNames(relevant(c.share, c.agents)))
