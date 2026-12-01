@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,7 +12,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/frkcn/regent/internal/rexlua"
+	"github.com/frkcn/regent/internal/share"
+	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/ui"
+	"github.com/frkcn/regent/profiles"
 )
 
 func (a *app) rexCmd() *cobra.Command {
@@ -92,6 +96,82 @@ func (a *app) rexCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(install, uninstall)
+	cmd.AddCommand(install, uninstall, a.rexChoicesCmd())
 	return cmd
+}
+
+// rexChoices is what Rex's New Environment action needs to ask create's open questions
+// in Rex's own prompts.
+type rexChoices struct {
+	Network struct {
+		Default   string `json:"default"`
+		Connected bool   `json:"connected"`
+	} `json:"network"`
+	Agents struct {
+		Default *[]string   `json:"default"`
+		All     []rexOption `json:"all"`
+	} `json:"agents"`
+	Share struct {
+		Default *[]string   `json:"default"`
+		Items   []rexOption `json:"items"`
+	} `json:"share"`
+	Git struct {
+		Ask    bool        `json:"ask"`
+		Name   string      `json:"name"`
+		Emails []rexOption `json:"emails"`
+	} `json:"git"`
+}
+
+type rexOption struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Note     string `json:"note,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+	Selected bool   `json:"selected,omitempty"`
+}
+
+func (a *app) rexChoicesCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "choices",
+		Short:  "Print, as JSON, what Rex's New Environment action asks about",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			cfg, err := store.LoadConfig()
+			if err != nil {
+				return err
+			}
+			var c rexChoices
+			c.Network.Default = cfg.Create.Network
+			c.Network.Connected = a.tailnetConfigured(ctx)
+			c.Agents.Default = cfg.Create.Agents
+			for _, f := range profiles.Agents() {
+				o := rexOption{ID: f.ID, Name: f.Name, Selected: profiles.IsDetected(f)}
+				if o.Selected {
+					o.Note = "on this Mac"
+				}
+				c.Agents.All = append(c.Agents.All, o)
+			}
+			c.Share.Default = cfg.Create.Share
+			for _, it := range share.Items {
+				o := rexOption{ID: it.ID, Name: it.Name, Agent: it.Agent, Selected: true}
+				if in, known := it.IsLoggedIn(); known && in {
+					o.Note = "logged in"
+				}
+				c.Share.Items = append(c.Share.Items, o)
+			}
+			if !share.GitSet() && cfg.Create.Git != "off" {
+				c.Git.Ask = true
+				name, emails := share.EmailChoices(ctx)
+				c.Git.Name = name
+				for _, e := range emails {
+					c.Git.Emails = append(c.Git.Emails, rexOption{ID: e.Email, Name: e.Email, Note: e.Source})
+				}
+			}
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(c)
+		},
+	}
 }
