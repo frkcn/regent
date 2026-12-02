@@ -12,6 +12,9 @@ The installed binary is the authority: `regent --help` and `regent COMMAND --hel
 - Never run `regent dashboard`: it's a full-screen TUI for people. Never run a command that
   asks a question: pass every choice as a flag (below). Without a terminal regent
   doesn't ask; a missing choice fails with the flag to add.
+- regent must run outside any command sandbox: it starts VMs (Apple container, Tart),
+  writes its state and ssh config, and connects to the VM network. If your shell commands
+  run sandboxed (Codex does by default), ask to run regent, ssh and scp without it.
 - Read state from `regent ls --json`; don't guess names, states or addresses.
 - Delete what you create when the task is done (`regent rm NAME --yes`), unless the user
   wants to keep it. Never delete an environment you didn't create unless asked.
