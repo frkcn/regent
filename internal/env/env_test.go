@@ -118,6 +118,7 @@ type fakeSSH struct {
 	mu      sync.Mutex
 	ips     map[string]string
 	removed []string
+	forgot  []string
 	notUp   bool
 }
 
@@ -132,6 +133,11 @@ func (f *fakeSSH) Write(e *store.Env, ip string) error {
 	return nil
 }
 func (f *fakeSSH) Remove(name string) error { f.removed = append(f.removed, name); return nil }
+func (f *fakeSSH) ForgetHostKey(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forgot = append(f.forgot, name)
+}
 func (f *fakeSSH) Keygen(context.Context, string) (string, error) {
 	return "ssh-ed25519 AAAA test", nil
 }
@@ -531,6 +537,9 @@ func TestHomeSurvivesResetAndWipe(t *testing.T) {
 	}
 	if !r.vm.Volumes["regent-dev-home"] {
 		t.Error("reset deleted the home")
+	}
+	if !reflect.DeepEqual(r.ssh.forgot, []string{"dev"}) {
+		t.Errorf("reset didn't forget the old machine's host key: %v", r.ssh.forgot)
 	}
 	if e, _ := store.Load("dev"); !reflect.DeepEqual(e.Agents, agents) || e.TailnetName == "" {
 		t.Errorf("after reset: agents %v, tailnet %q", e.Agents, e.TailnetName)

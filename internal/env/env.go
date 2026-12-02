@@ -41,6 +41,8 @@ type SSH interface {
 	Remove(name string) error
 	Keygen(ctx context.Context, name string) (string, error)
 	WaitReady(ctx context.Context, alias string, timeout time.Duration) error
+	// ForgetHostKey drops the guest's known host key: a new machine has new keys.
+	ForgetHostKey(name string)
 }
 
 // KeySource is where the tailnet auth key comes from.
@@ -461,6 +463,10 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 		}
 	}
 	st.Done("")
+	// The new machine has new host keys. Forget the old one, or every ssh check fails
+	// verification, and the guest's sshd then penalizes the Mac's address
+	// (PerSourcePenalties) and resets every connection from it for a while.
+	d.SSH.ForgetHostKey(name)
 	if o.Wipe {
 		if e.Tailscale && d.Devices != nil {
 			ds := ph.Step("Delete tailnet device")
