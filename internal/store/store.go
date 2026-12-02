@@ -48,11 +48,19 @@ type Env struct {
 
 var nameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$`)
 
+// reserved are folders of regent's own in StateRoot, next to the environments' (Dir):
+// an environment by one of these names would share it, and rm would delete it. New
+// folders start with "_", which names can't.
+var reserved = map[string]bool{"egress": true, "tart": true}
+
 // ValidName reports whether name can be used for an environment (it becomes a container
 // name, an ssh host alias, a Rex host label and part of a tailnet device name).
 func ValidName(name string) error {
 	if !nameRE.MatchString(name) {
 		return fmt.Errorf("invalid name %q: use 2-32 lowercase letters, digits and dashes, starting with a letter", name)
+	}
+	if reserved[name] {
+		return fmt.Errorf("%q is reserved: regent keeps its own files under that name; choose another", name)
 	}
 	return nil
 }
