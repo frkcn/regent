@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -57,13 +58,23 @@ func TestDeletedEnvironmentLeavesAtOnce(t *testing.T) {
 func TestStopShowsAtOnce(t *testing.T) {
 	m := newDash(env.Row{Name: "a", State: "running"})
 	m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
-	if m.busy["a"] != "stopping" || !strings.Contains(m.View(), "◴ stopping…") {
+	if m.busy["a"] != "stopping" || !strings.Contains(m.View(), "● stopping…") {
 		t.Fatalf("busy = %q:\n%s", m.busy["a"], m.View())
 	}
-	m = send(m, spinMsg{})
-	if !strings.Contains(m.View(), "◷ stopping…") {
-		t.Error("the spinner doesn't turn")
+	// It animates with color only: frames differ, the text and where it is don't.
+	m.t = ui.Theme{Color: true, TrueColor: true}
+	f0 := m.View()
+	for i := 0; i < 5; i++ {
+		m = send(m, spinMsg{})
 	}
+	f5 := m.View()
+	if f0 == f5 {
+		t.Error("no animation")
+	}
+	if plain(f0) != plain(f5) {
+		t.Errorf("the text moved between frames:\n%s\n---\n%s", plain(f0), plain(f5))
+	}
+	m.t = ui.Stdout
 	// Keys that act on it wait.
 	m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
 	if m.mode != modeBrowse || !strings.Contains(m.status, "is stopping") {
@@ -297,3 +308,7 @@ func TestColumnsDontMoveWhenBusy(t *testing.T) {
 		t.Errorf("AGENTS moved from %d to %d when a row got busy", before, after)
 	}
 }
+
+var ansiRE = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+func plain(s string) string { return ansiRE.ReplaceAllString(s, "") }

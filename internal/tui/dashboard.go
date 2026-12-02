@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -136,7 +137,7 @@ func (m dashModel) load() tea.Cmd {
 type spinMsg struct{}
 
 func spinTick() tea.Cmd {
-	return tea.Tick(150*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
+	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
 }
 
 // spin starts the spinner's tick if something is busy and it isn't running yet.
@@ -148,17 +149,28 @@ func (m *dashModel) spin() tea.Cmd {
 	return spinTick()
 }
 
-// spinFrames: a circle the size of ○ whose marked quarter turns clockwise, like a loading
-// circle. (Half-filled circles seem to grow and shrink as the filled half moves, and ◌ is
-// smaller and lower than ● in most fonts.)
-var spinFrames = []string{"◴", "◷", "◶", "◵"}
-
-// spinner is the current frame.
-func (m dashModel) spinner() string {
-	if m.t.ASCII {
-		return m.t.Spinner(m.frame)
+// busyText draws a busy state ("stopping", "deleting", "opening") in color r without moving
+// a thing: the dot is ● (as running) and breathes, fading between bright and dim, and a
+// soft highlight sweeps across the word. Only colors change from frame to frame.
+func (m dashModel) busyText(r ui.Role, what string) string {
+	t := m.t
+	label := what + "…"
+	if !t.TrueColor {
+		return t.Paint(r, "● "+label)
 	}
-	return spinFrames[m.frame%len(spinFrames)]
+	// The dot: a breath every 1.6 s (20 frames), from full color to well dimmed.
+	breath := (1 - math.Cos(2*math.Pi*float64(m.frame%20)/20)) / 2 // 0 → 1 → 0
+	dot := t.Tint(r, -0.65*breath, "●")
+	// The word: a highlight about two letters wide moves left to right, then rests.
+	runes := []rune(label)
+	cycle := len(runes) + 8
+	pos := float64(m.frame%cycle) - 2
+	var b strings.Builder
+	for i, ch := range runes {
+		d := float64(i) - pos
+		b.WriteString(t.Tint(r, 0.55*math.Exp(-d*d/2.5), string(ch)))
+	}
+	return dot + " " + b.String()
 }
 
 // busyColor: deleting is red, starting and stopping yellow.
@@ -905,7 +917,7 @@ func (m dashModel) table(w int) []string {
 		names[i] = r.Name
 		switch {
 		case m.busy[r.Name] != "":
-			states[i] = m.spinner() + " " + m.busy[r.Name] + "…"
+			states[i] = "● " + m.busy[r.Name] + "…"
 		case r.State == "running":
 			states[i] = "● running"
 		case r.State == "missing":
@@ -934,7 +946,7 @@ func (m dashModel) table(w int) []string {
 		r := m.rows[i]
 		switch {
 		case m.busy[r.Name] != "":
-			return t.Paint(busyColor(m.busy[r.Name]), s)
+			return m.busyText(busyColor(m.busy[r.Name]), m.busy[r.Name])
 		case r.State == "running":
 			return t.Paint(ui.Success, s)
 		case r.State == "missing":
@@ -1097,7 +1109,7 @@ func (m dashModel) details(w int) []string {
 		case u != "":
 			out = append(out, "  "+t.Dim(ui.Pad("Desktop", 10))+t.Paint(ui.Success, "● open")+"  "+t.Dim(fit(u, vw-8)))
 		case m.opening[r.Name]:
-			out = append(out, "  "+t.Dim(ui.Pad("Desktop", 10))+t.Paint(ui.Warning, m.spinner()+" opening…"))
+			out = append(out, "  "+t.Dim(ui.Pad("Desktop", 10))+m.busyText(ui.Warning, "opening"))
 		default:
 			kvDim("Desktop", "closed")
 		}

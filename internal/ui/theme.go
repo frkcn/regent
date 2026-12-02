@@ -85,6 +85,31 @@ func (t Theme) Paint(r Role, s string) string {
 	return "\033[" + code + "m" + s + "\033[39m"
 }
 
+// Tint paints s with role r's color mixed toward white (k > 0) or toward a dark
+// background (k < 0), by |k| up to 1: for animations that change only the color. Without
+// truecolor it's Paint.
+func (t Theme) Tint(r Role, k float64, s string) string {
+	if !t.Color || s == "" {
+		return s
+	}
+	if !t.TrueColor {
+		return t.Paint(r, s)
+	}
+	var c [3]float64
+	fmt.Sscanf(roleRGB[r], "%f;%f;%f", &c[0], &c[1], &c[2])
+	target := [3]float64{255, 255, 255}
+	if k < 0 {
+		target, k = [3]float64{28, 32, 38}, -k
+	}
+	if k > 1 {
+		k = 1
+	}
+	for i := range c {
+		c[i] += (target[i] - c[i]) * k
+	}
+	return fmt.Sprintf("\033[38;2;%d;%d;%dm%s\033[39m", int(c[0]+0.5), int(c[1]+0.5), int(c[2]+0.5), s)
+}
+
 // Bold is for names: environment, host, command.
 func (t Theme) Bold(s string) string {
 	if !t.Color || s == "" {
