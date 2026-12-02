@@ -2,10 +2,12 @@
 package tui
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,8 +21,13 @@ import (
 // Run opens the dashboard. list returns the environments to show; it is called again
 // every few seconds and after each action.
 func Run(ctx context.Context, list func(context.Context) ([]env.Row, error)) error {
-	m := dashModel{ctx: ctx, t: ui.Stdout, list: list}
-	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
+	m := dashModel{ctx: ctx, t: ui.Stdout, list: list, busy: map[string]string{}, settled: map[string]bool{}, desktops: map[string]*desktop{}}
+	final, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
+	if fm, ok := final.(dashModel); ok {
+		fm.closeDesktops()
+	} else {
+		m.closeDesktops()
+	}
 	if err == tea.ErrProgramKilled {
 		return nil
 	}
@@ -33,6 +40,7 @@ const (
 	modeBrowse dashMode = iota
 	modeNew
 	modeDelete
+	modeDeleteImage // the name matched: ask about the image nothing else uses
 )
 
 type dashModel struct {
@@ -48,12 +56,45 @@ type dashModel struct {
 	input    string
 	status   string
 	statusOK bool
+
+	// busy is what an action running in the background is doing to an environment
+	// ("deleting", "stopping", "starting"); its row shows that instead of the state.
+	busy map[string]string
+	// settled holds environments whose action has finished: their busy state stays
+	// until a list made after that replaces it, so the row never shows the old state.
+	settled map[string]bool
+	// gen counts finished actions. A list started before the latest one is stale (it
+	// may still show a deleted environment) and is dropped.
+	gen int
+	// desktops are the desktop forwards the dashboard opened (outside Rex), by name.
+	desktops map[string]*desktop
+}
+
+// desktop is a running regent desktop: its forward lasts as long as the process.
+type desktop struct {
+	proc *exec.Cmd
+	url  string
 }
 
 type rowsMsg struct {
 	rows []env.Row
 	err  error
+	gen  int
 }
+
+// actionMsg reports a background action (rm, stop, start) that has finished.
+type actionMsg struct {
+	name, verb string // "Delete", "Stop", "Start"
+	err        error
+	out        string
+}
+
+type desktopMsg struct {
+	name string
+	d    *desktop
+	err  error
+}
+type desktopExitMsg struct{ name string }
 type tickMsg struct{}
 type execDoneMsg struct {
 	what string
@@ -61,9 +102,10 @@ type execDoneMsg struct {
 }
 
 func (m dashModel) load() tea.Cmd {
+	gen := m.gen
 	return func() tea.Msg {
 		rows, err := m.list(m.ctx)
-		return rowsMsg{rows, err}
+		return rowsMsg{rows, err, gen}
 	}
 }
 
@@ -93,20 +135,146 @@ Press Enter to return to the dashboard '; read _; exit $status`
 	return tea.ExecProcess(c, func(err error) tea.Msg { return execDoneMsg{what, err} })
 }
 
+// runQuiet runs a regent command in the background, without a terminal (so it asks
+// nothing), while the dashboard shows the environment as busy.
+func runQuiet(name, verb string, args ...string) tea.Cmd {
+	return func() tea.Msg {
+		self, err := os.Executable()
+		if err != nil {
+			return actionMsg{name, verb, err, ""}
+		}
+		out, err := exec.Command(self, append(args, "--quiet")...).CombinedOutput()
+		return actionMsg{name, verb, err, string(out)}
+	}
+}
+
+// failureLine picks the reason out of a failed command's output: the line after the
+// last "✗" heading (the error), or else the last line.
+func failureLine(out string) string {
+	var lines []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(lines[i], "✗") && i+1 < len(lines) {
+			return lines[i+1]
+		}
+	}
+	if len(lines) > 0 {
+		return lines[len(lines)-1]
+	}
+	return ""
+}
+
+var urlRE = regexp.MustCompile(`https?://[^\s]+`)
+
+// startDesktop runs regent desktop in the background and waits until its forward
+// listens (it prints the address and opens the browser).
+func startDesktop(name string) tea.Cmd {
+	return func() tea.Msg {
+		self, err := os.Executable()
+		if err != nil {
+			return desktopMsg{name: name, err: err}
+		}
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			return desktopMsg{name: name, err: err}
+		}
+		c := exec.Command(self, "desktop", name)
+		c.Stdout, c.Stderr = pw, pw
+		if err := c.Start(); err != nil {
+			pw.Close()
+			pr.Close()
+			return desktopMsg{name: name, err: err}
+		}
+		pw.Close()
+		sc := bufio.NewScanner(pr)
+		var last string
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.TrimSpace(line) != "" {
+				last = line
+			}
+			if u := urlRE.FindString(line); u != "" {
+				go func() { // keep reading so the forward never blocks on a full pipe
+					for sc.Scan() {
+					}
+					pr.Close()
+				}()
+				return desktopMsg{name: name, d: &desktop{proc: c, url: u}}
+			}
+		}
+		pr.Close()
+		_ = c.Wait()
+		return desktopMsg{name: name, err: fmt.Errorf("%s", strings.TrimSpace(last))}
+	}
+}
+
+func waitDesktop(name string, c *exec.Cmd) tea.Cmd {
+	return func() tea.Msg {
+		_ = c.Wait()
+		return desktopExitMsg{name}
+	}
+}
+
+// closeDesktops stops the desktop forwards the dashboard opened.
+func (m dashModel) closeDesktops() {
+	for _, d := range m.desktops {
+		if d.proc != nil && d.proc.Process != nil {
+			_ = d.proc.Process.Signal(os.Interrupt)
+		}
+	}
+}
+
 func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case rowsMsg:
-		if msg.err == nil {
+		if msg.err == nil && msg.gen == m.gen {
 			m.rows, m.loaded = msg.rows, true
-			if m.cursor >= len(m.rows) {
-				m.cursor = len(m.rows) - 1
+			for name := range m.settled {
+				delete(m.busy, name)
+				delete(m.settled, name)
 			}
-			if m.cursor < 0 {
-				m.cursor = 0
+			m.clampCursor()
+		}
+	case actionMsg:
+		m.gen++ // lists already under way predate this action
+		m.settled[msg.name] = true
+		if msg.err != nil {
+			m.status, m.statusOK = msg.verb+" "+msg.name+" failed: "+failureLine(msg.out), false
+		} else {
+			m.status, m.statusOK = map[string]string{"Delete": "Deleted ", "Stop": "Stopped ", "Start": "Started "}[msg.verb]+msg.name, true
+			if msg.verb == "Delete" {
+				delete(m.busy, msg.name)
+				delete(m.settled, msg.name)
+				if d := m.desktops[msg.name]; d != nil {
+					_ = d.proc.Process.Signal(os.Interrupt)
+				}
+				rows := m.rows[:0:0]
+				for _, r := range m.rows {
+					if r.Name != msg.name {
+						rows = append(rows, r)
+					}
+				}
+				m.rows = rows
+				m.clampCursor()
 			}
 		}
+		return m, m.load()
+	case desktopMsg:
+		if msg.err != nil {
+			m.status, m.statusOK = "Couldn't open "+msg.name+"'s desktop: "+msg.err.Error(), false
+			return m, nil
+		}
+		m.desktops[msg.name] = msg.d
+		m.status, m.statusOK = "Opened "+msg.name+"'s desktop in your browser (open while the dashboard is)", true
+		return m, waitDesktop(msg.name, msg.d.proc)
+	case desktopExitMsg:
+		delete(m.desktops, msg.name)
 	case tickMsg:
 		return m, tea.Batch(m.load(), tick())
 	case execDoneMsg:
@@ -115,12 +283,21 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.status, m.statusOK = msg.what+" done", true
 		}
+		m.gen++
 		return m, m.load()
 	case tea.KeyMsg:
 		if m.mode != modeBrowse {
 			return m.updateInput(msg)
 		}
-		switch msg.String() {
+		key := msg.String()
+		if r := m.selected(); r != nil && m.busy[r.Name] != "" {
+			switch key {
+			case "enter", "s", "r", "d", "o":
+				m.status, m.statusOK = r.Name+" is "+m.busy[r.Name]+"; wait for it to finish", false
+				return m, nil
+			}
+		}
+		switch key {
 		case "q", "esc", "ctrl+c":
 			return m, tea.Quit
 		case "up", "k":
@@ -144,9 +321,15 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "s":
 			if r := m.selected(); r != nil {
 				if r.State == "running" {
-					return m, runSelf("Stop "+r.Name, "stop", r.Name)
+					m.busy[r.Name], m.status = "stopping", ""
+					return m, runQuiet(r.Name, "Stop", "stop", r.Name)
 				}
-				return m, runSelf("Start "+r.Name, "start", r.Name)
+				m.busy[r.Name], m.status = "starting", ""
+				return m, runQuiet(r.Name, "Start", "start", r.Name)
+			}
+		case "o":
+			if r := m.selected(); r != nil {
+				return m.openDesktop(r)
 			}
 		case "enter":
 			if r := m.selected(); r != nil {
@@ -177,7 +360,67 @@ func (m dashModel) open(r *env.Row) (tea.Model, tea.Cmd) {
 	return m, tea.ExecProcess(exec.Command("ssh", "-t", alias), func(err error) tea.Msg { return execDoneMsg{"Shell in " + r.Name, err} })
 }
 
+// openDesktop opens the environment's desktop: in a new Rex tab when the dashboard runs
+// in Rex (the forward lasts until that tab is closed), otherwise in the background,
+// open while the dashboard is.
+func (m dashModel) openDesktop(r *env.Row) (tea.Model, tea.Cmd) {
+	if !r.Desktop {
+		m.status, m.statusOK = r.Name+" has no desktop; add one with regent reset "+r.Name+" --desktop", false
+		return m, nil
+	}
+	if r.State != "running" {
+		m.status, m.statusOK = r.Name+" isn't running; press s to start it", false
+		return m, nil
+	}
+	if d := m.desktops[r.Name]; d != nil { // already forwarded: just show it again
+		_ = exec.Command("open", d.url).Run()
+		m.status, m.statusOK = "Opened "+r.Name+"'s desktop: "+d.url, true
+		return m, nil
+	}
+	if os.Getenv("REX_BLOCK") != "" {
+		self, err := os.Executable()
+		if err == nil {
+			err = exec.Command("rex", "window", "new", r.Name+" desktop", "--", self, "desktop", r.Name).Run()
+		}
+		if err != nil {
+			m.status, m.statusOK = "Couldn't open a Rex tab: "+err.Error(), false
+		} else {
+			m.status, m.statusOK = "Opened "+r.Name+"'s desktop; its Rex tab keeps it open", true
+		}
+		return m, nil
+	}
+	m.status, m.statusOK = "Opening "+r.Name+"'s desktop…", true
+	return m, startDesktop(r.Name)
+}
+
+func (m *dashModel) clampCursor() {
+	if m.cursor >= len(m.rows) {
+		m.cursor = len(m.rows) - 1
+	}
+	if m.cursor < 0 {
+		m.cursor = 0
+	}
+}
+
 func (m dashModel) updateInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.mode == modeDeleteImage {
+		r := m.selected()
+		switch msg.String() {
+		case "y", "n":
+			m.mode = modeBrowse
+			if r == nil {
+				return m, nil
+			}
+			flag := "--delete-image"
+			if msg.String() == "n" {
+				flag = "--keep-image"
+			}
+			return m.startDelete(r.Name, flag)
+		case "esc", "ctrl+c":
+			m.mode, m.status, m.statusOK = modeBrowse, "Not deleted", false
+		}
+		return m, nil
+	}
 	switch msg.Type {
 	case tea.KeyEsc, tea.KeyCtrlC:
 		m.mode, m.input = modeBrowse, ""
@@ -201,12 +444,21 @@ func (m dashModel) updateInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.status, m.statusOK = "Not deleted: the name didn't match", false
 				return m, nil
 			}
-			return m, runSelf("Delete "+r.Name, "rm", r.Name, "--yes")
+			if r.Image != "" && !env.ImageInUse(r.Image, r.Name) {
+				m.mode = modeDeleteImage
+				return m, nil
+			}
+			return m.startDelete(r.Name, "--delete-image")
 		}
 	case tea.KeyRunes, tea.KeySpace:
 		m.input += string(msg.Runes)
 	}
 	return m, nil
+}
+
+func (m dashModel) startDelete(name, imageFlag string) (tea.Model, tea.Cmd) {
+	m.busy[name], m.status = "deleting", ""
+	return m, runQuiet(name, "Delete", "rm", name, "--yes", imageFlag)
 }
 
 func (m dashModel) View() string {
@@ -245,7 +497,11 @@ func (m dashModel) View() string {
 			} else if ts == "" {
 				ts = "pending"
 			}
-			cells = append(cells, []string{r.Name, ui.StateText(t, r.State), ag, ts, fmt.Sprint(r.CPUs), r.Memory})
+			state := ui.StateText(t, r.State)
+			if b := m.busy[r.Name]; b != "" {
+				state = t.Paint(ui.Warning, "◌ "+b+"…")
+			}
+			cells = append(cells, []string{r.Name, state, ag, ts, fmt.Sprint(r.CPUs), r.Memory})
 		}
 		widths := make([]int, len(cols))
 		for i, c := range cols {
@@ -298,6 +554,13 @@ func (m dashModel) View() string {
 				mounts = t.Dim("none")
 			}
 			kv("Mounts", mounts)
+			if r.Desktop {
+				if d := m.desktops[r.Name]; d != nil {
+					kv("Desktop", d.url)
+				} else {
+					kv("Desktop", t.Dim("press o to open it"))
+				}
+			}
 		}
 	}
 
@@ -326,9 +589,21 @@ func (m dashModel) View() string {
 		f.WriteString("New environment name: " + t.Paint(ui.Accent, m.input+"█") + "  " + t.Dim("enter create · esc cancel"))
 	case modeDelete:
 		f.WriteString(t.Paint(ui.Warning, t.Bold(t.G(ui.GWarning))) + " Type " + t.Bold(m.selected().Name) + " to delete it: " + t.Paint(ui.Accent, m.input+"█") + "  " + t.Dim("esc cancel"))
+	case modeDeleteImage:
+		img := ""
+		if r := m.selected(); r != nil {
+			img = r.Image
+		}
+		f.WriteString("Also delete its image " + t.Bold(img) + "? " + t.Dim("Nothing else uses it; keeping it makes the next create with the same setup faster.") + "  " +
+			t.Paint(ui.Accent, "y") + " " + t.Dim("delete") + "   " + t.Paint(ui.Accent, "n") + " " + t.Dim("keep") + "   " + t.Paint(ui.Accent, "esc") + " " + t.Dim("cancel"))
 	default:
 		key := func(k, label string) string { return t.Paint(ui.Accent, k) + " " + t.Dim(label) }
-		f.WriteString(strings.Join([]string{key("enter", "shell"), key("s", "start/stop"), key("r", "reset"), key("n", "new"), key("d", "delete"), key("↑↓", "move"), key("q", "quit")}, "   "))
+		keys := []string{key("enter", "shell"), key("s", "start/stop")}
+		if r := m.selected(); r != nil && r.Desktop {
+			keys = append(keys, key("o", "desktop"))
+		}
+		keys = append(keys, key("r", "reset"), key("n", "new"), key("d", "delete"), key("↑↓", "move"), key("q", "quit"))
+		f.WriteString(strings.Join(keys, "   "))
 	}
 	return body + f.String()
 }

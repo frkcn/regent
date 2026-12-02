@@ -49,7 +49,7 @@ go build -o bin/regent ./cmd/regent
 ./bin/regent forward dev 3000              # the environment's port 3000 on http://localhost:3000 (--open)
 ./bin/regent rm dev                        # asks you to type the name; --yes for scripts, --keep-home
 ./bin/regent tailnet prune                 # delete leftover tag:regent devices
-./bin/regent                               # dashboard: every environment, enter opens a shell
+./bin/regent                               # dashboard: every environment, enter opens a shell, o its desktop
 ```
 
 `-q` shows one live line instead of every step. `ls` and `doctor` take `--json` for scripts and agents.
