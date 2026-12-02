@@ -127,3 +127,33 @@ func TestUnknownSourceIsRefused(t *testing.T) {
 		t.Errorf("code = %d", rec.Code)
 	}
 }
+
+// Inside the TLS connection the guest picks the Host header. One that differs from the
+// host it connected to could have a CDN route the real key to another site.
+func TestSecretNotSentToAnotherHost(t *testing.T) {
+	pu, ca := rig(t, []string{"secret.test"})
+	roots := x509.NewCertPool()
+	roots.AddCert(ca.Cert)
+	req, _ := http.NewRequest("GET", "https://secret.test/", nil)
+	req.Host = "attacker.test"
+	req.Header.Set("Authorization", "Bearer "+Placeholder("api"))
+	resp, err := client(pu, roots, "secret.test").Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(b), "REAL-VALUE") || resp.StatusCode != http.StatusMisdirectedRequest {
+		t.Errorf("Host attacker.test on secret.test: %d %q, want 421 without the secret", resp.StatusCode, b)
+	}
+}
+
+// Plain HTTP would carry the real key unencrypted from the Mac: a request that asks for
+// one is refused.
+func TestSecretNotSentOverPlainHTTP(t *testing.T) {
+	pu, _ := rig(t, []string{"secret.test"})
+	code, body := get(t, client(pu, nil, ""), "http://secret.test/")
+	if code != http.StatusForbidden || strings.Contains(body, "REAL-VALUE") {
+		t.Errorf("plain HTTP with a placeholder: %d %q, want 403", code, body)
+	}
+}

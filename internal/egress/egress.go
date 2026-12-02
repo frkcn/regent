@@ -296,11 +296,13 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, name string, e Env
 		p.connect(w, r, name, host, secrets)
 		return
 	}
-	p.logf("allow %-14s %s http://%s", name, r.Method, host)
-	if err := p.inject(r.Context(), r, secrets); err != nil {
-		http.Error(w, "regent: "+err.Error(), http.StatusBadGateway)
+	// Secrets only travel over TLS: plain HTTP would carry the real key unencrypted.
+	if asksFor(r, secrets) {
+		p.logf("deny  %-14s %s http://%s (secrets need https)", name, r.Method, host)
+		http.Error(w, "regent: secrets are only sent over HTTPS: use https://"+host, http.StatusForbidden)
 		return
 	}
+	p.logf("allow %-14s %s http://%s", name, r.Method, host)
 	r.RequestURI = ""
 	r.Header.Del("Proxy-Connection")
 	resp, err := p.transport(host).RoundTrip(r)
@@ -386,6 +388,15 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, name, host strin
 		}
 		req.URL.Scheme, req.URL.Host = "https", r.Host
 		req.RequestURI = ""
+		// The guest writes the Host header. Another host than the one it connected to
+		// could have a CDN that routes by Host send the injected key elsewhere.
+		if reqHost := hostOnly(req.Host); reqHost != "" && !strings.EqualFold(reqHost, host) {
+			p.logf("deny  %-14s %s Host %s inside CONNECT %s", name, req.Method, reqHost, host)
+			resp := &http.Response{StatusCode: http.StatusMisdirectedRequest, ProtoMajor: 1, ProtoMinor: 1, Header: http.Header{},
+				Body: io.NopCloser(strings.NewReader("regent: this connection is for " + host + ", not " + reqHost))}
+			_ = resp.Write(tc)
+			return
+		}
 		if err := p.inject(r.Context(), req, secrets); err != nil {
 			resp := &http.Response{StatusCode: http.StatusBadGateway, ProtoMajor: 1, ProtoMinor: 1, Header: http.Header{},
 				Body: io.NopCloser(strings.NewReader("regent: " + err.Error()))}
@@ -403,6 +414,32 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, name, host strin
 			return
 		}
 	}
+}
+
+// asksFor reports whether r carries the placeholder of one of secrets.
+func asksFor(r *http.Request, secrets []Secret) bool {
+	for _, s := range secrets {
+		ph := Placeholder(s.Name)
+		if strings.Contains(r.URL.RawQuery, ph) {
+			return true
+		}
+		for _, vs := range r.Header {
+			for _, v := range vs {
+				if strings.Contains(v, ph) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// hostOnly is host without its port.
+func hostOnly(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return h
+	}
+	return hostport
 }
 
 func secretNames(ss []Secret) string {
