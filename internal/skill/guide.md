@@ -78,6 +78,7 @@ regent forward NAME 5432:15432      # the environment's 5432 on this Mac's 15432
 ## Screen (desktop environments, macOS)
 
 ```bash
+regent open NAME 3000                      # http://localhost:3000 in its own browser (or any http(s) URL)
 regent screen NAME run -- chromium https://example.com   # start an app on its desktop
 regent screen NAME screenshot shot.png     # a PNG of its screen, saved on this Mac; then look at it
 regent screen NAME click 0.5 0.25          # coordinates are fractions of the screen, 0 to 1

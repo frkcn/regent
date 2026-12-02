@@ -188,7 +188,7 @@ func main() {
 		finishUpdateCheck = updateCheck(cmd.Context(), cmd)
 		return nil
 	}
-	root.AddCommand(a.dashboardCmd(), a.versionCmd(), a.rexCmd(), a.skillCmd(), a.screenCmd(), a.idleCmd(), a.sshProxyCmd(), a.pruneCmd(), a.egressCmd(), a.secretCmd(), a.snapshotCmd(), a.forkCmd(), a.setupCmd(), a.desktopCmd(), a.createCmd(), a.startCmd(), a.stopCmd(), a.resetCmd(), a.rmCmd(), a.forwardCmd(), a.lsCmd(), a.sshCmd(),
+	root.AddCommand(a.dashboardCmd(), a.versionCmd(), a.rexCmd(), a.skillCmd(), a.screenCmd(), a.idleCmd(), a.sshProxyCmd(), a.pruneCmd(), a.egressCmd(), a.secretCmd(), a.snapshotCmd(), a.forkCmd(), a.setupCmd(), a.desktopCmd(), a.createCmd(), a.startCmd(), a.stopCmd(), a.resetCmd(), a.rmCmd(), a.forwardCmd(), a.openCmd(), a.lsCmd(), a.sshCmd(),
 		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd(), a.tailnetCmd(), a.configCmd(), a.shareCmd(), a.updateCmd())
 	root.InitDefaultCompletionCmd()
 	if c, _, err := root.Find([]string{"completion"}); err == nil && c != root {

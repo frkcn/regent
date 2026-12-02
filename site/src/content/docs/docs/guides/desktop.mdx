@@ -29,6 +29,7 @@ desktop is never exposed to your network. `--url-only` prints the address instea
 `regent screen` runs Screen Relay's commands in the environment:
 
 ```sh
+regent open web 3000                    # http://localhost:3000 in its Chromium (or any http(s) URL)
 regent screen web run -- chromium https://example.com   # start an app on the desktop
 regent screen web screenshot shot.png                   # saved on this Mac
 regent screen web click 0.5 0.25                        # fractions of the screen, 0 to 1

@@ -103,7 +103,7 @@ func addCompletions(root *cobra.Command) {
 
 	envArg := map[string]func(*store.Env) bool{
 		"ssh": all, "rm": all, "reset": all, "forward": all, "fork": all,
-		"start": stopped, "stop": running, "desktop": desktop,
+		"start": stopped, "stop": running, "desktop": desktop, "open": desktop,
 		"snapshot create": all, "snapshot ls": all, "egress ls": guarded, "egress log": guarded,
 	}
 	for path, keep := range envArg {
