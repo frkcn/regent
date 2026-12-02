@@ -3,6 +3,7 @@ package share
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,16 +11,22 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // WriteGitIdentity writes the git config every environment uses: name, email, and gh as
 // the credential helper for GitHub over https (it does nothing until gh is logged in).
 func WriteGitIdentity(name, email string) error {
+	for what, v := range map[string]string{"name": name, "email": email} {
+		if err := checkGitValue(v); err != nil {
+			return fmt.Errorf("git %s: %w", what, err)
+		}
+	}
 	if err := Ensure([]string{GitID}); err != nil {
 		return err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Written by regent: every environment uses this file (regent config set git).\n[user]\n\tname = %s\n\temail = %s\n[init]\n\tdefaultBranch = main\n", name, email)
+	fmt.Fprintf(&b, "# Written by regent: every environment uses this file (regent config set git).\n[user]\n\tname = %s\n\temail = %s\n[init]\n\tdefaultBranch = main\n", quoteGitValue(name), quoteGitValue(email))
 	{
 		b.WriteString("[credential \"https://github.com\"]\n\thelper =\n\thelper = !/usr/bin/gh auth git-credential\n[credential \"https://gist.github.com\"]\n\thelper =\n\thelper = !/usr/bin/gh auth git-credential\n")
 	}
@@ -27,6 +34,64 @@ func WriteGitIdentity(name, email string) error {
 }
 
 func gitConfig() string { return filepath.Join(ItemDir(GitID), "config") }
+
+// checkGitValue refuses what can't be a git name or email: nothing, or control
+// characters, which could end the line and add settings of their own.
+func checkGitValue(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return errors.New("empty")
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("%q has a control character", v)
+		}
+	}
+	return nil
+}
+
+// quoteGitValue writes v as a git-config value: in double quotes, so # and ; aren't
+// comments and spaces at either end stay, with \ and " escaped.
+func quoteGitValue(v string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v) + `"`
+}
+
+// parseGitValue reads a git-config value the way git does: quotes group, backslash
+// escapes, an unquoted # or ; starts a comment, unquoted spaces at the end are dropped.
+func parseGitValue(v string) string {
+	var b strings.Builder
+	quoted, trailing := false, 0
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c == '\\' && i+1 < len(v):
+			i++
+			switch v[i] {
+			case 'n':
+				b.WriteByte('\n')
+			case 't':
+				b.WriteByte('\t')
+			case 'b':
+				b.WriteByte('\b')
+			default:
+				b.WriteByte(v[i])
+			}
+			trailing = 0
+		case c == '"':
+			quoted = !quoted
+			trailing = 0
+		case !quoted && (c == '#' || c == ';'):
+			return strings.TrimSpace(b.String()[:b.Len()-trailing])
+		case !quoted && (c == ' ' || c == '\t'):
+			b.WriteByte(c)
+			trailing++
+		default:
+			b.WriteByte(c)
+			trailing = 0
+		}
+	}
+	s := b.String()
+	return s[:len(s)-trailing]
+}
 
 // GitIdentity reads the git identity every environment uses; ok is false when it's not set.
 func GitIdentity() (name, email string, ok bool) {
@@ -47,9 +112,9 @@ func GitIdentity() (name, email string, ok bool) {
 		}
 		switch strings.TrimSpace(k) {
 		case "name":
-			name = strings.TrimSpace(v)
+			name = parseGitValue(strings.TrimLeft(v, " \t"))
 		case "email":
-			email = strings.TrimSpace(v)
+			email = parseGitValue(strings.TrimLeft(v, " \t"))
 		}
 	}
 	return name, email, name != "" && email != ""
