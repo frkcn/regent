@@ -17,8 +17,8 @@ const slab = box(0, 0, 0, 340, 270, Z);
 type M = { id: string; name: string; kind: string; x: number; y: number; w: number; d: number; h: number; t0: number; accent?: boolean };
 const machines: M[] = [
   { id: "dev", name: "dev", kind: "linux", x: 20, y: 20, w: 80, d: 80, h: 66, t0: 2 },
-  { id: "api", name: "api", kind: "linux", x: 118, y: 20, w: 80, d: 80, h: 52, t0: 6 },
-  { id: "ios", name: "ios", kind: "xcode", x: 222, y: 10, w: 100, d: 100, h: 96, t0: 10, accent: true },
+  { id: "api", name: "api", kind: "linux", x: 142, y: 20, w: 80, d: 80, h: 52, t0: 6 },
+  { id: "ios", name: "ios", kind: "xcode", x: 230, y: 10, w: 100, d: 100, h: 96, t0: 10, accent: true },
 ];
 const dev = machines[0];
 const fork = { ...dev, id: "fork", name: "dev-2", kind: "fork", x: 6, y: 176 };
@@ -45,7 +45,11 @@ const outLines = [
 ];
 const charW = 4.5;
 // Callouts: a flat label above each machine's back corner.
-const callout = (m: M) => { const [cx, cy] = xy(m.x, m.y, Z + m.h); return { cx, cy, x: cx - 4, y: cy - 47, w: Math.round(22 + m.name.length * 5.2 + m.kind.length * 4.3 + 6) }; };
+const callout = (m: M) => {
+  const [cx, cy] = xy(m.x, m.y, Z + m.h);
+  const w = Math.round(22 + m.name.length * 5.2 + m.kind.length * 4.3 + 6);
+  return { cx, cy, w, x: r(cx - w / 2), y: cy - 24 };
+};
 const co = Object.fromEntries([...machines, fork].map((m) => [m.id, callout(m)]));
 const [macX, macY] = xy(340, 200, 6);
 
@@ -57,12 +61,12 @@ const cursors = [
     [82, -150, 52, 1], [88, -240, 10, 1], [91, -240, 10, 0], [100, -240, -40, 0],
   ] },
   { id: "codex", label: "codex", color: "#1593ad", path: [
-    [0, 310, -60, 0], [24, 310, -60, 0], [27, 290, -45, 1], [33, 52, 86, 1], [39, 72, 96, 1], [45, 92, 40, 1],
-    [52, 70, 50, 1], [60, 48, 90, 1], [70, 90, 44, 1], [80, 66, 94, 1], [87, 300, -20, 1], [90, 300, -20, 0], [100, 310, -60, 0],
+    [0, 310, -60, 0], [24, 310, -60, 0], [27, 290, -45, 1], [33, 73, 98, 1], [39, 93, 108, 1], [45, 113, 52, 1],
+    [52, 91, 62, 1], [60, 69, 102, 1], [70, 111, 56, 1], [80, 87, 106, 1], [87, 300, -20, 1], [90, 300, -20, 0], [100, 310, -60, 0],
   ] },
   { id: "you", label: "you", color: "#2c9a5a", path: [
-    [0, 320, 280, 0], [26, 320, 280, 0], [29, 300, 262, 1], [35, 131, 115, 1], [42, 164, 137, 1], [46, 164, 137, 1],
-    [52, 125, 110, 1], [60, 160, 130, 1], [68, 135, 118, 1], [76, 166, 140, 1], [86, 320, 262, 1], [89, 320, 262, 0], [100, 320, 280, 0],
+    [0, 320, 280, 0], [26, 320, 280, 0], [29, 300, 262, 1], [35, 136, 118, 1], [42, 173, 158, 1], [46, 173, 158, 1],
+    [52, 132, 112, 1], [60, 170, 136, 1], [68, 142, 124, 1], [76, 172, 150, 1], [86, 320, 262, 1], [89, 320, 262, 0], [100, 320, 280, 0],
   ] },
 ];
 
@@ -76,10 +80,14 @@ const phases = [
 // The dev terminal, typed by claude.
 const termLines = [
   { t: "$ go test ./...", c: "fg" },
-  { t: "ok  ./internal  1.8s", c: "ok" },
-  { t: "$ git commit -am fix", c: "fg" },
-  { t: "[main 4e1c2a] fix", c: "mut" },
+  { t: "ok   14 passed", c: "ok" },
+  { t: "$ git push", c: "fg" },
+  { t: "  main → origin", c: "mut" },
 ];
+
+// The api's request graph: one period, drawn twice so it can scroll forever.
+const sparkY = [20, 17, 19, 14, 16, 12, 15, 18, 13, 16, 11, 14, 17, 15, 19, 18];
+const spark = Array.from({ length: 33 }, (_, i) => (4 + i * 4) + "," + sparkY[i % 16]).join(" ");
 
 // Keyframes.
 const kf = (name: string, frames: [number, string][]) =>
@@ -150,6 +158,13 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
 <figure class="ha" aria-label="Machines being created, used by agents, forked and deleted on a Mac">
   <svg viewBox="-245 -175 552 495" role="img">
     <defs>
+      <linearGradient id="ha-g-term" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#1f1b29" /><stop offset="1" stop-color="#110f15" />
+      </linearGradient>
+      <linearGradient id="ha-g-wall" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#6a52d6" /><stop offset="0.5" stop-color="#2e2556" /><stop offset="1" stop-color="#15111f" />
+      </linearGradient>
+      <clipPath id="ha-clip-chart" clipPathUnits="userSpaceOnUse"><rect x="4" y="10" width="62" height="16" /></clipPath>
       {cmdLines.map((c) => (
         <clipPath id={"ha-clip-" + c.id} clipPathUnits="userSpaceOnUse">
           <rect class={"ha-typer ha-type-" + c.id} x={card.x + 8} y={card.y + 18 + c.row * 13} width={c.text.length * charW + 2} height="13" />
@@ -178,30 +193,39 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
         <polygon class="ha-r" points={faces(m).right} />
         <polygon class="ha-top" points={faces(m).top} />
         <g class="ha-co">
-          <line x1={co[m.id].cx} y1={co[m.id].cy} x2={co[m.id].cx} y2={co[m.id].y + 17} class="ha-leader" />
-          <circle cx={co[m.id].cx} cy={co[m.id].cy} r="1.8" class="ha-anchor" />
           <rect x={co[m.id].x} y={co[m.id].y} width={co[m.id].w} height="17" class="ha-chip" />
           <circle cx={co[m.id].x + 8} cy={co[m.id].y + 8.5} r="2.4" class="ha-dot" />
           <text x={co[m.id].x + 14} y={co[m.id].y + 11.5} class="ha-name">{m.name}<tspan class="ha-kind" dx="4">{m.kind}</tspan></text>
         </g>
         {m.id === "dev" && (
-          <g transform={onLeft(m.x + 6, m.y + m.d, Z + m.h - 6)}>
-            <rect width={m.w - 12} height={m.h - 12} class="ha-screen" />
-            <g class="ha-screen-on">
-              {termLines.map((l, j) => <text x="4" y={9 + j * 9} class={"ha-term ha-line-" + j + " " + l.c}>{l.t}</text>)}
-              <rect x="4" y="42" width="3" height="5.5" class="ha-caret" />
-            </g>
+        <g transform={onLeft(m.x + 5, m.y + m.d, Z + m.h - 5)}>
+          <rect width="70" height="56" rx="2.5" fill="url(#ha-g-term)" class="ha-glass" />
+          <g class="ha-screen-on">
+            <path d="M0 2.5a2.5 2.5 0 0 1 2.5-2.5h65a2.5 2.5 0 0 1 2.5 2.5v5.5h-70Z" class="ha-tbar" />
+            {[0, 1, 2].map((k) => <circle cx={5 + k * 4} cy="4" r="1.1" class={"ha-light l" + k} />)}
+            <text x="35" y="5.6" text-anchor="middle" class="ha-ttl">claude · dev</text>
+            {termLines.map((l, j) => <text x="4" y={17 + j * 8.5} class={"ha-term ha-line-" + j + " " + l.c}>{l.t}</text>)}
+            <rect x="4" y="46" width="3" height="5.5" class="ha-caret" />
           </g>
+        </g>
         )}
         {m.id === "api" && (
-          <g transform={onLeft(m.x + 6, m.y + m.d, Z + m.h - 6)}>
-            {[0, 1, 2].map((i) => (
-              <g transform={"translate(0 " + (2 + i * 13) + ")"}>
-                <rect width={m.w - 12} height="9" class="ha-slot" />
-                {[0, 1, 2, 3, 4, 5].map((k) => <line x1={5 + k * 4} y1="2.5" x2={5 + k * 4} y2="6.5" class="ha-vent" />)}
-                <circle cx={m.w - 18} cy="4.5" r="1.8" class={"ha-led ha-led-" + i} />
+          <g transform={onLeft(m.x + 5, m.y + m.d, Z + m.h - 5)}>
+            <rect width="70" height="42" rx="2.5" fill="url(#ha-g-term)" class="ha-glass" />
+            <g class="ha-screen-on">
+              <path d="M0 2.5a2.5 2.5 0 0 1 2.5-2.5h65a2.5 2.5 0 0 1 2.5 2.5v5.5h-70Z" class="ha-tbar" />
+              {[0, 1, 2].map((k) => <circle cx={5 + k * 4} cy="4" r="1.1" class={"ha-light l" + k} />)}
+              <text x="35" y="5.6" text-anchor="middle" class="ha-ttl">codex · api :8080</text>
+              <line x1="4" y1="25.5" x2="66" y2="25.5" class="ha-axis" />
+              <g clip-path="url(#ha-clip-chart)">
+                <g class="ha-scroll">
+                  <polygon points={"4,25.5 " + spark + " 132,25.5"} class="ha-spark-fill" />
+                  <polyline points={spark} class="ha-spark" />
+                </g>
               </g>
-            ))}
+              <text x="4" y="32.5" class="ha-log">GET  /health <tspan class="ok">200</tspan></text>
+              <text x="4" y="38.5" class="ha-log">POST /login  <tspan class="ok">201</tspan></text>
+            </g>
           </g>
         )}
       </g>
@@ -217,16 +241,19 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
         <polygon class="ha-r" points={faces(fork).right} />
         <polygon class="ha-top acc" points={faces(fork).top} />
         <g class="ha-co">
-          <line x1={co["fork"].cx} y1={co["fork"].cy} x2={co["fork"].cx} y2={co["fork"].y + 17} class="ha-leader" />
-          <circle cx={co["fork"].cx} cy={co["fork"].cy} r="1.8" class="ha-anchor" />
           <rect x={co["fork"].x} y={co["fork"].y} width={co["fork"].w} height="17" class="ha-chip" />
           <circle cx={co["fork"].x + 8} cy={co["fork"].y + 8.5} r="2.4" class="ha-dot static" />
           <text x={co["fork"].x + 14} y={co["fork"].y + 11.5} class="ha-name">{"dev-2"}<tspan class="ha-kind" dx="4">{"fork"}</tspan></text>
-          
         </g>
-        <g transform={onLeft(fork.x + 6, fork.y + fork.d, Z + fork.h - 6)}>
-          <rect width={fork.w - 12} height={fork.h - 12} class="ha-screen" />
-          {termLines.map((l, j) => <text x="4" y={9 + j * 9} class={"ha-term " + l.c}>{l.t}</text>)}
+        <g transform={onLeft(fork.x + 5, fork.y + fork.d, Z + fork.h - 5)}>
+          <rect width="70" height="56" rx="2.5" fill="url(#ha-g-term)" class="ha-glass" />
+          <g>
+            <path d="M0 2.5a2.5 2.5 0 0 1 2.5-2.5h65a2.5 2.5 0 0 1 2.5 2.5v5.5h-70Z" class="ha-tbar" />
+            {[0, 1, 2].map((k) => <circle cx={5 + k * 4} cy="4" r="1.1" class={"ha-light l" + k} />)}
+            <text x="35" y="5.6" text-anchor="middle" class="ha-ttl">claude · dev-2</text>
+            {termLines.map((l, j) => <text x="4" y={17 + j * 8.5} class={"ha-term " + l.c}>{l.t}</text>)}
+            
+          </g>
         </g>
       </g>
     </g>
@@ -237,24 +264,36 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
         <polygon class="ha-r" points={faces(m).right} />
         <polygon class="ha-top" points={faces(m).top} />
         <g class="ha-co">
-          <line x1={co[m.id].cx} y1={co[m.id].cy} x2={co[m.id].cx} y2={co[m.id].y + 17} class="ha-leader" />
-          <circle cx={co[m.id].cx} cy={co[m.id].cy} r="1.8" class="ha-anchor" />
           <rect x={co[m.id].x} y={co[m.id].y} width={co[m.id].w} height="17" class="ha-chip" />
           <circle cx={co[m.id].x + 8} cy={co[m.id].y + 8.5} r="2.4" class="ha-dot" />
           <text x={co[m.id].x + 14} y={co[m.id].y + 11.5} class="ha-name">{m.name}<tspan class="ha-kind" dx="4">{m.kind}</tspan></text>
         </g>
-        <g transform={onLeft(m.x + 6, m.y + m.d, Z + m.h - 6)}>
-          <rect width={m.w - 12} height={m.h - 12} class="ha-screen desk" />
+        <g transform={onLeft(m.x + 5, m.y + m.d, Z + m.h - 5)}>
+          <rect width="90" height="86" rx="2.5" fill="url(#ha-g-wall)" class="ha-glass" />
           <g class="ha-screen-on">
-            <rect width={m.w - 12} height="5" class="ha-menubar" />
-            <rect x="6" y="11" width="50" height="38" class="ha-win" />
-            <rect x="6" y="11" width="50" height="6" class="ha-winbar" />
-            {[0, 1, 2].map((k) => <circle cx={10 + k * 4} cy="14" r="1.2" class={"ha-light l" + k} />)}
-            {[0, 1, 2, 3].map((k) => <rect x="11" y={22 + k * 6} width={[34, 26, 38, 18][k]} height="2" class="ha-code" />)}
-            <rect x="62" y="12" width="20" height="40" rx="3.5" class="ha-phone" />
-            <rect x="64" y="16" width="16" height="32" rx="1.5" class="ha-phone-screen" />
-            <circle cx="72" cy="32" r="5" class="ha-tap" />
-            {[0, 1, 2, 3, 4].map((k) => <rect x={22 + k * 9} y="74" width="6" height="6" class="ha-dock" />)}
+            <path d="M0 2.5a2.5 2.5 0 0 1 2.5-2.5h85a2.5 2.5 0 0 1 2.5 2.5v2.5h-90Z" class="ha-menubar" />
+            <text x="5" y="3.9" class="ha-mb b">Xcode</text>
+            <text x="85" y="3.9" text-anchor="end" class="ha-mb">9:41</text>
+            <!-- Xcode -->
+            <rect x="4" y="9" width="56" height="50" rx="2" class="ha-xc" />
+            <path d="M4 11a2 2 0 0 1 2-2h52a2 2 0 0 1 2 2v4h-56Z" class="ha-xc-bar" />
+            {[0, 1, 2].map((k) => <circle cx={8 + k * 3.6} cy="12" r="1" class={"ha-light l" + k} />)}
+            <rect x="4" y="15" width="12" height="44" class="ha-xc-side" />
+            {[0, 1, 2, 3, 4].map((k) => <rect x="6" y={18 + k * 5} width={[8, 6, 7, 5, 8][k]} height="1.6" class={k === 1 ? "ha-xc-sel" : "ha-xc-file"} />)}
+            {[["#b49cff", 0, 14], ["#e8e6ee", 3, 22], ["#56d4e8", 3, 16], ["#e8e6ee", 6, 20], ["#5ee08a", 6, 12], ["#e8e6ee", 3, 8], ["#b49cff", 0, 4]].map(([c, ind, w], k) => (
+              <rect x={19 + (ind as number)} y={19 + k * 5.2} width={w} height="1.8" rx="0.5" fill={c as string} opacity="0.85" />
+            ))}
+            <!-- The simulator -->
+            <rect x="64" y="11" width="22" height="46" rx="4.5" class="ha-phone" />
+            <rect x="65.5" y="12.5" width="19" height="43" rx="3.2" class="ha-app" />
+            <rect x="65.5" y="16.5" width="19" height="6" class="ha-app-head" />
+            <rect x="71.5" y="13.4" width="7" height="2" rx="1" class="ha-notch" />
+            {[0, 1, 2, 3].map((k) => <rect x="67.5" y={25 + k * 5.5} width={[15, 12, 14, 10][k]} height="3.4" rx="0.8" class="ha-app-row" />)}
+            <rect x="68" y="49" width="14" height="4" rx="2" class="ha-app-btn" />
+            <circle cx="75" cy="51" r="4" class="ha-tap" />
+            <!-- Dock -->
+            <rect x="24" y="76" width="42" height="7" rx="2" class="ha-dock" />
+            {["#7a5cf0", "#56d4e8", "#5ee08a", "#f5c451", "#ff8080"].map((c, k) => <rect x={26.5 + k * 8} y="77.5" width="5" height="4" rx="1" fill={c} />)}
           </g>
         </g>
       </g>
@@ -326,28 +365,38 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
   .ha-kind { font-family: var(--nb-font-mono); font-size: 7px; font-weight: 400; fill: var(--nb-muted-foreground); }
   .ha-dot { fill: var(--rg-success); }
 
-  .ha-screen { fill: #141218; stroke: color-mix(in oklch, var(--nb-foreground) 40%, transparent); stroke-width: 0.6; }
-  .ha-screen.desk { fill: #2b2440; }
-  .ha-term { font-family: var(--nb-font-mono); font-size: 5.4px; fill: #e8e6ee; }
+  .ha-glass { stroke: color-mix(in oklch, var(--nb-foreground) 45%, transparent); stroke-width: 0.6; }
+  .ha-tbar { fill: #2a2633; }
+  .ha-light.l0 { fill: #ff8080; } .ha-light.l1 { fill: #f5c451; } .ha-light.l2 { fill: #5ee08a; }
+  .ha-ttl { font-family: var(--nb-font-mono); font-size: 4.2px; fill: #8e98a7; }
+  .ha-term { font-family: var(--nb-font-mono); font-size: 5.6px; fill: #e8e6ee; }
   .ha-term.ok { fill: #5ee08a; }
   .ha-term.mut { fill: #8e98a7; }
   .ha-caret { fill: #b49cff; animation: ha-blink 1s steps(2) infinite; }
   @keyframes ha-blink { 50% { opacity: 0; } }
-  .ha-slot { fill: var(--nb-background); stroke: var(--ha-line); stroke-width: 0.6; }
-  .ha-vent { stroke: var(--ha-line); stroke-width: 0.8; }
-  .ha-led { fill: #5ee08a; }
-  .ha-led-0 { animation: ha-blink 0.9s steps(2) infinite; }
-  .ha-led-1 { animation: ha-blink 1.7s steps(2) infinite 0.3s; fill: #56d4e8; }
-  .ha-led-2 { animation: ha-blink 1.3s steps(2) infinite 0.6s; }
-  .ha-menubar { fill: #0c0b10; }
-  .ha-win { fill: #f4f3f8; }
-  .ha-winbar { fill: #e2e0ea; }
-  .ha-light.l0 { fill: #ff8080; } .ha-light.l1 { fill: #f5c451; } .ha-light.l2 { fill: #5ee08a; }
-  .ha-code { fill: #cfc8ea; }
-  .ha-phone { fill: #0c0b10; stroke: #cfcfe0; stroke-width: 0.6; }
-  .ha-phone-screen { fill: #7a5cf0; opacity: 0.75; }
-  .ha-tap { fill: none; stroke: #fff; stroke-width: 1; opacity: 0; transform-box: fill-box; transform-origin: center; }
-  .ha-dock { fill: rgba(255, 255, 255, 0.35); }
+  .ha-axis { stroke: #3a3646; stroke-width: 0.5; }
+  .ha-spark { fill: none; stroke: #56d4e8; stroke-width: 0.9; stroke-linejoin: round; }
+  .ha-spark-fill { fill: rgba(86, 212, 232, 0.16); }
+  .ha-scroll { animation: ha-scroll 5s linear infinite; }
+  @keyframes ha-scroll { to { transform: translateX(-64px); } }
+  .ha-log { font-family: var(--nb-font-mono); font-size: 4.8px; fill: #cfcde0; white-space: pre; }
+  .ha-log .ok { fill: #5ee08a; }
+  .ha-menubar { fill: rgba(12, 11, 16, 0.55); }
+  .ha-mb { font-family: var(--nb-font-mono); font-size: 3.2px; fill: #fff; }
+  .ha-mb.b { font-weight: 700; }
+  .ha-xc { fill: #1e1c25; stroke: #3a3646; stroke-width: 0.4; }
+  .ha-xc-bar { fill: #2a2733; }
+  .ha-xc-side { fill: #25222e; }
+  .ha-xc-file { fill: #5d5870; }
+  .ha-xc-sel { fill: #7a5cf0; }
+  .ha-phone { fill: #0c0b10; stroke: #4a4658; stroke-width: 0.5; }
+  .ha-app { fill: #f4f3f8; }
+  .ha-app-head { fill: #7a5cf0; }
+  .ha-notch { fill: #0c0b10; }
+  .ha-app-row { fill: #e0ddea; }
+  .ha-app-btn { fill: #7a5cf0; }
+  .ha-tap { fill: none; stroke: #7a5cf0; stroke-width: 1; opacity: 0; transform-box: fill-box; transform-origin: center; }
+  .ha-dock { fill: rgba(255, 255, 255, 0.16); stroke: rgba(255, 255, 255, 0.25); stroke-width: 0.4; }
 
   .ha-card-bg { fill: #141218; stroke: color-mix(in oklch, var(--nb-foreground) 35%, transparent); stroke-width: 1; }
   .ha-card-title { font-family: var(--nb-font-mono); font-size: 6.5px; fill: #8e98a7; }
@@ -358,7 +407,7 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
   .ha-later, .ha-ok-f0, .ha-ok-r0 { opacity: 0; }
   .ha-typer { transform-box: fill-box; transform-origin: 0 50%; }
 
-  .ha-leader { stroke: color-mix(in oklch, var(--nb-foreground) 40%, transparent); stroke-dasharray: 2 2; }
+  .ha-leader { stroke: color-mix(in oklch, var(--nb-foreground) 45%, transparent); }
   .ha-anchor { fill: var(--nb-background); stroke: var(--nb-foreground); stroke-width: 1; }
   .ha-chip { fill: var(--nb-card); stroke: var(--nb-border-strong); stroke-width: 1; }
   .acc .ha-chip, .ha-fork .ha-chip { stroke: var(--rg-accent); }
@@ -378,5 +427,6 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
   .ha-phase-1 { color: var(--nb-foreground); }
   @media (prefers-reduced-motion: reduce) {
     .ha-phases { display: none; }
+    .ha-caret, .ha-scroll { animation: none; }
   }
 </style>
