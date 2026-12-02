@@ -82,7 +82,8 @@ if [ -n "${REGENT_PROXY:-}" ]; then
     echo "NODE_EXTRA_CA_CERTS=$ca"
     echo 'REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt'
     echo 'SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt'
-    printf '%s\n' "${REGENT_SECRET_ENV:-}" | tr ';' '\n' | grep -v '^$' || true
+    # NAME=placeholder pairs only: they end up as export lines in profile.d.
+    printf '%s\n' "${REGENT_SECRET_ENV:-}" | tr ';' '\n' | grep -E '^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_.-]+$' || true
     echo '# regent-egress end'
   } >> /etc/environment
   sed -n '/^# regent-egress begin$/,/^# regent-egress end$/p' /etc/environment | grep -v '^#' |

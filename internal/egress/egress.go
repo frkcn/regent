@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -25,6 +26,22 @@ import (
 
 // Port is where the proxy listens, on the guarded network's gateway.
 const Port = 3128
+
+// ValidEnvName returns an error unless name can be a secret's environment variable: a
+// shell name ([A-Za-z_][A-Za-z0-9_]*). The guest writes it into /etc/environment and a
+// profile.d script, where anything else could run as shell code.
+func ValidEnvName(name string) error {
+	if name == "" {
+		return errors.New("empty")
+	}
+	for i, r := range name {
+		if r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9' {
+			continue
+		}
+		return fmt.Errorf("%q: use letters, digits and _, not starting with a digit", name)
+	}
+	return nil
+}
 
 // Placeholder is what a guarded environment sees instead of secret name's value.
 func Placeholder(name string) string { return "regent-secret-" + name }

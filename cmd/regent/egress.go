@@ -86,6 +86,11 @@ func ensureGuard(ctx context.Context) (*env.Guard, error) {
 	// guest. Only outgoing connections from the Mac: the macOS firewall isn't involved.
 	g := &env.Guard{Network: egressNetwork, ProxyURL: fmt.Sprintf("http://127.0.0.1:%d", egress.Port), CAPEM: string(ca.PEM), Placeholders: map[string]string{}}
 	for _, s := range cfg.Secrets {
+		// secret set checks the name; this catches a config.toml edited by hand.
+		if err := egress.ValidEnvName(s.Env); err != nil {
+			return nil, &ui.Problem{What: "Secret " + s.Name + " has an invalid variable name " + err.Error(),
+				Fix: "regent secret set " + s.Name + " --env API_KEY --host ... (or fix it in " + store.ConfigPath() + ")"}
+		}
 		g.Placeholders[s.Name] = s.Env + "=" + egress.Placeholder(s.Name)
 	}
 	g.Sync = func() error {
@@ -392,6 +397,9 @@ func (a *app) secretCmd() *cobra.Command {
 			}
 			if envVar == "" || hosts == "" {
 				return &ui.Problem{What: "A secret needs --env and --host", Fix: "regent secret set " + name + " --env API_KEY --host api.example.com"}
+			}
+			if err := egress.ValidEnvName(envVar); err != nil {
+				return &ui.Problem{What: "Invalid --env " + err.Error(), Why: "It becomes a shell variable in the environment.", Fix: "--env API_KEY"}
 			}
 			if ref != "" {
 				if err := refFlag("--ref", ref); err != nil {

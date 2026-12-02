@@ -157,3 +157,24 @@ func TestSecretNotSentOverPlainHTTP(t *testing.T) {
 		t.Errorf("plain HTTP with a placeholder: %d %q, want 403", code, body)
 	}
 }
+
+func TestValidEnvName(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"ANTHROPIC_API_KEY": true,
+		"_x":                true,
+		"a1":                true,
+		"":                  false,
+		"1KEY":              false,
+		"KEY-NAME":          false,
+		"KEY NAME":          false,
+		"KEY=1":             false,
+		"K;touch /x":        false,
+		"K$(id)":            false,
+		"K\nexport X":       false,
+		"KÉY":               false,
+	} {
+		if err := ValidEnvName(name); (err == nil) != ok {
+			t.Errorf("ValidEnvName(%q) = %v, want ok=%v", name, err, ok)
+		}
+	}
+}
