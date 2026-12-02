@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -33,16 +38,21 @@ func (a *app) desktopCmd() *cobra.Command {
 			if !e.Desktop {
 				return &ui.Problem{What: name + " has no desktop", Fix: "regent reset " + name + " --desktop"}
 			}
-			target := fmt.Sprintf("http://localhost:%d/", desktopPort) // Screen Relay's viewer
-			if e.Backend == "tart" {
-				// macOS: Screen Relay needs its token; the viewer reads it from the fragment
-				// (on a localhost page only) and never sends it to a server in the URL.
-				if e.DesktopToken == "" {
-					return &ui.Problem{What: name + " predates Screen Relay on macOS", Fix: "regent reset " + name + " --wipe"}
-				}
-				target += "#token=" + e.DesktopToken
+			if e.Backend == "tart" && e.DesktopToken == "" {
+				return &ui.Problem{What: name + " predates Screen Relay on macOS", Fix: "regent reset " + name + " --wipe"}
 			}
 			t := ui.Stderr
+			// One forward per desktop: if one is open (another regent desktop, a Rex tab, the
+			// dashboard), show that one again.
+			if u := existingDesktop(cmd.Context(), e); u != "" {
+				if urlOnly {
+					fmt.Println(u)
+					return nil
+				}
+				fmt.Fprintf(os.Stderr, "%s %s's desktop is already open; showing it again %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, t.Dim(u))
+				return exec.Command("open", u).Run()
+			}
+			target := fmt.Sprintf("http://localhost:%d/", desktopPort) + desktopFragment(e) // Screen Relay's viewer
 			viewer := "your browser"
 			fmt.Fprintf(os.Stderr, "%s %s's desktop → %s %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, viewer, t.Dim("(Ctrl-C to stop)"))
 			argv := []string{"rex", "-S", name, "forward", "open", "-s", name}
@@ -54,4 +64,47 @@ func (a *app) desktopCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&urlOnly, "url-only", false, "print the address instead of opening the browser")
 	return cmd
+}
+
+// desktopFragment signs the viewer in on macOS: Screen Relay needs its token there, and the
+// viewer reads it from the fragment (on a localhost page only), so it never reaches a server.
+func desktopFragment(e *store.Env) string {
+	if e.Backend == "tart" && e.DesktopToken != "" {
+		return "#token=" + e.DesktopToken
+	}
+	return ""
+}
+
+// existingDesktop returns the address of a desktop forward already open for the
+// environment (Rex lists the forwards in its session), or "".
+func existingDesktop(ctx context.Context, e *store.Env) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "rex", "-S", e.Name, "forward", "ls", "-s", e.Name, "--json").Output()
+	if err != nil {
+		return ""
+	}
+	return desktopFromForwards(out, e)
+}
+
+func desktopFromForwards(out []byte, e *store.Env) string {
+	var v struct {
+		Forwards []struct {
+			State   string `json:"state"`
+			Listen  string `json:"listen"`
+			Connect string `json:"connect"`
+		} `json:"forwards"`
+	}
+	if json.Unmarshal(out, &v) != nil {
+		return ""
+	}
+	for _, f := range v.Forwards {
+		if f.State != "active" || f.Connect != fmt.Sprintf("localhost:%d", desktopPort) {
+			continue
+		}
+		if _, port, err := net.SplitHostPort(f.Listen); err == nil {
+			return "http://localhost:" + port + "/" + desktopFragment(e)
+		}
+	}
+	return ""
 }

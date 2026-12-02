@@ -12,7 +12,7 @@ import (
 )
 
 func newDash(rows ...env.Row) dashModel {
-	m := dashModel{ctx: context.Background(), t: ui.Stdout, busy: map[string]string{}, settled: map[string]bool{}, desktops: map[string]*desktop{},
+	m := dashModel{ctx: context.Background(), t: ui.Stdout, busy: map[string]string{}, settled: map[string]bool{}, desktops: map[string]*desktop{}, opening: map[string]bool{},
 		list: func(context.Context) ([]env.Row, error) { return nil, nil }, width: 100, height: 30}
 	nm, _ := m.Update(rowsMsg{rows: rows})
 	return nm.(dashModel)
@@ -101,5 +101,23 @@ func TestDesktopKeyOnlyForDesktops(t *testing.T) {
 	m = send(m, tea.KeyMsg{Type: tea.KeyDown})
 	if v := m.View(); !strings.Contains(v, "o desktop") || !strings.Contains(v, "press o to open it") {
 		t.Errorf("desktop key missing:\n%s", v)
+	}
+}
+
+func TestDesktopOpensOnce(t *testing.T) {
+	m := newDash(env.Row{Name: "b", State: "running", Desktop: true})
+	asked := 0
+	m.findDesktop = func(context.Context, string) string { asked++; return "" }
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	m = nm.(dashModel)
+	if cmd == nil || !m.opening["b"] {
+		t.Fatal("o didn't start opening the desktop")
+	}
+	// A second o while the first is under way opens nothing.
+	if _, cmd2 := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")}); cmd2 != nil {
+		t.Error("a second o started another desktop")
+	}
+	if msg := cmd(); msg.(desktopOpenMsg).name != "b" || asked != 1 {
+		t.Errorf("msg %+v, asked %d", msg, asked)
 	}
 }

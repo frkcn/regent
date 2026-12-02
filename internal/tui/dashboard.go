@@ -19,9 +19,10 @@ import (
 )
 
 // Run opens the dashboard. list returns the environments to show; it is called again
-// every few seconds and after each action.
-func Run(ctx context.Context, list func(context.Context) ([]env.Row, error)) error {
-	m := dashModel{ctx: ctx, t: ui.Stdout, list: list, busy: map[string]string{}, settled: map[string]bool{}, desktops: map[string]*desktop{}}
+// every few seconds and after each action. openDesktop returns the address of an
+// environment's desktop if one is already open (anywhere), or "".
+func Run(ctx context.Context, list func(context.Context) ([]env.Row, error), openDesktop func(context.Context, string) string) error {
+	m := dashModel{ctx: ctx, t: ui.Stdout, list: list, findDesktop: openDesktop, busy: map[string]string{}, settled: map[string]bool{}, desktops: map[string]*desktop{}, opening: map[string]bool{}}
 	final, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
 	if fm, ok := final.(dashModel); ok {
 		fm.closeDesktops()
@@ -68,6 +69,9 @@ type dashModel struct {
 	gen int
 	// desktops are the desktop forwards the dashboard opened (outside Rex), by name.
 	desktops map[string]*desktop
+	// opening holds desktops being opened, so a second o doesn't open another.
+	opening     map[string]bool
+	findDesktop func(context.Context, string) string
 }
 
 // desktop is a running regent desktop: its forward lasts as long as the process.
@@ -95,6 +99,13 @@ type desktopMsg struct {
 	err  error
 }
 type desktopExitMsg struct{ name string }
+
+// desktopOpenMsg says whether a desktop was already open: url is its address, or "".
+type desktopOpenMsg struct{ name, url string }
+
+// desktopSettledMsg ends the wait after opening a desktop in a Rex tab, by when its
+// forward is listed.
+type desktopSettledMsg struct{ name string }
 type tickMsg struct{}
 type execDoneMsg struct {
 	what string
@@ -266,6 +277,7 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.load()
 	case desktopMsg:
+		delete(m.opening, msg.name)
 		if msg.err != nil {
 			m.status, m.statusOK = "Couldn't open "+msg.name+"'s desktop: "+msg.err.Error(), false
 			return m, nil
@@ -275,6 +287,17 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, waitDesktop(msg.name, msg.d.proc)
 	case desktopExitMsg:
 		delete(m.desktops, msg.name)
+		delete(m.opening, msg.name)
+	case desktopSettledMsg:
+		delete(m.opening, msg.name)
+	case desktopOpenMsg:
+		if msg.url != "" {
+			delete(m.opening, msg.name)
+			_ = exec.Command("open", msg.url).Run()
+			m.status, m.statusOK = msg.name+"'s desktop is already open; showed it again", true
+			return m, nil
+		}
+		return m.launchDesktop(msg.name)
 	case tickMsg:
 		return m, tea.Batch(m.load(), tick())
 	case execDoneMsg:
@@ -360,9 +383,8 @@ func (m dashModel) open(r *env.Row) (tea.Model, tea.Cmd) {
 	return m, tea.ExecProcess(exec.Command("ssh", "-t", alias), func(err error) tea.Msg { return execDoneMsg{"Shell in " + r.Name, err} })
 }
 
-// openDesktop opens the environment's desktop: in a new Rex tab when the dashboard runs
-// in Rex (the forward lasts until that tab is closed), otherwise in the background,
-// open while the dashboard is.
+// openDesktop opens the environment's desktop, or shows it again if it is already open:
+// one forward per desktop.
 func (m dashModel) openDesktop(r *env.Row) (tea.Model, tea.Cmd) {
 	if !r.Desktop {
 		m.status, m.statusOK = r.Name+" has no desktop; add one with regent reset "+r.Name+" --desktop", false
@@ -372,25 +394,43 @@ func (m dashModel) openDesktop(r *env.Row) (tea.Model, tea.Cmd) {
 		m.status, m.statusOK = r.Name+" isn't running; press s to start it", false
 		return m, nil
 	}
-	if d := m.desktops[r.Name]; d != nil { // already forwarded: just show it again
-		_ = exec.Command("open", d.url).Run()
-		m.status, m.statusOK = "Opened "+r.Name+"'s desktop: "+d.url, true
+	if m.opening[r.Name] {
+		m.status, m.statusOK = "Opening "+r.Name+"'s desktop…", true
 		return m, nil
 	}
+	if d := m.desktops[r.Name]; d != nil {
+		_ = exec.Command("open", d.url).Run()
+		m.status, m.statusOK = r.Name+"'s desktop is already open; showed it again", true
+		return m, nil
+	}
+	m.opening[r.Name] = true
+	m.status, m.statusOK = "Opening "+r.Name+"'s desktop…", true
+	if m.findDesktop == nil {
+		return m.launchDesktop(r.Name)
+	}
+	ctx, name, find := m.ctx, r.Name, m.findDesktop
+	return m, func() tea.Msg { return desktopOpenMsg{name, find(ctx, name)} }
+}
+
+// launchDesktop starts a new desktop forward: in a new Rex tab when the dashboard runs in
+// Rex (the forward lasts until that tab is closed), otherwise in the background, open
+// while the dashboard is.
+func (m dashModel) launchDesktop(name string) (tea.Model, tea.Cmd) {
 	if os.Getenv("REX_BLOCK") != "" {
 		self, err := os.Executable()
 		if err == nil {
-			err = exec.Command("rex", "window", "new", r.Name+" desktop", "--", self, "desktop", r.Name).Run()
+			err = exec.Command("rex", "window", "new", name+" desktop", "--", self, "desktop", name).Run()
 		}
 		if err != nil {
+			delete(m.opening, name)
 			m.status, m.statusOK = "Couldn't open a Rex tab: "+err.Error(), false
-		} else {
-			m.status, m.statusOK = "Opened "+r.Name+"'s desktop; its Rex tab keeps it open", true
+			return m, nil
 		}
-		return m, nil
+		m.status, m.statusOK = "Opened "+name+"'s desktop; its Rex tab keeps it open", true
+		// Its forward takes a moment to be listed; until then, o waits instead of opening another.
+		return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return desktopSettledMsg{name} })
 	}
-	m.status, m.statusOK = "Opening "+r.Name+"'s desktop…", true
-	return m, startDesktop(r.Name)
+	return m, startDesktop(name)
 }
 
 func (m *dashModel) clampCursor() {

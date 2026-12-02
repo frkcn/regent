@@ -129,7 +129,13 @@ func main() {
 				return cmd.Help()
 			}
 			d := a.deps()
-			return tui.Run(cmd.Context(), func(ctx context.Context) ([]env.Row, error) { return env.List(ctx, d) })
+			return tui.Run(cmd.Context(), func(ctx context.Context) ([]env.Row, error) { return env.List(ctx, d) },
+				func(ctx context.Context, name string) string {
+					if e, err := store.Load(name); err == nil {
+						return existingDesktop(ctx, e)
+					}
+					return ""
+				})
 		},
 	}
 	root.PersistentFlags().BoolVarP(&a.verbose, "verbose", "v", false, "print every command regent runs")
