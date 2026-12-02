@@ -24,8 +24,9 @@ import (
 // Run opens the dashboard. list returns the environments to show; it is called again
 // every few seconds and after each action. openDesktop returns the address of an
 // environment's desktop if one is already open (anywhere), or "".
-func Run(ctx context.Context, list func(context.Context) ([]env.Row, error), openDesktop func(context.Context, string) string) error {
-	m := dashModel{ctx: ctx, t: ui.Stdout, list: list, findDesktop: openDesktop, busy: map[string]string{}, settled: map[string]bool{}, desktops: map[string]*desktop{}, opening: map[string]bool{}}
+// saved is the list as regent saved it (no states yet), shown until list returns.
+func Run(ctx context.Context, saved []env.Row, list func(context.Context) ([]env.Row, error), openDesktop func(context.Context, string) string) error {
+	m := dashModel{ctx: ctx, t: ui.Stdout, rows: saved, list: list, findDesktop: openDesktop, busy: map[string]string{}, settled: map[string]bool{}, desktops: map[string]*desktop{}, opening: map[string]bool{}}
 	final, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
 	if fm, ok := final.(dashModel); ok {
 		fm.closeDesktops()
@@ -482,6 +483,9 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "s":
 			if r := m.selected(); r != nil {
+				if r.State == "" {
+					return m, nil // not known yet: stop or start?
+				}
 				if r.State == "running" {
 					m.busy[r.Name], m.status = "stopping", ""
 					return m, tea.Batch(runQuiet(r.Name, "Stop", "stop", r.Name), m.spin())
@@ -516,6 +520,12 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // open starts a shell in the environment: in a new Rex tab when the dashboard runs in
 // Rex, otherwise in this terminal.
 func (m dashModel) open(r *env.Row) (tea.Model, tea.Cmd) {
+	if r.State == "" {
+		return m, nil // not known yet
+	}
+	if r.State == "" {
+		return m, nil // not known yet
+	}
 	if r.State != "running" {
 		m.status, m.statusOK = r.Name+" isn't running; press s to start it", false
 		return m, nil
@@ -771,12 +781,12 @@ func (m dashModel) View() string {
 		}
 	}
 	head := []string{
-		t.Paint(ui.Accent, t.Bold(t.G(ui.GBrand)+" regent")) + "   " + t.Dim(fit(fmt.Sprintf("%d environments · %d running", len(m.rows), running), w-11)),
+		t.Paint(ui.Accent, t.Bold(t.G(ui.GBrand)+" regent")) + "   " + t.Dim(fit(m.count(running), w-11)),
 		rule,
 	}
 	var body []string
 	switch {
-	case !m.loaded:
+	case !m.loaded && len(m.rows) == 0:
 		body = append(body, "  "+t.Dim("Loading…"))
 	case len(m.rows) == 0:
 		body = append(body, "", "  No environments yet. Press "+t.Paint(ui.Accent, "n")+" to create one.")
@@ -848,7 +858,7 @@ func (m dashModel) keyLine(w int) string {
 		keys = append(keys, key("enter", "shell"))
 		if r.State == "running" {
 			keys = append(keys, key("s", "stop"))
-		} else {
+		} else if r.State != "" {
 			keys = append(keys, key("s", "start"))
 		}
 		if r.Desktop {
@@ -918,6 +928,8 @@ func (m dashModel) table(w int) []string {
 		switch {
 		case m.busy[r.Name] != "":
 			states[i] = "● " + m.busy[r.Name] + "…"
+		case r.State == "": // not asked yet
+			states[i] = "…"
 		case r.State == "running":
 			states[i] = "● running"
 		case r.State == "missing":
@@ -1042,6 +1054,14 @@ func (m dashModel) table(w int) []string {
 
 // stateWidth fits every state, busy ones included ("◴ stopping…").
 const stateWidth = 11
+
+// count is the head's summary; until the first list it doesn't know what runs.
+func (m dashModel) count(running int) string {
+	if !m.loaded {
+		return fmt.Sprintf("%d environments", len(m.rows))
+	}
+	return fmt.Sprintf("%d environments · %d running", len(m.rows), running)
+}
 
 // cutANSI cuts a line with colors to w columns.
 func cutANSI(s string, w int) string {

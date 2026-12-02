@@ -1063,23 +1063,14 @@ type Row struct {
 
 // List returns every environment regent knows, with live state.
 func List(ctx context.Context, d Deps) ([]Row, error) {
-	envs, err := store.List()
+	rows, envs, err := saved()
 	if err != nil {
 		return nil, err
 	}
 	// Each machine is asked at once: the slowest one sets the time, not their sum.
-	rows := make([]Row, len(envs))
 	var wg sync.WaitGroup
 	for i, e := range envs {
-		r := Row{Name: e.Name, State: "missing", Profile: e.Profile, Agents: e.Agents, Tailscale: e.Tailscale,
-			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Desktop: e.Desktop, Created: e.Created, DesktopPort: e.DesktopPort}
-		if r.Agents == nil {
-			r.Agents = []string{}
-		}
-		if r.Mounts == nil {
-			r.Mounts = []string{}
-		}
-		rows[i] = r
+		rows[i].State = "missing"
 		if b := d.backend(e.Backend); b != nil {
 			wg.Add(1)
 			go func(i int, b vm.Backend, name string) {
@@ -1092,6 +1083,33 @@ func List(ctx context.Context, d Deps) ([]Row, error) {
 	}
 	wg.Wait()
 	return rows, nil
+}
+
+// Saved is the environments as regent saved them, without asking their machines: State
+// and IP are empty. It's instant, for showing the list while List runs.
+func Saved() ([]Row, error) {
+	rows, _, err := saved()
+	return rows, err
+}
+
+func saved() ([]Row, []*store.Env, error) {
+	envs, err := store.List()
+	if err != nil {
+		return nil, nil, err
+	}
+	rows := make([]Row, len(envs))
+	for i, e := range envs {
+		r := Row{Name: e.Name, Profile: e.Profile, Agents: e.Agents, Tailscale: e.Tailscale,
+			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Desktop: e.Desktop, Created: e.Created, DesktopPort: e.DesktopPort}
+		if r.Agents == nil {
+			r.Agents = []string{}
+		}
+		if r.Mounts == nil {
+			r.Mounts = []string{}
+		}
+		rows[i] = r
+	}
+	return rows, envs, nil
 }
 
 // FindKey adapts tailnet.Find to Deps.FindKey.

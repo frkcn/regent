@@ -129,7 +129,8 @@ func main() {
 				return cmd.Help()
 			}
 			d := a.deps()
-			return tui.Run(cmd.Context(), func(ctx context.Context) ([]env.Row, error) { return env.List(ctx, d) },
+			saved, _ := env.Saved()
+			return tui.Run(cmd.Context(), saved, func(ctx context.Context) ([]env.Row, error) { return env.List(ctx, d) },
 				func(ctx context.Context, name string) string {
 					if e, err := store.Load(name); err == nil {
 						return existingDesktop(ctx, e)

@@ -312,3 +312,22 @@ func TestColumnsDontMoveWhenBusy(t *testing.T) {
 var ansiRE = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 func plain(s string) string { return ansiRE.ReplaceAllString(s, "") }
+
+func TestSavedListShowsAtOnce(t *testing.T) {
+	m := newDash(env.Row{Name: "a", Agents: []string{"claude-code"}, CPUs: 4, Memory: "8G"})
+	m.loaded = false // only the saved list so far: no states
+	v := plain(m.View())
+	if strings.Contains(v, "Loading") || !strings.Contains(v, "a ") || !strings.Contains(v, "claude-code") || !strings.Contains(v, "…") {
+		t.Errorf("the saved list doesn't show while the states load:\n%s", v)
+	}
+	if strings.Contains(v, "running") {
+		t.Errorf("claims to know what's running before asking:\n%s", v)
+	}
+	if m2 := send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")}); m2.busy["a"] != "" {
+		t.Error("s acted on an environment whose state isn't known yet")
+	}
+	m = send(m, rowsMsg{rows: []env.Row{{Name: "a", State: "running", Agents: []string{"claude-code"}, CPUs: 4, Memory: "8G"}}})
+	if v := plain(m.View()); !strings.Contains(v, "● running") || !strings.Contains(v, "1 running") {
+		t.Errorf("the states don't fill in:\n%s", v)
+	}
+}
