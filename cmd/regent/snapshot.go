@@ -92,7 +92,7 @@ func (a *app) snapshotCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !yes {
-				if err := confirmByName(args[0]); err != nil {
+				if err := confirmRestore(args[0], args[1]); err != nil {
 					return err
 				}
 			}

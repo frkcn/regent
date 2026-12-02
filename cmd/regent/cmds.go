@@ -477,6 +477,26 @@ func confirmByName(name string) error {
 	return nil
 }
 
+// confirmRestore asks the user to type the environment's name before putting it back to
+// a snapshot. Its own question and fix: rm's would tell an agent to delete the machine.
+func confirmRestore(name, snap string) error {
+	fix := fmt.Sprintf("regent snapshot restore %s %s --yes", name, snap)
+	if !interactive() {
+		return &ui.Problem{What: "Restoring a snapshot needs confirmation",
+			Why: fmt.Sprintf("%s's system and home go back to %s; changes since are lost.", name, snap), Fix: fix}
+	}
+	t := ui.Stderr
+	fmt.Fprintf(os.Stderr, "This puts %s back to snapshot %s: its system and home as they were then.\nChanges since are lost.\n",
+		t.Bold(name), t.Bold(snap))
+	fmt.Fprintf(os.Stderr, "\nType %s to confirm: ", t.Bold(name))
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != name {
+		return &ui.Problem{What: "Not restored", Why: "The name didn't match."}
+	}
+	fmt.Fprintln(os.Stderr)
+	return nil
+}
+
 // keptFor names what an environment uses from the Mac's shared store: its shared items
 // and the git identity. rm leaves them for the other environments.
 func keptFor(name string) []string {
