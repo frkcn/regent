@@ -21,3 +21,6 @@
 
 # Local notes (ADRs, plan, style), kept out of the repo
 /docs/
+
+# Local tools for the site's images (README art, social card), kept out of the repo
+/site/scripts/

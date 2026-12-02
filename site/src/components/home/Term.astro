@@ -23,13 +23,13 @@ const { title = "~", html } = Astro.props;
     gap: 0.4rem;
     height: 2.1rem;
     padding: 0 0.9rem;
-    border-bottom: 1px solid #262626;
+    border-bottom: 1px solid var(--rg-term-rule);
   }
   .term-bar span { width: 0.6rem; height: 0.6rem; border-radius: 50%; }
   .term-bar span:nth-child(1) { background: #ff8080; }
   .term-bar span:nth-child(2) { background: #f5c451; }
   .term-bar span:nth-child(3) { background: #5ee08a; }
-  .term-bar em { margin-left: auto; font-style: normal; color: #8e98a7; font-size: 0.72rem; }
+  .term-bar em { margin-left: auto; font-style: normal; color: var(--rg-scr-mut); font-size: 0.72rem; }
   pre {
     margin: 0;
     padding: 1rem 1.2rem 1.2rem;
@@ -40,11 +40,11 @@ const { title = "~", html } = Astro.props;
     background: transparent;
     color: inherit;
   }
-  pre :global(.acc) { color: #b49cff; }
-  pre :global(.ok) { color: #5ee08a; }
-  pre :global(.warn) { color: #f5c451; }
-  pre :global(.err) { color: #ff8080; }
-  pre :global(.info) { color: #56d4e8; }
-  pre :global(.mut) { color: #8e98a7; }
+  pre :global(.acc) { color: var(--rg-scr-acc); }
+  pre :global(.ok) { color: var(--rg-scr-ok); }
+  pre :global(.warn) { color: var(--rg-scr-warn); }
+  pre :global(.err) { color: var(--rg-scr-err); }
+  pre :global(.info) { color: var(--rg-scr-info); }
+  pre :global(.mut) { color: var(--rg-scr-mut); }
   pre :global(.b) { font-weight: 700; }
 </style>

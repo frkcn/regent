@@ -38,8 +38,17 @@
 	--nb-sidebar-width: 17rem;
 	--nb-content-max: 46rem;
 
-	--rg-term-bg: #141218;
-	--rg-term-fg: #e8e6ee;
+	/* Terminals and screens drawn on the page follow the mode too. */
+	--rg-term-bg: #ffffff;
+	--rg-term-fg: #1f1d26;
+	--rg-term-rule: #e4e2ea;
+	--rg-scr-fg: #1f1d26;
+	--rg-scr-mut: #6b6878;
+	--rg-scr-acc: #6a4ee0;
+	--rg-scr-ok: #18874a;
+	--rg-scr-warn: #a86a00;
+	--rg-scr-err: #d23c3c;
+	--rg-scr-info: #0b7f94;
 	--rg-shadow: #e2dcf5;
 	/* regent's theme roles (internal/ui/theme.go), and the accent darkened enough
 	   to read on the light background. */
@@ -63,6 +72,15 @@
 	--nb-brand: #e6e6e6;
 	--nb-link: #7aa7ff;
 	--rg-term-bg: #0c0b10;
+	--rg-term-fg: #e8e6ee;
+	--rg-term-rule: #262626;
+	--rg-scr-fg: #e8e6ee;
+	--rg-scr-mut: #8e98a7;
+	--rg-scr-acc: #b49cff;
+	--rg-scr-ok: #5ee08a;
+	--rg-scr-warn: #f5c451;
+	--rg-scr-err: #ff8080;
+	--rg-scr-info: #56d4e8;
 	--rg-shadow: #24202e;
 	--rg-accent: #b49cff;
 }

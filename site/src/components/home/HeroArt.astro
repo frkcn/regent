@@ -159,10 +159,10 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
   <svg viewBox="-245 -175 552 495" role="img">
     <defs>
       <linearGradient id="ha-g-term" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#1f1b29" /><stop offset="1" stop-color="#110f15" />
+        <stop offset="0" style="stop-color: var(--ha-scr-1)" /><stop offset="1" style="stop-color: var(--ha-scr-2)" />
       </linearGradient>
       <linearGradient id="ha-g-wall" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#6a52d6" /><stop offset="0.5" stop-color="#2e2556" /><stop offset="1" stop-color="#15111f" />
+        <stop offset="0" style="stop-color: var(--ha-wall-1)" /><stop offset="0.5" style="stop-color: var(--ha-wall-2)" /><stop offset="1" style="stop-color: var(--ha-wall-3)" />
       </linearGradient>
       <clipPath id="ha-clip-chart" clipPathUnits="userSpaceOnUse"><rect x="4" y="10" width="62" height="16" /></clipPath>
       {cmdLines.map((c) => (
@@ -280,8 +280,8 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
             {[0, 1, 2].map((k) => <circle cx={8 + k * 3.6} cy="12" r="1" class={"ha-light l" + k} />)}
             <rect x="4" y="15" width="12" height="44" class="ha-xc-side" />
             {[0, 1, 2, 3, 4].map((k) => <rect x="6" y={18 + k * 5} width={[8, 6, 7, 5, 8][k]} height="1.6" class={k === 1 ? "ha-xc-sel" : "ha-xc-file"} />)}
-            {[["#b49cff", 0, 14], ["#e8e6ee", 3, 22], ["#56d4e8", 3, 16], ["#e8e6ee", 6, 20], ["#5ee08a", 6, 12], ["#e8e6ee", 3, 8], ["#b49cff", 0, 4]].map(([c, ind, w], k) => (
-              <rect x={19 + (ind as number)} y={19 + k * 5.2} width={w} height="1.8" rx="0.5" fill={c as string} opacity="0.85" />
+            {[["acc", 0, 14], ["fg", 3, 22], ["info", 3, 16], ["fg", 6, 20], ["ok", 6, 12], ["fg", 3, 8], ["acc", 0, 4]].map(([c, ind, w], k) => (
+              <rect x={19 + (ind as number)} y={19 + k * 5.2} width={w} height="1.8" rx="0.5" class={"ha-code " + c} opacity="0.85" />
             ))}
             <!-- The simulator -->
             <rect x="64" y="11" width="22" height="46" rx="4.5" class="ha-phone" />
@@ -347,6 +347,21 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
     --ha-line: color-mix(in oklch, var(--nb-foreground) 50%, transparent);
     --ha-top: var(--nb-card);
     --ha-acc-top: color-mix(in oklch, var(--nb-card) 82%, var(--rg-accent));
+    /* The screens inside the drawing follow the page: light here, dark below. */
+    --ha-scr-1: #ffffff; --ha-scr-2: #f3f2f7;
+    --ha-card: #ffffff; --ha-bar: #ecebf1; --ha-rule: #dcdae4; --ha-log: #3d3a48;
+    --ha-wall-1: #cbbdff; --ha-wall-2: #e6e0ff; --ha-wall-3: #f8f7fc;
+    --ha-menubar: rgba(255, 255, 255, 0.6); --ha-menubar-fg: #1f1d26;
+    --ha-xc: #ffffff; --ha-side: #f5f4f8; --ha-file: #cbc8d6;
+    --ha-dock: rgba(255, 255, 255, 0.6); --ha-dock-line: rgba(0, 0, 0, 0.12);
+  }
+  :global([data-mode="dark"]) .ha {
+    --ha-scr-1: #1f1b29; --ha-scr-2: #110f15;
+    --ha-card: #141218; --ha-bar: #2a2633; --ha-rule: #3a3646; --ha-log: #cfcde0;
+    --ha-wall-1: #6a52d6; --ha-wall-2: #2e2556; --ha-wall-3: #15111f;
+    --ha-menubar: rgba(12, 11, 16, 0.55); --ha-menubar-fg: #fff;
+    --ha-xc: #1e1c25; --ha-side: #25222e; --ha-file: #5d5870;
+    --ha-dock: rgba(255, 255, 255, 0.16); --ha-dock-line: rgba(255, 255, 255, 0.25);
   }
   svg { width: 100%; height: auto; overflow: visible; display: block; }
   polygon { stroke: var(--ha-line); stroke-width: 1; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
@@ -366,28 +381,30 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
   .ha-dot { fill: var(--rg-success); }
 
   .ha-glass { stroke: color-mix(in oklch, var(--nb-foreground) 45%, transparent); stroke-width: 0.6; }
-  .ha-tbar { fill: #2a2633; }
+  .ha-tbar { fill: var(--ha-bar); }
   .ha-light.l0 { fill: #ff8080; } .ha-light.l1 { fill: #f5c451; } .ha-light.l2 { fill: #5ee08a; }
-  .ha-ttl { font-family: var(--nb-font-mono); font-size: 4.2px; fill: #8e98a7; }
-  .ha-term { font-family: var(--nb-font-mono); font-size: 5.6px; fill: #e8e6ee; }
-  .ha-term.ok { fill: #5ee08a; }
-  .ha-term.mut { fill: #8e98a7; }
-  .ha-caret { fill: #b49cff; animation: ha-blink 1s steps(2) infinite; }
+  .ha-ttl { font-family: var(--nb-font-mono); font-size: 4.2px; fill: var(--rg-scr-mut); }
+  .ha-term { font-family: var(--nb-font-mono); font-size: 5.6px; fill: var(--rg-scr-fg); }
+  .ha-term.ok { fill: var(--rg-scr-ok); }
+  .ha-term.mut { fill: var(--rg-scr-mut); }
+  .ha-caret { fill: var(--rg-scr-acc); animation: ha-blink 1s steps(2) infinite; }
   @keyframes ha-blink { 50% { opacity: 0; } }
-  .ha-axis { stroke: #3a3646; stroke-width: 0.5; }
-  .ha-spark { fill: none; stroke: #56d4e8; stroke-width: 0.9; stroke-linejoin: round; }
-  .ha-spark-fill { fill: rgba(86, 212, 232, 0.16); }
+  .ha-axis { stroke: var(--ha-rule); stroke-width: 0.5; }
+  .ha-spark { fill: none; stroke: var(--rg-scr-info); stroke-width: 0.9; stroke-linejoin: round; }
+  .ha-spark-fill { fill: color-mix(in oklch, var(--rg-scr-info) 16%, transparent); }
   .ha-scroll { animation: ha-scroll 5s linear infinite; }
   @keyframes ha-scroll { to { transform: translateX(-64px); } }
-  .ha-log { font-family: var(--nb-font-mono); font-size: 4.8px; fill: #cfcde0; white-space: pre; }
-  .ha-log .ok { fill: #5ee08a; }
-  .ha-menubar { fill: rgba(12, 11, 16, 0.55); }
-  .ha-mb { font-family: var(--nb-font-mono); font-size: 3.2px; fill: #fff; }
+  .ha-log { font-family: var(--nb-font-mono); font-size: 4.8px; fill: var(--ha-log); white-space: pre; }
+  .ha-log .ok { fill: var(--rg-scr-ok); }
+  .ha-menubar { fill: var(--ha-menubar); }
+  .ha-mb { font-family: var(--nb-font-mono); font-size: 3.2px; fill: var(--ha-menubar-fg); }
   .ha-mb.b { font-weight: 700; }
-  .ha-xc { fill: #1e1c25; stroke: #3a3646; stroke-width: 0.4; }
-  .ha-xc-bar { fill: #2a2733; }
-  .ha-xc-side { fill: #25222e; }
-  .ha-xc-file { fill: #5d5870; }
+  .ha-xc { fill: var(--ha-xc); stroke: var(--ha-rule); stroke-width: 0.4; }
+  .ha-xc-bar { fill: var(--ha-bar); }
+  .ha-xc-side { fill: var(--ha-side); }
+  .ha-xc-file { fill: var(--ha-file); }
+  .ha-code.acc { fill: var(--rg-scr-acc); } .ha-code.fg { fill: var(--rg-scr-fg); }
+  .ha-code.info { fill: var(--rg-scr-info); } .ha-code.ok { fill: var(--rg-scr-ok); }
   .ha-xc-sel { fill: #7a5cf0; }
   .ha-phone { fill: #0c0b10; stroke: #4a4658; stroke-width: 0.5; }
   .ha-app { fill: #f4f3f8; }
@@ -396,14 +413,14 @@ const workAt = (c: (typeof cursors)[number]) => { const w = c.path.find(([p]) =>
   .ha-app-row { fill: #e0ddea; }
   .ha-app-btn { fill: #7a5cf0; }
   .ha-tap { fill: none; stroke: #7a5cf0; stroke-width: 1; opacity: 0; transform-box: fill-box; transform-origin: center; }
-  .ha-dock { fill: rgba(255, 255, 255, 0.16); stroke: rgba(255, 255, 255, 0.25); stroke-width: 0.4; }
+  .ha-dock { fill: var(--ha-dock); stroke: var(--ha-dock-line); stroke-width: 0.4; }
 
-  .ha-card-bg { fill: #141218; stroke: color-mix(in oklch, var(--nb-foreground) 35%, transparent); stroke-width: 1; }
-  .ha-card-title { font-family: var(--nb-font-mono); font-size: 6.5px; fill: #8e98a7; }
-  .ha-cmd { font-family: var(--nb-font-mono); font-size: 7.5px; fill: #e8e6ee; }
-  .ha-prompt { fill: #b49cff; }
-  .ha-check { fill: #5ee08a; }
-  .ha-out { fill: #8e98a7; }
+  .ha-card-bg { fill: var(--ha-card); stroke: color-mix(in oklch, var(--nb-foreground) 35%, transparent); stroke-width: 1; }
+  .ha-card-title { font-family: var(--nb-font-mono); font-size: 6.5px; fill: var(--rg-scr-mut); }
+  .ha-cmd { font-family: var(--nb-font-mono); font-size: 7.5px; fill: var(--rg-scr-fg); }
+  .ha-prompt { fill: var(--rg-scr-acc); }
+  .ha-check { fill: var(--rg-scr-ok); }
+  .ha-out { fill: var(--rg-scr-mut); }
   .ha-later, .ha-ok-f0, .ha-ok-r0 { opacity: 0; }
   .ha-typer { transform-box: fill-box; transform-origin: 0 50%; }
 
