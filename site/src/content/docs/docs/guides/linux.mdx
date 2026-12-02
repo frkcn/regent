@@ -15,13 +15,16 @@ regent create api --agents claude-code,codex --cpus 4 --memory 8G
 
 | Flag | What it does |
 | --- | --- |
+| `--profile` | `linux` (the default), `macos` or `xcode`. See [macOS and Xcode](/docs/guides/macos/) |
 | `--agents` | Coding agents to install: IDs separated by commas, `detected` (those on this Mac) or `none` |
 | `--desktop` | Add a desktop (Xfce, Chromium). See [Desktops and screens](/docs/guides/desktop/) |
 | `--cpus`, `--memory` | Resources. Defaults: 4 CPUs, 8G |
 | `--mount` | Share a host folder. See [Host folders](/docs/guides/mounts/) |
 | `--network` | `ssh` (this Mac only) or `tailnet`. See [Reach an environment](/docs/guides/network/) |
 | `--share` | Logins to share. See [Logins and sharing](/docs/guides/sharing/) |
-| `--egress guarded` | Internet only through an allowlist. See [Guarded egress](/docs/guides/egress/) |
+| `--egress guarded` | Internet only through an allowlist (`--allow` adds hosts, `--secret` gives it secrets). See [Guarded egress](/docs/guides/egress/) |
+| `--dns` | DNS server for the environment and image builds. Default: `1.1.1.1` |
+| `--wait` | With `--network tailnet`, wait for the HTTPS certificate (up to 5 minutes) instead of finishing it in the background |
 | `--idle-stop` | Stop it after this long unused. See [Idle stop](/docs/guides/idle-stop/) |
 
 ## Agents

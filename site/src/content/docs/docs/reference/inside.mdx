@@ -32,4 +32,6 @@ ssh regent-dev "bash -lc 'node --version'"
 ## macOS
 
 - **User:** `admin`, with passwordless sudo.
+- **Home:** inside the machine, not on a separate volume. `regent reset` needs `--wipe`, which
+  replaces it.
 - The `xcode` profile has Xcode and the simulators.

@@ -30,3 +30,7 @@ regent desktop ios           # its screen, in your browser
 
 The user is `admin`, with passwordless sudo. Everything else works as it does on Linux:
 `stop`, `start`, `snapshot`, `fork`, `rm`, `screen`.
+
+The home is inside the machine, not on a separate volume, so `regent reset` needs `--wipe`
+there: it replaces the whole machine, files and logins included. Take a snapshot first if you
+might want them back.
