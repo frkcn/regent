@@ -36,6 +36,12 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
 
 <BaseLayout title="Disposable machines for your agents, on your Mac" description={config.description} socialImageAlt="Regent: disposable machines for your agents, on your Mac. A terminal creates, forks and removes machines with regent.">
   <div class="home">
+    <a class="announce" href="https://c4n.dev/blog/long-live-local-development">
+      <span class="announce-tag">[ New ]</span>
+      <span class="announce-text">Long Live Local Development: why I built Regent</span>
+      <span class="announce-go">Read the post <span class="announce-arrow" aria-hidden="true">→</span></span>
+    </a>
+
     <header class="top">
       <a href="/" class="rg-brand plain"><Logo class="mark h-3.5 w-3.5" /> Regent</a>
       <nav>
@@ -254,6 +260,14 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
 
 <style>
   .home { max-width: 76rem; margin: 0 auto; padding: 0 2rem; font-size: 0.8125rem; line-height: 1.7rem; }
+  .announce { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0.25rem 0.9rem; margin-top: 1rem; padding: 0.55rem 1rem; border: 1px solid color-mix(in oklch, var(--rg-accent) 35%, var(--nb-border)); background: color-mix(in oklch, var(--nb-card) 92%, var(--rg-accent)); color: var(--nb-foreground); font-size: 0.75rem; line-height: 1.3rem; text-decoration: none; transition: border-color 0.2s; }
+  .announce:hover { border-color: var(--rg-accent); }
+  .announce-tag { color: var(--rg-accent); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
+  .announce-go { color: var(--nb-muted-foreground); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.7rem; }
+  .announce:hover .announce-go { color: var(--rg-accent); }
+  .announce-arrow { display: inline-block; transition: transform 0.2s; }
+  .announce:hover .announce-arrow { transform: translateX(3px); }
+  @media (prefers-reduced-motion: reduce) { .announce, .announce-arrow { transition: none; } .announce:hover .announce-arrow { transform: none; } }
   .top { display: flex; align-items: center; justify-content: space-between; height: 4rem; }
   .top nav { display: flex; align-items: center; gap: 1.25rem; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
   .plain { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--nb-foreground); text-decoration: none; }
