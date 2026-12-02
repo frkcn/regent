@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -85,20 +84,24 @@ func ensureTart(ctx context.Context) error {
 
 // hasImage reports whether tart has the OCI image ref.
 func hasImage(ctx context.Context, ref string) bool {
-	out, err := exec.CommandContext(ctx, "tart", "list", "--format", "json").Output()
-	if err != nil {
-		return false
-	}
-	var vms []struct{ Name, Source string }
-	if json.Unmarshal(out, &vms) != nil {
-		return false
-	}
-	for _, v := range vms {
-		if v.Source == "OCI" && (v.Name == ref || strings.HasPrefix(v.Name, strings.TrimSuffix(ref, ":latest")+"@")) {
-			return true
+	// Tart's cache on disk (TART_HOME, else ~/.tart): cache/OCIs/HOST/REPO/TAG-or-DIGEST.
+	// tart list would say the same but sizes every cached image first (about 2 s).
+	home := os.Getenv("TART_HOME")
+	if home == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return false
 		}
+		home = filepath.Join(h, ".tart")
 	}
-	return false
+	repo, tag := ref, "latest"
+	if i := strings.LastIndex(ref, "@"); i >= 0 {
+		repo, tag = ref[:i], ref[i+1:]
+	} else if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		repo, tag = ref[:i], ref[i+1:]
+	}
+	_, err := os.Stat(filepath.Join(home, "cache", "OCIs", filepath.FromSlash(repo), tag))
+	return err == nil
 }
 
 // ensureMacImage downloads a macOS profile's base image after asking, checking the disk
