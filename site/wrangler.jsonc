@@ -1,7 +1,6 @@
 {
   // The static site on Workers static assets, served at https://regent.c4n.dev.
   // Deploy from site/: pnpm build && wrangler deploy
-  "$schema": "node_modules/wrangler/config-schema.json",
   "name": "regent-site",
   "compatibility_date": "2026-12-01",
   "assets": {
