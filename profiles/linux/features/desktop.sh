@@ -53,17 +53,6 @@ ln -sfn /opt/regent/screen-relay/engine "$link"
   done
 ) &
 
-# The shared browser: what agents drive (through regent-browser-mcp) is what you see.
-# Debugging only on the environment's localhost; started again if it's closed.
-(
-  while :; do
-    chromium --no-first-run --no-default-browser-check --start-maximized --hide-crash-restore-bubble \
-      --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
-      --user-data-dir="$HOME/.config/regent-browser" about:blank >/dev/null 2>&1
-    sleep 2
-  done
-) &
-
 # Tell Claude Code about it (once; its user settings may be shared with other environments).
 (
   . /etc/profile.d/regent-share.sh 2>/dev/null
@@ -75,13 +64,26 @@ wait
 EOF
 chmod 0755 /opt/regent/bin/regent-desktop
 
-# The shared browser's MCP server (Google's Chrome DevTools MCP), for agents: it attaches to
-# the Chromium the desktop shows, so you watch what the agent does and can take over.
+# The shared browser. Chromium isn't started with the desktop: you open it (menu, link,
+# chromium in a terminal) or an agent does, and closing it closes it. Every Chromium here is
+# the same one, so an agent sees and drives what you see: one profile, and debugging on the
+# environment's localhost.
+sudo tee /etc/chromium.d/regent >/dev/null <<'EOF'
+# regent: the desktop's shared browser (see regent-browser-mcp).
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --user-data-dir=$HOME/.config/regent-browser --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --no-first-run --start-maximized --hide-crash-restore-bubble"
+EOF
+
+# Its MCP server for agents (Google's Chrome DevTools MCP): it attaches to the Chromium that's
+# open, or else opens it on the desktop the first time the agent uses the browser and closes
+# it when the agent's session ends.
 npm install -g chrome-devtools-mcp >/dev/null 2>&1
 cat > /opt/regent/bin/regent-browser-mcp <<'EOF'
 #!/bin/sh
-# Chrome DevTools MCP, attached to the desktop's browser (started by regent-desktop).
-exec chrome-devtools-mcp --browserUrl http://127.0.0.1:9222 "$@"
+export DISPLAY="${DISPLAY:-:1}"
+if curl -fsS -m 1 http://127.0.0.1:9222/json/version >/dev/null 2>&1; then
+  exec chrome-devtools-mcp --browserUrl http://127.0.0.1:9222 "$@"
+fi
+exec chrome-devtools-mcp --executablePath /usr/bin/chromium --userDataDir "$HOME/.config/regent-browser" "$@"
 EOF
 chmod 0755 /opt/regent/bin/regent-browser-mcp
 chromium --version
