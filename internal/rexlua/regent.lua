@@ -115,39 +115,6 @@ rex.action{ name = "regent_new", title = "Regent: New Environment", run = functi
   local args = { "create", name, "--profile=" .. profile }
   local asked = false
 
-  -- Connection.
-  local network = c.network.default
-  if network == "" then
-    local tailnet = { id = "tailnet", title = "Tailscale, with ssh as backup", icon = "globe",
-      subtitle = "Open it from any of your devices (recommended)" }
-    if not c.network.connected then
-      tailnet.subtitle = "Connect regent to your tailnet first: regent tailnet setup"
-    end
-    network = answer(rex.ui.pick{ title = "How should Rex reach " .. name .. "?", confirm = "Next", items = {
-      tailnet,
-      { id = "ssh", title = "ssh only", subtitle = "From this Mac only", icon = "terminal" },
-    } })
-    if not network then return end
-    if network == "tailnet" and not c.network.connected then
-      error("regent isn't connected to your tailnet yet: run regent tailnet setup in a terminal, then try again", 0)
-    end
-    asked = true
-  end
-  args[#args + 1] = "--network=" .. network
-
-  -- Agents.
-  local agents = c.agents.default
-  if agents == nil then
-    local items = {}
-    for _, a in ipairs(c.agents.all) do
-      items[#items + 1] = { id = a.id, title = a.name, detail = a.note, icon = "package", selected = a.selected }
-    end
-    agents = answers(rex.ui.pick{ title = "Agents to install in " .. name, confirm = "Next", multiple = true, items = items })
-    if not agents then return end
-    asked = true
-  end
-  args[#args + 1] = "--agents=" .. join(agents)
-
   -- A Linux desktop (Xfce, Chromium), opened with Regent: Open Desktop….
   local desktop = profile ~= "linux" and "no" or answer(rex.ui.pick{ title = "Add a Linux desktop to " .. name .. "?", confirm = "Next", items = {
     { id = "no", title = "No", subtitle = "Terminal only" },
@@ -192,6 +159,39 @@ rex.action{ name = "regent_new", title = "Regent: New Environment", run = functi
     args[#args + 1] = "--idle-stop=" .. idle
     asked = true
   end
+
+  -- Connection.
+  local network = c.network.default
+  if network == "" then
+    local tailnet = { id = "tailnet", title = "Tailscale, with ssh as backup", icon = "globe",
+      subtitle = "Open it from any of your devices (recommended)" }
+    if not c.network.connected then
+      tailnet.subtitle = "Connect regent to your tailnet first: regent tailnet setup"
+    end
+    network = answer(rex.ui.pick{ title = "How should Rex reach " .. name .. "?", confirm = "Next", items = {
+      tailnet,
+      { id = "ssh", title = "ssh only", subtitle = "From this Mac only", icon = "terminal" },
+    } })
+    if not network then return end
+    if network == "tailnet" and not c.network.connected then
+      error("regent isn't connected to your tailnet yet: run regent tailnet setup in a terminal, then try again", 0)
+    end
+    asked = true
+  end
+  args[#args + 1] = "--network=" .. network
+
+  -- Agents.
+  local agents = c.agents.default
+  if agents == nil then
+    local items = {}
+    for _, a in ipairs(c.agents.all) do
+      items[#items + 1] = { id = a.id, title = a.name, detail = a.note, icon = "package", selected = a.selected }
+    end
+    agents = answers(rex.ui.pick{ title = "Agents to install in " .. name, confirm = "Next", multiple = true, items = items })
+    if not agents then return end
+    asked = true
+  end
+  args[#args + 1] = "--agents=" .. join(agents)
 
   -- Sharing: the items for the chosen agents, plus the GitHub login.
   local shared = c.share.default
