@@ -25,7 +25,6 @@ import (
 	"github.com/frkcn/regent/internal/sshconf"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/tailnet"
-	"github.com/frkcn/regent/internal/tui"
 	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/internal/vm/applecontainer"
 	"github.com/frkcn/regent/internal/vm/tart"
@@ -144,31 +143,18 @@ func main() {
 		Use:   "regent",
 		Short: "Disposable Linux and macOS environments on your Mac, for you and your agents",
 		Long: "Disposable Linux and macOS environments on your Mac, for you and your agents.\n\n" +
-			"Run regent with no arguments in a terminal to open the dashboard. With Rex or herdr\n" +
-			"installed, every environment is listed there too. Agents learn regent from its skill:\n" +
-			"regent skill setup.",
+			"Open the dashboard with regent dashboard (or regent dash). With Rex or herdr installed,\n" +
+			"every environment is listed there too. Agents learn regent from its skill: regent skill\n" +
+			"setup.",
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if !interactive() {
-				return cmd.Help()
-			}
-			d := a.deps()
-			saved, _ := env.Saved()
-			return tui.Run(cmd.Context(), saved, func(ctx context.Context) ([]env.Row, error) { return env.List(ctx, d) },
-				func(ctx context.Context, name string) string {
-					if e, err := store.Load(name); err == nil {
-						return existingDesktop(ctx, e)
-					}
-					return ""
-				})
-		},
 	}
 	root.PersistentFlags().BoolVarP(&a.verbose, "verbose", "v", false, "print every command regent runs")
 	root.PersistentFlags().BoolVarP(&a.quiet, "quiet", "q", false, "one live line instead of every step")
-	root.AddCommand(a.rexCmd(), a.skillCmd(), a.screenCmd(), a.idleCmd(), a.sshProxyCmd(), a.pruneCmd(), a.egressCmd(), a.secretCmd(), a.snapshotCmd(), a.forkCmd(), a.setupCmd(), a.desktopCmd(), a.createCmd(), a.startCmd(), a.stopCmd(), a.resetCmd(), a.rmCmd(), a.forwardCmd(), a.lsCmd(), a.sshCmd(),
+	root.SetVersionTemplate(versionText() + "\n")
+	root.AddCommand(a.dashboardCmd(), a.versionCmd(), a.rexCmd(), a.skillCmd(), a.screenCmd(), a.idleCmd(), a.sshProxyCmd(), a.pruneCmd(), a.egressCmd(), a.secretCmd(), a.snapshotCmd(), a.forkCmd(), a.setupCmd(), a.desktopCmd(), a.createCmd(), a.startCmd(), a.stopCmd(), a.resetCmd(), a.rmCmd(), a.forwardCmd(), a.lsCmd(), a.sshCmd(),
 		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd(), a.tailnetCmd(), a.configCmd(), a.shareCmd())
 	root.InitDefaultCompletionCmd()
 	if c, _, err := root.Find([]string{"completion"}); err == nil && c != root {

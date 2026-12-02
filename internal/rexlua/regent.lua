@@ -316,7 +316,7 @@ rex.action{ name = "regent_dashboard", title = "Regent: Dashboard", run = functi
   local r = rex.call("session.new_window", {
     session_id = ctx.session_id,
     window_label = "regent",
-    layout = { block = { flavor = SHELL, label = "regent", options = { command = { "/usr/bin/env", "REGENT_NOTICE=1", REGENT }, interactive = true } } },
+    layout = { block = { flavor = SHELL, label = "regent", options = { command = { "/usr/bin/env", "REGENT_NOTICE=1", REGENT, "dashboard" }, interactive = true } } },
   })
   focus(ctx, r and r.block_ids and r.block_ids[1])
   return r

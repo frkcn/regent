@@ -9,8 +9,8 @@ The installed binary is the authority: `regent --help` and `regent COMMAND --hel
 
 ## Rules
 
-- Never run bare `regent`: it opens the dashboard (a full-screen TUI). Never run a command
-  that asks a question: pass every choice as a flag (below). Without a terminal regent
+- Never run `regent dashboard`: it's a full-screen TUI for people. Never run a command that
+  asks a question: pass every choice as a flag (below). Without a terminal regent
   doesn't ask; a missing choice fails with the flag to add.
 - Read state from `regent ls --json`; don't guess names, states or addresses.
 - Delete what you create when the task is done (`regent rm NAME --yes`), unless the user
