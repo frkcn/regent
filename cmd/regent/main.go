@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -181,6 +182,7 @@ func main() {
 		c.AddCommand(a.completionInstallCmd(root))
 	}
 	addCompletions(root)
+	requireSubcommands(root)
 
 	err := root.ExecuteContext(ctx)
 	if a.trace != nil {
@@ -195,4 +197,25 @@ func main() {
 // interactive reports whether a person is at the terminal (stdin and stderr are TTYs).
 func interactive() bool {
 	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
+}
+
+// requireSubcommands gives every command group (regent, regent snapshot, ...) a run that
+// shows its help when called alone and fails on anything else. Without one, cobra prints
+// the help for regent bogus or regent snapshot save and exits 0, and an agent takes that
+// for success.
+func requireSubcommands(c *cobra.Command) {
+	for _, sub := range c.Commands() {
+		requireSubcommands(sub)
+	}
+	if !c.HasSubCommands() || c.Runnable() {
+		return
+	}
+	c.Args = cobra.ArbitraryArgs
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		if len(args) > 0 {
+			return &ui.Problem{What: fmt.Sprintf("Unknown command %q for %s", args[0], cmd.CommandPath()),
+				Fix: cmd.CommandPath() + " --help"}
+		}
+		return cmd.Help()
+	}
 }
