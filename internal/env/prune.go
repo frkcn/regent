@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/frkcn/regent/internal/store"
@@ -114,12 +115,11 @@ func Prune(ctx context.Context, d Deps) (*Pruned, error) {
 // cacheInUse reports whether a build cache entry (<profile>-<hash>, or its .log) belongs
 // to an image whose lock is held.
 func cacheInUse(entry string) bool {
-	entry = strings.TrimSuffix(entry, ".log")
-	i := strings.LastIndex(entry, "-")
-	if i < 0 {
+	m := cacheEntry.FindStringSubmatch(strings.TrimSuffix(entry, ".log"))
+	if m == nil {
 		return false
 	}
-	prof, hash := entry[:i], entry[i+1:]
+	prof, hash := m[1], m[2]
 	for _, img := range []string{"regent/" + prof + ":" + hash, "regent-" + prof + "-" + hash} {
 		release, free := store.TryLockImage(img)
 		if !free {
@@ -129,3 +129,6 @@ func cacheInUse(entry string) bool {
 	}
 	return false
 }
+
+// cacheEntry is a build context's name: PROFILE-HASH, or PROFILE-HASH-rDATE (--refresh).
+var cacheEntry = regexp.MustCompile(`^(.+?)-([0-9a-f]{12}(?:-r[0-9]{12})?)$`)

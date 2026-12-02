@@ -92,6 +92,7 @@ the user sees the same window). To show the desktop to the user: `regent desktop
 ```bash
 regent stop NAME / regent start NAME
 regent reset NAME                 # fresh system from the image; Linux keeps the home
+regent reset NAME --refresh       # same, from a newly built image: latest packages and agents
 regent reset NAME --wipe --yes    # also a fresh home (macOS always needs this: its home is
                                   # inside the machine)
 regent snapshot create NAME LABEL # also: snapshot ls NAME, snapshot restore NAME LABEL --yes

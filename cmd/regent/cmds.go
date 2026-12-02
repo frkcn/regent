@@ -141,6 +141,7 @@ func (a *app) createCmd() *cobra.Command {
 	f.StringVar(&network, "network", "", "how you reach it: tailnet (Tailscale, ssh as backup) or ssh (this Mac only); default: your saved default, else ask")
 	f.BoolVar(&noTailscale, "no-tailscale", false, "same as --network ssh")
 	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate (up to 5 minutes) instead of finishing it in the background")
+	f.BoolVar(&o.Refresh, "refresh", false, "build a fresh image without the build cache: the latest system packages and agents")
 	f.StringVar(&agents, "agents", "", "agents to install: IDs separated by commas, \"detected\" (those on this Mac) or \"none\"; default: your saved default, else ask (see regent agents ls)")
 	return cmd
 }
@@ -244,7 +245,7 @@ func (a *app) resetCmd() *cobra.Command {
 			"new ones with --agents). On Linux, /home/regent is a persistent volume, so your files,\n" +
 			"agent logins, history and the tailnet identity stay. --wipe replaces the home too.\n" +
 			"macOS environments keep the home inside the machine, so reset needs --wipe there.",
-		Example: "  regent reset dev\n  regent reset dev --agents claude,pi\n  regent reset dev --wipe",
+		Example: "  regent reset dev\n  regent reset dev --refresh            # newest packages and agents\n  regent reset dev --agents claude,pi\n  regent reset dev --wipe",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := ensureFor(cmd.Context(), args[0]); err != nil {
@@ -327,6 +328,7 @@ func (a *app) resetCmd() *cobra.Command {
 	f.StringVar(&agents, "agents", "", "change the agents: IDs separated by commas, detected or none")
 	f.StringVar(&shareFlag, "share", "", "change what it shares with other environments: items separated by commas, or none")
 	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate when it has to be issued again")
+	f.BoolVar(&o.Refresh, "refresh", false, "build a fresh image without the build cache: the latest system packages and agents")
 	f.BoolVarP(&yes, "yes", "y", false, "don't ask before --wipe")
 	return cmd
 }

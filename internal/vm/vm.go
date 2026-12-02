@@ -39,6 +39,8 @@ type BuildSpec struct {
 	DNS string
 	// From is the base image, for backends that build from one (tart).
 	From string
+	// NoCache builds every step again (tart builds always do).
+	NoCache bool
 	// Files are host files or directories to copy into the image, keyed by guest
 	// directory (tart: the Rex app).
 	Files map[string]string

@@ -9,27 +9,37 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/frkcn/regent/internal/progress"
 	"github.com/frkcn/regent/internal/vm"
 	"github.com/frkcn/regent/profiles"
 )
 
-// Ensure returns the image for the profile with the given add-ons, building it if it
-// doesn't exist. Build contexts and logs go under cacheDir.
-func Ensure(ctx context.Context, b vm.Backend, rep progress.Reporter, prof profiles.Profile, features []profiles.Feature, dns, cacheDir string) (string, error) {
+// Name is the image for the profile with the given add-ons. With refresh set, it's a new
+// name for that setup, built without the build cache, so packages and agents come fresh
+// (regent reset --refresh): regent/linux:HASH-rYYYYMMDDHHMM, regent-macos-HASH-rYYYYMMDDHHMM.
+func Name(prof profiles.Profile, features []profiles.Feature, refresh time.Time) (string, error) {
 	image, err := prof.Image(features)
-	if err != nil {
-		return "", err
+	if err != nil || refresh.IsZero() {
+		return image, err
 	}
+	return image + "-r" + refresh.UTC().Format("200601021504"), nil
+}
+
+// Ensure returns image (from Name), building it if it doesn't exist. Build contexts and
+// logs go under cacheDir.
+func Ensure(ctx context.Context, b vm.Backend, rep progress.Reporter, prof profiles.Profile, features []profiles.Feature, image, dns, cacheDir string) (string, error) {
 	if b.ImageExists(ctx, image) {
 		rep.Step("Image " + image).Cached()
 		return image, nil
 	}
-	_, hash, found := strings.Cut(image, ":")
-	if !found { // a tart image name: regent-<profile>-<hash>
-		hash = image[strings.LastIndex(image, "-")+1:]
+	plain, err := prof.Image(features)
+	if err != nil {
+		return "", err
 	}
+	// The build context is named for what's after the profile: HASH, or HASH-rDATE.
+	hash := strings.TrimPrefix(image, strings.TrimSuffix(plain, plain[len(plain)-12:]))
 	dir := filepath.Join(cacheDir, prof.Name+"-"+hash)
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err
@@ -53,7 +63,7 @@ func Ensure(ctx context.Context, b vm.Backend, rep progress.Reporter, prof profi
 	} else {
 		t = NewTracker(rep, features)
 	}
-	err = b.Build(ctx, vm.BuildSpec{Dir: dir, Tag: image, DNS: dns, From: prof.Base}, func(line string) {
+	err = b.Build(ctx, vm.BuildSpec{Dir: dir, Tag: image, DNS: dns, From: prof.Base, NoCache: image != plain}, func(line string) {
 		fmt.Fprintln(logf, line)
 		t.Line(line)
 	})

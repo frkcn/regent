@@ -42,6 +42,9 @@ func (b Backend) Build(ctx context.Context, s vm.BuildSpec, line func(string)) e
 	if s.DNS != "" {
 		args = append(args, "--dns", s.DNS)
 	}
+	if s.NoCache {
+		args = append(args, "--no-cache")
+	}
 	return b.R.Stream(ctx, run.Command(bin, append(args, s.Dir)...), line)
 }
 

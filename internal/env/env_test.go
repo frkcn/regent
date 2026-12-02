@@ -958,3 +958,35 @@ func TestGuardedDropsSharedLogins(t *testing.T) {
 		t.Error("open environment lost its shares")
 	}
 }
+
+// reset --refresh builds a new image without the cache and drops the old one; a plain
+// reset afterwards keeps the refreshed image.
+func TestResetRefresh(t *testing.T) {
+	r := newRig(t)
+	if _, err := Create(context.Background(), r.deps, opts("dev"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := store.Load("dev")
+	if _, err := Reset(context.Background(), r.deps, "dev", ResetOptions{Refresh: true}, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := store.Load("dev")
+	if !strings.HasPrefix(after.Image, before.Image+"-r") {
+		t.Fatalf("refreshed image = %s, want %s-r...", after.Image, before.Image)
+	}
+	if last := r.vm.Builds[len(r.vm.Builds)-1]; !last.NoCache || last.Tag != after.Image {
+		t.Errorf("last build = %+v, want a no-cache build of %s", last, after.Image)
+	}
+	if r.vm.Images[before.Image] {
+		t.Error("the old image is still there")
+	}
+	if _, err := Reset(context.Background(), r.deps, "dev", ResetOptions{}, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := store.Load("dev"); again.Image != after.Image {
+		t.Errorf("plain reset moved to %s, want to keep %s", again.Image, after.Image)
+	}
+	if !cacheEntry.MatchString("linux-0123456789ab-r202612021720") || cacheEntry.FindStringSubmatch("linux-0123456789ab")[1] != "linux" {
+		t.Error("cacheEntry doesn't parse build context names")
+	}
+}

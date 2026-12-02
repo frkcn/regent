@@ -527,6 +527,6 @@ func (b Backend) RegentImages(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-var buildingName = regexp.MustCompile(`^regent-(linux|macos|xcode)-[0-9a-f]{12}-building$`)
+var buildingName = regexp.MustCompile(`^regent-(linux|macos|xcode)-[0-9a-f]{12}(-r[0-9]{12})?-building$`)
 
-var imageName = regexp.MustCompile(`^regent-(linux|macos|xcode)-[0-9a-f]{12}$|^regent-snap[-_]`)
+var imageName = regexp.MustCompile(`^regent-(linux|macos|xcode)-[0-9a-f]{12}(-r[0-9]{12})?$|^regent-snap[-_]`)

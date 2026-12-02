@@ -129,6 +129,9 @@ type CreateOptions struct {
 	Share     []string // shared items (internal/share), mounted from the Mac's store
 	Tailscale bool
 	Desktop   bool // the Linux desktop add-on
+	// Refresh builds a new image without the build cache (image.Name): newer system
+	// packages and agents than the cached image's.
+	Refresh bool
 	// FromImage and HomeFrom create the environment from a snapshot (regent fork).
 	FromImage string
 	HomeFrom  string
@@ -223,7 +226,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	}
 	img := o.FromImage
 	if img == "" {
-		if img, err = prof.Image(features); err != nil {
+		if img, err = image.Name(prof, features, refreshTime(o.Refresh)); err != nil {
 			return fail(Invalid, err)
 		}
 	}
@@ -235,7 +238,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	}
 	defer releaseImage()
 	if o.FromImage == "" {
-		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, o.DNS, d.CacheDir); err != nil {
+		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, img, o.DNS, d.CacheDir); err != nil {
 			return fail(Other, err)
 		}
 	}
@@ -448,6 +451,8 @@ type ResetOptions struct {
 	Secrets *[]string
 	// WaitHTTPS: see CreateOptions.
 	WaitHTTPS bool
+	// Refresh builds a new image without the build cache (image.Name).
+	Refresh bool
 }
 
 // Reset recreates an environment's machine from a fresh image: the system goes back to
@@ -518,8 +523,13 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	}
 	img := o.Image // restore: the snapshot's system
 	if img == "" {
-		if img, err = prof.Image(features); err != nil {
+		if img, err = image.Name(prof, features, refreshTime(o.Refresh)); err != nil {
 			return fail(Invalid, err)
+		}
+		// A plain reset keeps a refreshed image of the same setup rather than going back to
+		// the older cached one.
+		if !o.Refresh && strings.HasPrefix(normImage(e.Image), img+"-r") && d.VM.ImageExists(ctx, e.Image) {
+			img = e.Image
 		}
 	}
 	releaseImage, err := store.LockImage(ctx, img) // as in Create
@@ -528,7 +538,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	}
 	defer releaseImage()
 	if o.Image == "" {
-		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, e.DNS, d.CacheDir); err != nil {
+		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, img, e.DNS, d.CacheDir); err != nil {
 			return fail(Other, err)
 		}
 	}
@@ -1389,4 +1399,11 @@ func dropGuardedShares(e *store.Env, rep progress.Reporter) {
 	}
 	e.Share = nil
 	rep.Step("Shared logins").Skip("not for guarded environments: give API keys with regent secret")
+}
+
+func refreshTime(refresh bool) time.Time {
+	if refresh {
+		return time.Now()
+	}
+	return time.Time{}
 }

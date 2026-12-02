@@ -17,7 +17,7 @@ Run `regent` on its own for help. Global flags: `-q` (one live line instead of e
 | `regent ssh NAME [-- CMD]` | A shell, or run a command |
 | `regent start NAME` | Start a stopped environment |
 | `regent stop NAME` | Stop it; the disk is kept |
-| `regent reset NAME` | A fresh system from the image; on Linux the home is kept (`--wipe`: not). macOS keeps the home inside the machine, so it needs `--wipe` |
+| `regent reset NAME` | A fresh system from the image; on Linux the home is kept (`--wipe`: not). macOS keeps the home inside the machine, so it needs `--wipe`. `--refresh` builds the image again without the cache: the latest packages and agents |
 | `regent rm NAME` | Delete it (`--yes`, `--keep-home`, `--keep-image`, `--delete-image`) |
 | `regent fork SOURCE NEW` | A copy of another environment (`--from SNAPSHOT`) |
 | `regent snapshot create\|ls\|restore\|rm` | [Snapshots](/docs/guides/snapshots/) |
