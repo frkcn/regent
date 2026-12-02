@@ -11,6 +11,7 @@ import (
 	"github.com/frkcn/regent/internal/env"
 	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
+	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/profiles"
 )
@@ -248,9 +249,9 @@ func (a *app) configCmd() *cobra.Command {
 			creds := t.Dim("not connected: regent tailnet setup")
 			switch {
 			case ts.OAuthClientID != "":
-				creds = "OAuth client  " + t.Dim(ts.OAuthClientSecret)
+				creds = "OAuth client  " + t.Dim(tailnet.Redact(ts.OAuthClientSecret))
 			case ts.AuthKey != "":
-				creds = "auth key  " + t.Dim(ts.AuthKey)
+				creds = "auth key  " + t.Dim(tailnet.Redact(ts.AuthKey))
 			}
 			git := t.Dim("not set: regent create asks")
 			if n, e, ok := share.GitIdentity(); ok {

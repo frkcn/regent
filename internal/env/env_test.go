@@ -945,3 +945,16 @@ func isKind(err error, k Kind) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Kind == k
 }
+
+func TestGuardedDropsSharedLogins(t *testing.T) {
+	e := &store.Env{Egress: true, Share: []string{"claude-code"}}
+	dropGuardedShares(e, progress.Nop{})
+	if len(e.Share) != 0 {
+		t.Errorf("guarded environment kept shares %v", e.Share)
+	}
+	open := &store.Env{Share: []string{"claude-code"}}
+	dropGuardedShares(open, progress.Nop{})
+	if len(open.Share) != 1 {
+		t.Error("open environment lost its shares")
+	}
+}

@@ -249,6 +249,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	if e.Egress && (prof.Backend != "container" || d.Guard == nil) {
 		return fail(Invalid, fmt.Errorf("guarded egress is for Linux environments, with regent's proxy set up"))
 	}
+	dropGuardedShares(e, rep)
 	if prof.Backend == "tart" {
 		e.HomeVolume = "" // macOS environments keep their home in the machine
 		e.Desktop = true  // macOS has a screen: regent desktop opens it with Screen Relay
@@ -360,6 +361,11 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 		volumes = append(volumes, e.HomeVolume+":/home/regent")
 	}
 	shared := share.WithGit(e.Share) // the git identity goes to every environment
+	if e.Egress {
+		// A guarded environment holds no tokens: only the git identity (a name and an
+		// email) goes in. Its API keys come through the proxy (regent secret).
+		shared = share.WithGit(nil)
+	}
 	if err := share.Ensure(shared); err != nil {
 		return err
 	}
@@ -479,6 +485,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	if o.Egress != nil {
 		e.Egress = *o.Egress
 	}
+	dropGuardedShares(e, rep)
 	if o.Allow != nil {
 		e.Allow = *o.Allow
 	}
@@ -1372,4 +1379,14 @@ func lockExisting(ctx context.Context, name string) (func(), error) {
 		return func() {}, nil
 	}
 	return store.Lock(ctx, name)
+}
+
+// dropGuardedShares takes the shared logins off a guarded environment (their tokens would
+// sit inside it, where the proxy can't keep them), saying so on rep.
+func dropGuardedShares(e *store.Env, rep progress.Reporter) {
+	if !e.Egress || len(e.Share) == 0 {
+		return
+	}
+	e.Share = nil
+	rep.Step("Shared logins").Skip("not for guarded environments: give API keys with regent secret")
 }

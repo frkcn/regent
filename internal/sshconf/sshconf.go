@@ -14,9 +14,6 @@ import (
 	"github.com/frkcn/regent/internal/store"
 )
 
-// IncludeLine is added to the top of ~/.ssh/config once.
-const IncludeLine = "Include ~/.config/regent/ssh/*.conf"
-
 // Files holds the paths sshconf works with. The zero value uses the user's real
 // locations; tests point it at a temporary directory.
 type Files struct {
@@ -41,10 +38,23 @@ func (f Files) dir() string {
 
 func (f Files) entry(name string) string { return filepath.Join(f.dir(), name+".conf") }
 
+// IncludeLine is the line added to the top of ~/.ssh/config once: it includes the entries
+// wherever they are (XDG_CONFIG_HOME moves them), as ~/... when under the home.
+func (f Files) IncludeLine() string {
+	p := filepath.Join(f.dir(), "*.conf")
+	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(p, home+"/") {
+		p = "~/" + strings.TrimPrefix(p, home+"/")
+	}
+	if strings.ContainsAny(p, " \t\"") {
+		p = `"` + p + `"`
+	}
+	return "Include " + p
+}
+
 // HasInclude reports whether ~/.ssh/config already includes regent's files.
 func (f Files) HasInclude() bool {
 	b, err := os.ReadFile(f.userConfig())
-	return err == nil && strings.Contains(string(b), IncludeLine)
+	return err == nil && strings.Contains(string(b), f.IncludeLine())
 }
 
 // EnsureInclude puts IncludeLine at the top of ~/.ssh/config (Include must precede Host
@@ -66,7 +76,7 @@ func (f Files) EnsureInclude() (added bool, err error) {
 			return false, err
 		}
 	}
-	content := "# Added by regent. Must stay above any Host block.\n" + IncludeLine + "\n\n" + string(old)
+	content := "# Added by regent. Must stay above any Host block.\n" + f.IncludeLine() + "\n\n" + string(old)
 	return true, os.WriteFile(cfg, []byte(content), 0o600)
 }
 

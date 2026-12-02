@@ -21,6 +21,16 @@ func skillInstalled() bool {
 	return true
 }
 
+// skillCurrent reports whether every agent's skill file is this regent's.
+func skillCurrent() bool {
+	for _, t := range skill.Targets() {
+		if t.Installed() && !t.Current() {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *app) skillCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "skill",

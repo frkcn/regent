@@ -139,6 +139,9 @@ func (a *app) doctorCmd() *cobra.Command {
 			add("Integrations", false, useRex(), "Rex: environments are Rex hosts", "optional: install Rex from https://www.superlogical.com/rex")
 			add("Integrations", false, useHerdr(), "herdr: environments are saved herdr machines", "optional: install herdr from https://herdr.dev")
 			add("Integrations", false, skillInstalled(), "regent's skill installed for agents", "regent skill setup")
+			if skillInstalled() && !skillCurrent() {
+				add("Integrations", false, false, "regent's skill is from another regent version", "regent skill setup")
+			}
 			add("macOS", false, hasTart(), "Tart installed (macOS environments)", "regent setup macos")
 			if hasTart() {
 				for _, n := range []string{"macos", "xcode"} {
