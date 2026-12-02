@@ -202,14 +202,50 @@ func TestViewFitsTheTerminal(t *testing.T) {
 
 func TestColumnsDropAsItNarrows(t *testing.T) {
 	m := newDash(manyRows(2)...)
-	m.width = 140
-	if v := m.View(); !strings.Contains(v, "MEM") || !strings.Contains(v, "regent-env00.tailbaec8.ts.net") {
+	m.width = 100
+	if v := m.View(); !strings.Contains(v, "claude-code codex") || !strings.Contains(v, "MEM") {
 		t.Errorf("wide: all columns expected:\n%s", v)
 	}
-	m.width = 50
+	// Agents give way first (cut with …), so CPU and MEM stay in a small pane.
+	m.width = 60
+	if v := m.View(); !strings.Contains(v, "claude-c") || !strings.Contains(v, "…") || !strings.Contains(v, "MEM") {
+		t.Errorf("60 columns: agents cut, CPU and MEM kept:\n%s", v)
+	}
+	m.width = 45
+	if v := m.View(); strings.Contains(v, "AGENTS") || !strings.Contains(v, "CPU") || !strings.Contains(v, "MEM") {
+		t.Errorf("45 columns: agents gone, CPU and MEM kept:\n%s", v)
+	}
+}
+
+func TestKeysStayOnOneLine(t *testing.T) {
+	for _, w := range []int{140, 100, 80, 60, 40} {
+		m := newDash(manyRows(3)...)
+		m.width, m.height = w, 30
+		lines := strings.Split(m.View(), "\n")
+		last := lines[len(lines)-1]
+		if !strings.HasSuffix(last, "quit") || !strings.Contains(last, "? help") || !strings.Contains(lines[len(lines)-2], "───") {
+			t.Errorf("%d: keys not on one line ending in ? help • q quit:\n%s", w, strings.Join(lines[len(lines)-3:], "\n"))
+		}
+	}
+	// s says what it will do.
+	m := newDash(env.Row{Name: "a", State: "stopped"})
+	if !strings.Contains(m.View(), "s start") {
+		t.Error("a stopped environment's key isn't s start")
+	}
+}
+
+func TestHelpShowsEveryKey(t *testing.T) {
+	m := newDash(manyRows(2)...)
+	m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
 	v := m.View()
-	if strings.Contains(v, "MEM") || strings.Contains(v, "AGENTS") || !strings.Contains(v, "TAILNET") {
-		t.Errorf("narrow: want NAME STATE TAILNET:\n%s", v)
+	for _, k := range []string{"Keys", "reset: a fresh system", "copy its address", "close help"} {
+		if !strings.Contains(v, k) {
+			t.Errorf("help lacks %q:\n%s", k, v)
+		}
+	}
+	nm, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m = nm.(dashModel); m.help || cmd != nil {
+		t.Error("esc didn't just close the help")
 	}
 }
 

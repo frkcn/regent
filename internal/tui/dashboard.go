@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -75,6 +76,7 @@ type dashModel struct {
 	// open is the desktops open at the last list, by name (their addresses).
 	openNow  map[string]string
 	checking bool // a desktop check is under way
+	help     bool // the key list is shown instead of the details
 	// statusDesktop is the desktop the status line is about, while it still says so.
 	statusDesktop, statusDesktopText string
 	findDesktop                      func(context.Context, string) string
@@ -382,7 +384,16 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		switch key {
-		case "q", "esc", "ctrl+c":
+		case "?":
+			m.help = !m.help
+			return m, nil
+		case "esc":
+			if m.help {
+				m.help = false
+				return m, nil
+			}
+			return m, tea.Quit
+		case "q", "ctrl+c":
 			return m, tea.Quit
 		case "up", "k":
 			if m.cursor > 0 {
@@ -681,16 +692,7 @@ func (m dashModel) View() string {
 			t.Dim(fit("Nothing else uses it; keeping it makes the next create with the same setup faster.", w)))
 		foot = append(foot, wrapItems([]string{key("y", "delete"), key("n", "keep"), key("esc", "cancel")}, "   ", w)...)
 	default:
-		keys := []string{key("enter", "shell"), key("s", "start/stop")}
-		if r := m.selected(); r != nil && r.Desktop {
-			label := "desktop"
-			if m.desktopURL(r.Name) != "" {
-				label = "show desktop"
-			}
-			keys = append(keys, key("o", label))
-		}
-		keys = append(keys, key("c", "copy address"), key("r", "reset"), key("n", "new"), key("d", "delete"), key("q", "quit"))
-		foot = append(foot, wrapItems(keys, "   ", w)...)
+		foot = append(foot, m.keyLine(w))
 	}
 
 	running := 0
@@ -712,6 +714,9 @@ func (m dashModel) View() string {
 	default:
 		table := m.table(w)
 		details := m.details(w)
+		if m.help {
+			details = m.helpLines(w)
+		}
 		room := h - len(head) - len(foot)
 		if room < 2 { // a tiny terminal: the title goes, then key lines (the last one, with quit, stays)
 			room += len(head)
@@ -760,28 +765,96 @@ func (m dashModel) View() string {
 	return strings.Join(append(lines, foot...), "\n")
 }
 
-// table returns the list's header and one line per environment, with as many columns as
-// fit in w.
+// keyLine is the one line of keys at the bottom: the ones that matter most for the
+// selected environment, as many as fit, then ? help and q quit (all keys are in the help).
+func (m dashModel) keyLine(w int) string {
+	t := m.t
+	key := func(k, label string) string { return t.Paint(ui.Accent, k) + " " + t.Dim(label) }
+	sep := t.Dim(" • ")
+	if m.help {
+		return key("?", "close help") + sep + key("q", "quit")
+	}
+	var keys []string
+	if r := m.selected(); r != nil {
+		keys = append(keys, key("enter", "shell"))
+		if r.State == "running" {
+			keys = append(keys, key("s", "stop"))
+		} else {
+			keys = append(keys, key("s", "start"))
+		}
+		if r.Desktop {
+			label := "desktop"
+			if m.desktopURL(r.Name) != "" {
+				label = "show desktop"
+			}
+			keys = append(keys, key("o", label))
+		}
+		keys = append(keys, key("c", "copy address"), key("d", "delete"), key("r", "reset"))
+	}
+	keys = append(keys, key("n", "new"))
+	tail := key("?", "help") + sep + key("q", "quit")
+	line := ""
+	for _, k := range keys {
+		next := k
+		if line != "" {
+			next = line + sep + k
+		}
+		if ui.Width(next)+ui.Width(sep)+ui.Width(tail) > w {
+			break
+		}
+		line = next
+	}
+	if line == "" {
+		return tail
+	}
+	return line + sep + tail
+}
+
+// helpLines is the full list of keys, shown with ? in place of the details.
+func (m dashModel) helpLines(w int) []string {
+	t := m.t
+	rows := [][2]string{
+		{"↑ ↓", "choose an environment (also k and j)"},
+		{"enter", "open a shell in it (a new tab in Rex)"},
+		{"s", "start or stop it"},
+		{"o", "open its desktop, or show it again if it's open"},
+		{"c", "copy its address, for Add Remote Host… in Rex.app"},
+		{"r", "reset: a fresh system from the image; the home stays"},
+		{"n", "create a new environment"},
+		{"d", "delete it (asks you to type its name)"},
+		{"?", "show or hide this help"},
+		{"q", "quit (esc too)"},
+	}
+	out := []string{"  " + t.Bold("Keys")}
+	for _, r := range rows {
+		out = append(out, "  "+t.Paint(ui.Accent, ui.Pad(r[0], 7))+t.Dim(fit(r[1], w-9)))
+	}
+	return out
+}
+
+// table returns the list's header and one line per environment, fitted to w. AGENTS
+// takes the room that's left and is cut first; then, if it still doesn't fit, AGENTS,
+// then CPU and MEM, then TAILNET go.
 func (m dashModel) table(w int) []string {
 	t := m.t
 	type col struct {
 		name  string
 		cells []string // plain text
-		paint func(i int, s string) string
+		flex  bool     // takes what's left, cut with …
 	}
 	n := len(m.rows)
-	names, states, agents, tailnets, tailShort, cpus, mems := make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+	names, states, agents, tailnets, cpus, mems := make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 	for i, r := range m.rows {
 		names[i] = r.Name
-		states[i] = "● " + r.State
-		if r.State != "running" {
-			states[i] = "○ " + r.State
-		}
-		if r.State == "missing" {
+		switch {
+		case m.busy[r.Name] != "":
+			states[i] = "◌ " + m.busy[r.Name] + "…"
+		case r.State == "running":
+			states[i] = "● running"
+		case r.State == "missing":
 			states[i] = t.G(ui.GFailed) + " missing"
-		}
-		if b := m.busy[r.Name]; b != "" {
-			states[i] = "◌ " + b + "…"
+		default:
+			states[i] = "○ " + r.State
 		}
 		agents[i] = strings.Join(r.Agents, " ")
 		if agents[i] == "" {
@@ -789,15 +862,18 @@ func (m dashModel) table(w int) []string {
 		}
 		switch {
 		case !r.Tailscale:
-			tailnets[i], tailShort[i] = "off", "off"
+			tailnets[i] = "off"
 		case r.TailnetURL == "":
-			tailnets[i], tailShort[i] = "pending", "pending"
+			tailnets[i] = "joining"
 		default:
-			tailnets[i], tailShort[i] = strings.TrimPrefix(r.TailnetURL, "https://"), "on"
+			tailnets[i] = "on"
 		}
 		cpus[i], mems[i] = fmt.Sprint(r.CPUs), r.Memory
 	}
-	paintState := func(i int, s string) string {
+	paint := func(name string, i int, s string) string {
+		if name != "STATE" {
+			return s
+		}
 		r := m.rows[i]
 		switch {
 		case m.busy[r.Name] != "":
@@ -809,8 +885,8 @@ func (m dashModel) table(w int) []string {
 		}
 		return t.Dim(s)
 	}
-	plain := func(i int, s string) string { return s }
-	all := []col{{"NAME", names, plain}, {"STATE", states, paintState}, {"AGENTS", agents, plain}, {"TAILNET", tailnets, plain}, {"CPU", cpus, plain}, {"MEM", mems, plain}}
+	nameC, stateC, agentsC := col{"NAME", names, false}, col{"STATE", states, false}, col{"AGENTS", agents, true}
+	tailC, cpuC, memC := col{"TAILNET", tailnets, false}, col{"CPU", cpus, false}, col{"MEM", mems, false}
 	widthOf := func(c col) int {
 		x := ui.Width(c.name)
 		for _, s := range c.cells {
@@ -820,36 +896,39 @@ func (m dashModel) table(w int) []string {
 		}
 		return x
 	}
-	total := func(cs []col, gap int) int {
-		sum := 2 // the cursor column
+	const gap, minFlex = 3, 8
+	layouts := [][]col{
+		{nameC, stateC, agentsC, tailC, cpuC, memC},
+		{nameC, stateC, tailC, cpuC, memC},
+		{nameC, stateC, tailC},
+		{nameC, stateC},
+	}
+	var cols []col
+	var widths []int
+	for _, cs := range layouts {
+		cols = cs
+		widths = make([]int, len(cs))
+		fixed, flex := 2+gap*(len(cs)-1), -1 // 2: the cursor column
 		for i, c := range cs {
-			sum += widthOf(c)
-			if i > 0 {
-				sum += gap
+			widths[i] = widthOf(c)
+			if c.flex {
+				flex = i
+			} else {
+				fixed += widths[i]
 			}
 		}
-		return sum
-	}
-	cols, gap := all, 3
-	// Narrower: closer columns, then drop CPU and MEM, agents, the tailnet's full name.
-	for _, step := range []func(){
-		func() { gap = 2 },
-		func() { cols = []col{all[0], all[1], all[2], all[3]} },
-		func() { cols = []col{all[0], all[1], all[3]} },
-		func() { cols = []col{all[0], all[1], {"TAILNET", tailShort, plain}} },
-		func() { cols = []col{all[0], all[1]} },
-	} {
-		if total(cols, gap) <= w {
+		if flex < 0 {
+			if fixed <= w {
+				break
+			}
+			continue
+		}
+		if room := w - fixed; room >= minFlex || room >= widths[flex] {
+			if room < widths[flex] {
+				widths[flex] = room
+			}
 			break
 		}
-		step()
-	}
-	widths := make([]int, len(cols))
-	for i, c := range cols {
-		widths[i] = widthOf(c)
-	}
-	if over := total(cols, gap) - w; over > 0 { // still too wide: cut the last column
-		widths[len(widths)-1] -= over
 	}
 	line := func(cells []string) string {
 		var s strings.Builder
@@ -863,14 +942,14 @@ func (m dashModel) table(w int) []string {
 		return s.String()
 	}
 	var hdr []string
-	for _, c := range cols {
-		hdr = append(hdr, c.name)
+	for i, c := range cols {
+		hdr = append(hdr, fit(c.name, widths[i]))
 	}
 	out := []string{"  " + t.Dim(line(hdr))}
 	for i := range m.rows {
 		cells := make([]string, len(cols))
 		for j, c := range cols {
-			cells[j] = c.paint(i, fit(c.cells[i], widths[j]))
+			cells[j] = paint(c.name, i, fit(c.cells[i], widths[j]))
 		}
 		if i == m.cursor {
 			cells[0] = t.Paint(ui.Accent, t.Bold(cells[0]))
@@ -880,7 +959,38 @@ func (m dashModel) table(w int) []string {
 			out = append(out, "  "+line(cells))
 		}
 	}
+	// Still too wide (a very narrow terminal): cut each line.
+	for i, l := range out {
+		if ui.Width(l) > w {
+			out[i] = cutANSI(l, w)
+		}
+	}
 	return out
+}
+
+// cutANSI cuts a line with colors to w columns.
+func cutANSI(s string, w int) string {
+	var b strings.Builder
+	n := 0
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b { // copy an escape sequence whole
+			j := i + 1
+			for j < len(s) && !(s[j] >= 0x40 && s[j] <= 0x7e && j > i+1) {
+				j++
+			}
+			b.WriteString(s[i : j+1])
+			i = j + 1
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if n == w {
+			break
+		}
+		b.WriteRune(r)
+		n++
+		i += size
+	}
+	return b.String() + "\x1b[0m"
 }
 
 // details describes the selected environment, each line cut to w.
