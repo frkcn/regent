@@ -20,6 +20,18 @@ import (
 // downloading it: room for the environments' own changes.
 const macImageFreeGB = 50
 
+// setupYes is regent setup --yes: install what's missing without asking (for agents and
+// scripts, which have no terminal to ask in).
+var setupYes bool
+
+// macSetupCmd is the regent setup command that installs what profile p needs.
+func macSetupCmd(p profiles.Profile) string {
+	if p.Name == "xcode" {
+		return "regent setup macos --xcode --yes"
+	}
+	return "regent setup macos --yes"
+}
+
 // tartInstall is how Tart gets installed: its formula lives in OpenAI's Homebrew tap,
 // which Homebrew installs from only once it's trusted.
 var tartInstall = [][]string{
@@ -30,10 +42,12 @@ var tartInstall = [][]string{
 func (a *app) setupCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Install what environments need (asks first): Linux by default, or macos",
+		Short: "Install what environments need (asks first; --yes doesn't): Linux by default, or macos",
 		Long: "Install what Linux environments need, asking before each step: Apple's container\n" +
 			"CLI and its services (with their Linux kernel). regent create does the same the first\n" +
-			"time; this does it ahead of time. regent setup macos does it for macOS environments.",
+			"time; this does it ahead of time. regent setup macos does it for macOS environments.\n" +
+			"--yes installs without asking, for agents and scripts. Installing Apple container and\n" +
+			"Tart needs Homebrew (brew.sh).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := ensureLinux(cmd.Context()); err != nil {
@@ -61,6 +75,7 @@ func (a *app) setupCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.PersistentFlags().BoolVarP(&setupYes, "yes", "y", false, "install and download what's missing without asking")
 	mac.Flags().BoolVar(&xcode, "xcode", false, "the image with Xcode and the simulators (about 70 GB) instead of plain macOS (about 30 GB)")
 	cmd.AddCommand(mac)
 	return cmd
@@ -74,11 +89,12 @@ func hasTart() bool {
 // ensureTart installs Tart with Homebrew after asking, or says how to.
 func ensureTart(ctx context.Context) error {
 	return ensure(ctx, requirement{
-		Name:    "Tart",
-		Why:     "macOS environments need Tart (a VM tool, now maintained by OpenAI)",
-		Have:    hasTart,
-		Install: tartInstall,
-		Note:    "brew trust lets Homebrew install from OpenAI's tap (github.com/openai/homebrew-tools).",
+		Name:     "Tart",
+		SetupCmd: "regent setup macos --yes",
+		Why:      "macOS environments need Tart (a VM tool, now maintained by OpenAI)",
+		Have:     hasTart,
+		Install:  tartInstall,
+		Note:     "brew trust lets Homebrew install from OpenAI's tap (github.com/openai/homebrew-tools).",
 	})
 }
 
@@ -118,11 +134,12 @@ func ensureMacImage(ctx context.Context, p profiles.Profile) error {
 			Why: fmt.Sprintf("the image takes about %d GB, and environments need room on top", p.BaseGB),
 			Fix: fmt.Sprintf("free up to %d GB, then: %s", need, pull)}
 	}
-	if !interactive() {
-		return &ui.Problem{What: "The " + p.Name + " image isn't downloaded yet", Fix: pull}
-	}
 	ok := true
-	if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
+	if setupYes {
+		fmt.Fprintf(os.Stderr, "Downloading the %s image (about %d GB; %d GB free) (--yes)\n", p.Name, p.BaseGB, free)
+	} else if !interactive() {
+		return &ui.Problem{What: "The " + p.Name + " image isn't downloaded yet", Fix: pull + "\n(or " + macSetupCmd(p) + ")"}
+	} else if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
 		Title(fmt.Sprintf("Download the %s image (%s)? About %d GB; every %s environment shares it.", p.Name, p.Summary, p.BaseGB, p.Name)).
 		Description(fmt.Sprintf("%s\n%d GB free on this Mac. At 100 Mbit/s that's about %s; Ctrl-C stops it, and a later run resumes.", pull, free, downloadTime(p.BaseGB, 100))).
 		Affirmative("Download").Negative("Not now").Value(&ok))).
@@ -223,6 +240,8 @@ type requirement struct {
 	Note    string     // shown under the commands
 	Fix     string     // for things regent can't install
 	Verb    string     // "Install" by default
+	// SetupCmd is the regent setup command that installs it without asking (--yes).
+	SetupCmd string
 }
 
 // ensure makes sure r is there: asks, shows the commands, runs them and checks again.
@@ -241,26 +260,34 @@ func ensure(ctx context.Context, r requirement) error {
 				Fix: "install Homebrew from https://brew.sh, then: " + strings.ReplaceAll(cmds, "\n", " && ")}
 		}
 	}
-	if !interactive() {
-		return &ui.Problem{What: r.Why, Fix: cmds}
-	}
 	verb := r.Verb
 	if verb == "" {
 		verb = "Install"
 	}
-	desc := cmds
-	if r.Note != "" {
-		desc += "\n\n" + r.Note
-	}
-	ok := true
-	if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
-		Title(r.Why + ". " + verb + " it now?").Description(desc).
-		Affirmative(verb).Negative("Not now").Value(&ok))).
-		WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
-		return cancelled(err)
-	}
-	if !ok {
-		return &ui.Problem{What: r.Name + " isn't set up", Fix: cmds}
+	switch {
+	case setupYes:
+		fmt.Fprintf(os.Stderr, "%s. %s it now (--yes):\n", r.Why, verb)
+	case !interactive():
+		fix := cmds
+		if r.SetupCmd != "" {
+			fix += "\n(or " + r.SetupCmd + ", which runs them)"
+		}
+		return &ui.Problem{What: r.Why, Fix: fix}
+	default:
+		desc := cmds
+		if r.Note != "" {
+			desc += "\n\n" + r.Note
+		}
+		ok := true
+		if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
+			Title(r.Why + ". " + verb + " it now?").Description(desc).
+			Affirmative(verb).Negative("Not now").Value(&ok))).
+			WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+			return cancelled(err)
+		}
+		if !ok {
+			return &ui.Problem{What: r.Name + " isn't set up", Fix: cmds}
+		}
 	}
 	for _, argv := range r.Install {
 		if err := runShown(ctx, argv); err != nil {
@@ -282,9 +309,9 @@ func onPath(bin string) func() bool {
 // (the first start downloads a Linux kernel). Rex is optional.
 func ensureLinux(ctx context.Context) error {
 	reqs := []requirement{
-		{Name: "Apple container", Why: "Linux environments need Apple's container CLI", Have: onPath("container"),
+		{Name: "Apple container", SetupCmd: "regent setup --yes", Why: "Linux environments need Apple's container CLI", Have: onPath("container"),
 			Install: [][]string{{"brew", "install", "container"}}},
-		{Name: "container services", Why: "Apple container's services aren't running", Verb: "Start",
+		{Name: "container services", SetupCmd: "regent setup --yes", Why: "Apple container's services aren't running", Verb: "Start",
 			Have:    func() bool { return exec.CommandContext(ctx, "container", "system", "status").Run() == nil },
 			Install: [][]string{{"container", "system", "start", "--enable-kernel-install"}},
 			Note:    "The first start downloads the Linux kernel the environments boot."},

@@ -21,7 +21,9 @@ The installed binary is the authority: `regent --help` and `regent COMMAND --hel
 - Long commands (create, reset) print progress on stderr; add `-q` for one line. The first
   create with a new combination of profile, agents and desktop builds an image: give it a
   10-minute timeout. Later ones take seconds.
-- If something fails, read the error and run `regent doctor`; tell the user what it says
+- If regent says something it needs is missing (Apple container, Tart, a macOS image), run
+  the `regent setup ... --yes` it names: it installs without asking (Homebrew is needed).
+- If something else fails, read the error and run `regent doctor`; tell the user what it says
   rather than working around regent (its ssh entry is what wakes stopped environments).
 
 ## See what exists
