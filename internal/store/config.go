@@ -84,18 +84,36 @@ func LoadConfig() (*Config, error) {
 	return &c, err
 }
 
-// Save writes the config.
+// Save writes the config, readable only by the user (it names where secrets are), to a
+// temporary file renamed over the old one, so a failed write never leaves half a config.
 func (c *Config) Save() error {
-	if err := os.MkdirAll(filepath.Dir(ConfigPath()), 0o755); err != nil {
+	dir := filepath.Dir(ConfigPath())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	f, err := os.Create(ConfigPath())
+	// MkdirAll leaves an existing directory as it was; older versions made it 0755.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, "config.toml.tmp*")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer os.Remove(f.Name()) // fails harmlessly once renamed
 	if _, err := f.WriteString("# regent configuration. See: regent agents --help, regent tailnet setup --help\n\n"); err != nil {
+		f.Close()
 		return err
 	}
-	return toml.NewEncoder(f).Encode(c)
+	if err := toml.NewEncoder(f).Encode(c); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), ConfigPath())
 }
