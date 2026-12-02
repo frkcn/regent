@@ -2,8 +2,7 @@
 // reachable over ssh and optionally Tailscale, for people and coding agents. When Rex or
 // herdr is installed, each environment is listed there too.
 //
-// This package only reads flags, calls internal/env and prints results; see
-// docs/adr/0001-package-structure.md.
+// This package only reads flags, calls internal/env and prints results.
 package main
 
 import (

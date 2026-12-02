@@ -80,7 +80,7 @@ make site       # the website and docs (site/), on http://localhost:4321
 REGENT_TRACE=1 bin/regent create dev && bin/regent trace   # where the time went
 ```
 
-Architecture and decisions: [docs/adr](docs/adr). Code style: [docs/STYLE.md](docs/STYLE.md).
+Working on regent, or pointing an agent at it: [AGENTS.md](AGENTS.md).
 The drawing above is the home page's, exported with `cd site && pnpm build && pnpm readme-art`.
 
 ## License

@@ -18,3 +18,6 @@
 .vscode/
 *.swp
 *.log
+
+# Local notes (ADRs, plan, style), kept out of the repo
+/docs/

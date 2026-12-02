@@ -1,4 +1,4 @@
-# make check is the gate before every commit (docs/adr/0003-verification.md).
+# make check is the gate before every commit.
 GO ?= go
 STATICCHECK ?= $(GO) run honnef.co/go/tools/cmd/staticcheck@latest
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@latest
