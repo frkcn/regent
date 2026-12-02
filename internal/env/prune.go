@@ -2,6 +2,8 @@ package env
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -18,8 +20,14 @@ func normImage(ref string) string { return strings.TrimPrefix(ref, "docker.io/")
 // ImageInUse reports whether an environment other than except, or a snapshot, uses image.
 // An environment's own machine counts too: a stopped tart machine is listed alongside the
 // images, and a name like regent-snap-ios (environment snap-ios) looks like a snapshot's.
+//
+// When a record can't be read (damaged, or from a newer regent), every image counts as in
+// use: that record might name it.
 func ImageInUse(image, except string) bool {
 	image = normImage(image)
+	if Unreadable() != nil {
+		return true
+	}
 	envs, _ := store.List()
 	for _, e := range envs {
 		if e.Name != except && (normImage(e.Image) == image || e.ContainerName() == image) {
@@ -35,6 +43,17 @@ func ImageInUse(image, except string) bool {
 	return false
 }
 
+// Unreadable is an error naming the environment and snapshot records regent can't read,
+// or nil.
+func Unreadable() error {
+	errs := store.Broken()
+	_, broken, err := snapshots("")
+	if err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(append(errs, broken...)...)
+}
+
 // Pruned is what Prune deleted.
 type Pruned struct {
 	Images []string
@@ -44,6 +63,9 @@ type Pruned struct {
 // Prune deletes regent's images that no environment or snapshot uses, in every backend,
 // and the image build contexts.
 func Prune(ctx context.Context, d Deps) (*Pruned, error) {
+	if err := Unreadable(); err != nil {
+		return nil, fmt.Errorf("some records can't be read, so their images might still be in use: %w", err)
+	}
 	out := &Pruned{Failed: map[string]error{}}
 	for _, b := range []string{"container", "tart"} {
 		vm := d.backend(b)

@@ -46,17 +46,25 @@ func SnapshotsDir() string { return filepath.Join(store.StateRoot(), "_snapshots
 
 func snapDir(env, snap string) string { return filepath.Join(SnapshotsDir(), env, snap) }
 
-// Snapshots lists snapshots, of one environment or (env "") all, oldest first.
+// Snapshots lists snapshots, of one environment or (env "") all, oldest first. Ones that
+// can't be read are left out (see snapshots).
 func Snapshots(env string) ([]Snapshot, error) {
+	out, _, err := snapshots(env)
+	return out, err
+}
+
+// snapshots is Snapshots, with the errors of the snapshots it couldn't read.
+func snapshots(env string) ([]Snapshot, []error, error) {
 	var out []Snapshot
+	var broken []error
 	envs := []string{env}
 	if env == "" {
 		entries, err := os.ReadDir(SnapshotsDir())
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return nil, nil, nil
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		envs = nil
 		for _, e := range entries {
@@ -68,11 +76,13 @@ func Snapshots(env string) ([]Snapshot, error) {
 		for _, s := range entries {
 			if sn, err := LoadSnapshot(en, s.Name()); err == nil {
 				out = append(out, *sn)
+			} else {
+				broken = append(broken, err)
 			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
-	return out, nil
+	return out, broken, nil
 }
 
 // LoadSnapshot reads one snapshot.
@@ -157,7 +167,7 @@ func TakeSnapshot(ctx context.Context, d Deps, name, snap string, rep progress.R
 		hs.Done("APFS clone")
 	}
 	data, _ := json.MarshalIndent(s, "", "  ")
-	if err := os.WriteFile(filepath.Join(dir, "snapshot.json"), data, 0o600); err != nil {
+	if err := store.WriteFile(filepath.Join(dir, "snapshot.json"), data, 0o600); err != nil {
 		return fail(err)
 	}
 	if wasRunning {

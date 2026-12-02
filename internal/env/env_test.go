@@ -809,3 +809,17 @@ func TestResetMacKeepsLinuxDesktopOut(t *testing.T) {
 		t.Errorf("macOS image built with the Linux desktop: features.list = %q", list)
 	}
 }
+
+// A record regent can't read might use any image: prune refuses, and rm keeps images.
+func TestUnreadableRecordKeepsImages(t *testing.T) {
+	r := newRig(t)
+	r.vm.Images["regent/linux:aaaaaaaaaaaa"] = true
+	os.MkdirAll(store.Dir("bad"), 0o700)
+	os.WriteFile(filepath.Join(store.Dir("bad"), "env.json"), []byte("{"), 0o600)
+	if !ImageInUse("regent/linux:aaaaaaaaaaaa", "") {
+		t.Error("image counted unused while a record can't be read")
+	}
+	if _, err := Prune(context.Background(), r.deps); err == nil {
+		t.Error("prune ran with an unreadable record")
+	}
+}

@@ -12,8 +12,13 @@ import (
 	"time"
 )
 
+// Schema is the version of env.json this regent writes. A newer one is refused rather
+// than read and saved back without the fields this version doesn't know.
+const Schema = 1
+
 // Env is one regent environment.
 type Env struct {
+	Schema       int      `json:"schema"` // 0: written before 0.1.0
 	Name         string   `json:"name"`
 	Container    string   `json:"container,omitempty"` // backend machine name; default regent-<name>
 	Profile      string   `json:"profile"`
@@ -121,6 +126,9 @@ func Load(name string) (*Env, error) {
 	if err := json.Unmarshal(b, &e); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", metaPath(name), err)
 	}
+	if e.Schema > Schema {
+		return nil, fmt.Errorf("%s was written by a newer regent (schema %d; this one knows %d): upgrade regent", metaPath(name), e.Schema, Schema)
+	}
 	return &e, nil
 }
 
@@ -129,11 +137,39 @@ func (e *Env) Save() error {
 	if err := os.MkdirAll(Dir(e.Name), 0o700); err != nil {
 		return err
 	}
+	e.Schema = Schema
 	b, err := json.MarshalIndent(e, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(metaPath(e.Name), append(b, '\n'), 0o600)
+	return WriteFile(metaPath(e.Name), append(b, '\n'), 0o600)
+}
+
+// WriteFile writes data to path through a temporary file in the same directory and a
+// rename, so a crash, a kill or a concurrent reader never sees a partial file.
+func WriteFile(path string, data []byte, perm os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp) // after a successful rename there's nothing left to remove
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(perm); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // Remove deletes an environment's state directory (keys included).
@@ -159,6 +195,29 @@ func List() ([]*Env, error) {
 	}
 	sort.Slice(envs, func(i, j int) bool { return envs[i].Name < envs[j].Name })
 	return envs, nil
+}
+
+// Broken lists the environment records List skips because they can't be read (a damaged
+// file, or one from a newer regent). Whatever deletes shared things (images) must treat
+// them as still using everything.
+func Broken() []error {
+	entries, err := os.ReadDir(StateRoot())
+	if err != nil {
+		return nil
+	}
+	var out []error
+	for _, d := range entries {
+		if !d.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(metaPath(d.Name())); err != nil {
+			continue // regent's own folders (egress, tart, _idle, ...)
+		}
+		if _, err := Load(d.Name()); err != nil {
+			out = append(out, err)
+		}
+	}
+	return out
 }
 
 // GuestUser is the guest account regent and Rex use: regent on Linux, admin on macOS.

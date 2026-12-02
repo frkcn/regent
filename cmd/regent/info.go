@@ -34,6 +34,10 @@ func (a *app) lsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// On stderr, so ls --json stays parseable.
+			if err := env.Unreadable(); err != nil {
+				ui.Callout(ui.Warning, "Some records can't be read; those environments aren't listed", err.Error())
+			}
 			if asJSON {
 				enc := json.NewEncoder(os.Stdout)
 				enc.SetIndent("", "  ")
