@@ -54,28 +54,33 @@ func TestDeletedEnvironmentLeavesAtOnce(t *testing.T) {
 	}
 }
 
-func TestBusyStateStaysUntilAFreshList(t *testing.T) {
+func TestStopShowsAtOnce(t *testing.T) {
 	m := newDash(env.Row{Name: "a", State: "running"})
 	m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
-	if m.busy["a"] != "stopping" {
-		t.Fatalf("busy = %q, want stopping", m.busy["a"])
+	if m.busy["a"] != "stopping" || !strings.Contains(m.View(), "◐ stopping…") {
+		t.Fatalf("busy = %q:\n%s", m.busy["a"], m.View())
+	}
+	m = send(m, spinMsg{})
+	if !strings.Contains(m.View(), "◓ stopping…") {
+		t.Error("the spinner doesn't turn")
 	}
 	// Keys that act on it wait.
 	m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
 	if m.mode != modeBrowse || !strings.Contains(m.status, "is stopping") {
 		t.Errorf("delete started on a busy environment (mode %d, status %q)", m.mode, m.status)
 	}
+	// Done: the row says stopped right away, and a list from before can't undo it.
 	m = send(m, actionMsg{name: "a", verb: "Stop"})
-	if m.busy["a"] != "stopping" {
-		t.Error("busy cleared before a list showed the new state")
+	if m.busy["a"] != "" || m.rows[0].State != "stopped" || m.status != "Stopped a" {
+		t.Errorf("after stop: busy %q, state %s, status %q", m.busy["a"], m.rows[0].State, m.status)
 	}
 	m = send(m, rowsMsg{rows: []env.Row{{Name: "a", State: "running"}}, gen: m.gen - 1})
-	if m.busy["a"] == "" || m.rows[0].State != "running" {
+	if m.rows[0].State != "stopped" {
 		t.Error("stale list applied")
 	}
-	m = send(m, rowsMsg{rows: []env.Row{{Name: "a", State: "stopped"}}, gen: m.gen})
-	if m.busy["a"] != "" || m.rows[0].State != "stopped" {
-		t.Errorf("after a fresh list: busy %q, state %s", m.busy["a"], m.rows[0].State)
+	// The spinner stops once nothing is busy.
+	if m = send(m, spinMsg{}); m.spinning {
+		t.Error("spinner still ticking")
 	}
 }
 
@@ -128,8 +133,17 @@ func TestDesktopOpensOnce(t *testing.T) {
 	if _, cmd2 := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")}); cmd2 != nil {
 		t.Error("a second o started another desktop")
 	}
-	if msg := cmd(); msg.(desktopOpenMsg).name != "b" || asked != 1 {
-		t.Errorf("msg %+v, asked %d", msg, asked)
+	var got desktopOpenMsg
+	for _, c := range cmd().(tea.BatchMsg) {
+		if c == nil {
+			continue
+		}
+		if msg, ok := c().(desktopOpenMsg); ok {
+			got = msg
+		}
+	}
+	if got.name != "b" || asked != 1 {
+		t.Errorf("msg %+v, asked %d", got, asked)
 	}
 }
 

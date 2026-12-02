@@ -77,6 +77,8 @@ type dashModel struct {
 	openNow  map[string]string
 	checking bool // a desktop check is under way
 	help     bool // the key list is shown instead of the details
+	frame    int  // the spinner's frame
+	spinning bool // the spinner's tick is running
 	// statusDesktop is the desktop the status line is about, while it still says so.
 	statusDesktop, statusDesktopText string
 	findDesktop                      func(context.Context, string) string
@@ -129,6 +131,41 @@ func (m dashModel) load() tea.Cmd {
 		rows, err := m.list(m.ctx)
 		return rowsMsg{rows, err, gen}
 	}
+}
+
+// spinFrames turn a half-filled circle: the same size as ● and ○, so a busy row's
+// state lines up with the others.
+var spinFrames = []string{"◐", "◓", "◑", "◒"}
+
+type spinMsg struct{}
+
+func spinTick() tea.Cmd {
+	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
+}
+
+// spin starts the spinner's tick if something is busy and it isn't running yet.
+func (m *dashModel) spin() tea.Cmd {
+	if m.spinning || (len(m.busy) == 0 && len(m.opening) == 0) {
+		return nil
+	}
+	m.spinning = true
+	return spinTick()
+}
+
+// spinner is the current frame.
+func (m dashModel) spinner() string {
+	if m.t.ASCII {
+		return m.t.Spinner(m.frame)
+	}
+	return spinFrames[m.frame%len(spinFrames)]
+}
+
+// busyColor: deleting is red, starting and stopping yellow.
+func busyColor(what string) ui.Role {
+	if what == "deleting" {
+		return ui.Error
+	}
+	return ui.Warning
 }
 
 // desktopTick checks the desktops often: it only looks at ports on this Mac.
@@ -296,6 +333,13 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.clampCursor()
 		}
+	case spinMsg:
+		m.frame++
+		if len(m.busy) == 0 && len(m.opening) == 0 {
+			m.spinning = false
+			return m, nil
+		}
+		return m, spinTick()
 	case desktopTickMsg:
 		if m.checking {
 			return m, desktopTick()
@@ -319,6 +363,16 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status, m.statusOK = msg.verb+" "+msg.name+" failed: "+failureLine(msg.out), false
 		} else {
 			m.status, m.statusOK = map[string]string{"Delete": "Deleted ", "Stop": "Stopped ", "Start": "Started "}[msg.verb]+msg.name, true
+			if s := map[string]string{"Stop": "stopped", "Start": "running"}[msg.verb]; s != "" {
+				// It worked: show the new state now; the next list fills in the rest (the IP).
+				for i := range m.rows {
+					if m.rows[i].Name == msg.name {
+						m.rows[i].State = s
+					}
+				}
+				delete(m.busy, msg.name)
+				delete(m.settled, msg.name)
+			}
 			if msg.verb == "Delete" {
 				delete(m.busy, msg.name)
 				delete(m.settled, msg.name)
@@ -417,10 +471,10 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if r := m.selected(); r != nil {
 				if r.State == "running" {
 					m.busy[r.Name], m.status = "stopping", ""
-					return m, runQuiet(r.Name, "Stop", "stop", r.Name)
+					return m, tea.Batch(runQuiet(r.Name, "Stop", "stop", r.Name), m.spin())
 				}
 				m.busy[r.Name], m.status = "starting", ""
-				return m, runQuiet(r.Name, "Start", "start", r.Name)
+				return m, tea.Batch(runQuiet(r.Name, "Start", "start", r.Name), m.spin())
 			}
 		case "o":
 			if r := m.selected(); r != nil {
@@ -488,11 +542,13 @@ func (m dashModel) openDesktop(r *env.Row) (tea.Model, tea.Cmd) {
 	}
 	m.opening[r.Name] = true
 	m.status, m.statusOK = "Opening "+r.Name+"'s desktop…", true
+	spin := m.spin()
 	if m.findDesktop == nil {
-		return m.launchDesktop(r.Name)
+		nm, cmd := m.launchDesktop(r.Name)
+		return nm, tea.Batch(cmd, spin)
 	}
 	ctx, name, find := m.ctx, r.Name, m.findDesktop
-	return m, func() tea.Msg { return desktopOpenMsg{name, find(ctx, name)} }
+	return m, tea.Batch(func() tea.Msg { return desktopOpenMsg{name, find(ctx, name)} }, spin)
 }
 
 // launchDesktop starts a new desktop forward: in a new Rex tab when the dashboard runs in
@@ -614,7 +670,7 @@ func (m dashModel) updateInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m dashModel) startDelete(name, imageFlag string) (tea.Model, tea.Cmd) {
 	m.busy[name], m.status = "deleting", ""
-	return m, runQuiet(name, "Delete", "rm", name, "--yes", imageFlag)
+	return m, tea.Batch(runQuiet(name, "Delete", "rm", name, "--yes", imageFlag), m.spin())
 }
 
 // fit shortens plain text to n columns, ending in … when it cuts.
@@ -848,7 +904,7 @@ func (m dashModel) table(w int) []string {
 		names[i] = r.Name
 		switch {
 		case m.busy[r.Name] != "":
-			states[i] = "◌ " + m.busy[r.Name] + "…"
+			states[i] = m.spinner() + " " + m.busy[r.Name] + "…"
 		case r.State == "running":
 			states[i] = "● running"
 		case r.State == "missing":
@@ -877,7 +933,7 @@ func (m dashModel) table(w int) []string {
 		r := m.rows[i]
 		switch {
 		case m.busy[r.Name] != "":
-			return t.Paint(ui.Warning, s)
+			return t.Paint(busyColor(m.busy[r.Name]), s)
 		case r.State == "running":
 			return t.Paint(ui.Success, s)
 		case r.State == "missing":
@@ -1034,7 +1090,7 @@ func (m dashModel) details(w int) []string {
 		case u != "":
 			out = append(out, "  "+t.Dim(ui.Pad("Desktop", 10))+t.Paint(ui.Success, "● open")+"  "+t.Dim(fit(u, vw-8)))
 		case m.opening[r.Name]:
-			out = append(out, "  "+t.Dim(ui.Pad("Desktop", 10))+t.Paint(ui.Warning, "◌ opening…"))
+			out = append(out, "  "+t.Dim(ui.Pad("Desktop", 10))+t.Paint(ui.Warning, m.spinner()+" opening…"))
 		default:
 			kvDim("Desktop", "closed")
 		}
