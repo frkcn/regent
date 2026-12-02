@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"runtime"
 	"runtime/debug"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -50,9 +52,19 @@ type buildInfo struct {
 	Go        string `json:"go"`
 }
 
+// releaseVersion is a tagged module version: v0.1.0, v0.2.0-rc.1.
+var releaseVersion = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
+
 func readBuildInfo() buildInfo {
 	b := buildInfo{Version: version, Go: runtime.Version()}
 	if bi, ok := debug.ReadBuildInfo(); ok {
+		// go install github.com/frkcn/regent/cmd/regent@v0.1.0 records the module's version;
+		// release builds set version with -ldflags "-X main.version=0.1.0". A build from a
+		// checkout gets a pseudo-version (v0.0.0-20261202150711-84e24f1721c2+dirty): that
+		// stays dev.
+		if b.Version == "dev" && releaseVersion.MatchString(bi.Main.Version) {
+			b.Version = strings.TrimPrefix(bi.Main.Version, "v")
+		}
 		for _, s := range bi.Settings {
 			switch s.Key {
 			case "vcs.revision":

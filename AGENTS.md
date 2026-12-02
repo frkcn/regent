@@ -57,6 +57,15 @@ Write Go the way the standard library is written. Clear beats clever.
 - Failure paths count: each `env` step has a test where its dependency fails.
 - Golden files in `testdata/` come from real runs; refresh with `go test ./... -update`.
 
+## Releasing
+
+Push a tag: `git tag v0.1.0 && git push origin v0.1.0`. `.github/workflows/release.yml` runs
+`make check`, builds the Apple silicon binary with that version, publishes the GitHub release
+and writes `Formula/regent.rb` in frkcn/homebrew-tap from `.github/homebrew/regent.rb`. A tag
+with a hyphen (`v0.2.0-rc.1`) is a pre-release and leaves the tap alone. Saved paths to the
+binary go through `selfPath`, which keeps Homebrew's `opt` link so `brew upgrade` doesn't
+break them.
+
 ## Working here
 
 - Run `make check` before committing, and commit each finished change.

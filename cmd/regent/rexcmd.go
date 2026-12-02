@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/huh"
@@ -33,12 +32,9 @@ func (a *app) rexCmd() *cobra.Command {
 		Short: "Add regent's actions to Rex (writes regent.lua, adds one line to init.lua)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			self, err := os.Executable()
+			self, err := selfPath()
 			if err != nil {
 				return err
-			}
-			if p, err := filepath.EvalSymlinks(self); err == nil {
-				self = p
 			}
 			if !rexlua.Installed() && !yes {
 				if !interactive() {

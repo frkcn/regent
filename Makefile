@@ -5,8 +5,12 @@ GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@latest
 
 .PHONY: build test check e2e fmt site
 
+# The version regent reports: the nearest tag (v0.1.0-3-gabc1234), or dev without one.
+VERSION ?= $(shell git describe --tags --dirty 2>/dev/null | sed 's/^v//' || echo dev)
+LDFLAGS = -X main.version=$(if $(VERSION),$(VERSION),dev)
+
 build:
-	$(GO) build -o bin/regent ./cmd/regent
+	$(GO) build -ldflags "$(LDFLAGS)" -o bin/regent ./cmd/regent
 
 test:
 	$(GO) test ./...

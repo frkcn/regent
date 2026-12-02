@@ -46,3 +46,37 @@ func withDirs(path string, dirs []string, exists func(string) bool) string {
 	}
 	return strings.Join(parts, string(os.PathListSeparator))
 }
+
+// selfPath is this regent's path as other programs should run it later (ssh's
+// ProxyCommand, the launchd agents, Rex's actions): the real file, except that Homebrew's
+// versioned Cellar path becomes its opt link, which brew upgrade keeps pointing at the
+// current version (the Cellar folder of the old one is deleted).
+func selfPath() (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if p, err := filepath.EvalSymlinks(self); err == nil {
+		self = p
+	}
+	return stablePath(self, func(p string) bool { _, err := os.Stat(p); return err == nil }), nil
+}
+
+// stablePath maps PREFIX/Cellar/regent/VERSION/bin/regent to PREFIX/opt/regent/bin/regent
+// when that exists, and returns any other path as it is.
+func stablePath(p string, exists func(string) bool) string {
+	const cellar = "/Cellar/regent/"
+	i := strings.Index(p, cellar)
+	if i < 0 {
+		return p
+	}
+	rest := p[i+len(cellar):] // VERSION/bin/regent
+	j := strings.Index(rest, "/")
+	if j < 0 {
+		return p
+	}
+	if opt := p[:i] + "/opt/regent/" + rest[j+1:]; exists(opt) {
+		return opt
+	}
+	return p
+}

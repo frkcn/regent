@@ -13,12 +13,9 @@ import (
 // ensureAgent installs and starts a launchd agent that runs this regent with args, and
 // restarts it when the regent binary changed.
 func ensureAgent(label string, args []string, logPath string) error {
-	self, err := os.Executable()
+	self, err := selfPath()
 	if err != nil {
 		return err
-	}
-	if p, err := filepath.EvalSymlinks(self); err == nil {
-		self = p
 	}
 	var argv strings.Builder
 	for _, s := range append([]string{self}, args...) {

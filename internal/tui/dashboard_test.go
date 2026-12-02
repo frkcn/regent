@@ -192,7 +192,7 @@ func manyRows(n int) []env.Row {
 	var rows []env.Row
 	for i := 0; i < n; i++ {
 		rows = append(rows, env.Row{Name: fmt.Sprintf("env%02d", i), State: "running", Agents: []string{"claude-code", "codex"},
-			Tailscale: true, TailnetURL: fmt.Sprintf("https://regent-env%02d.tailbaec8.ts.net", i), CPUs: 4, Memory: "8G", Desktop: true,
+			Tailscale: true, TailnetURL: fmt.Sprintf("https://regent-env%02d.tail1234.ts.net", i), CPUs: 4, Memory: "8G", Desktop: true,
 			Image: "regent/linux:cbe2c70bb3a5", Profile: "linux"})
 	}
 	return rows
@@ -202,7 +202,7 @@ func TestViewFitsTheTerminal(t *testing.T) {
 	for _, size := range [][2]int{{140, 40}, {100, 30}, {80, 24}, {60, 20}, {40, 12}, {30, 8}} {
 		m := newDash(manyRows(12)...)
 		m.width, m.height = size[0], size[1]
-		m.status, m.statusOK = "Copied https://regent-env00.tailbaec8.ts.net · in Rex.app: Add Remote Host…", true
+		m.status, m.statusOK = "Copied https://regent-env00.tail1234.ts.net · in Rex.app: Add Remote Host…", true
 		for _, cur := range []int{0, 11} {
 			m.cursor = cur
 			v := m.View()

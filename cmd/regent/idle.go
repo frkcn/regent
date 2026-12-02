@@ -28,12 +28,9 @@ func init() {
 	// Every environment's ssh entry goes through regent ssh-proxy, which wakes a stopped
 	// environment and always reaches its current address.
 	sshconf.ProxyFor = func(name string) string {
-		self, err := os.Executable()
+		self, err := selfPath()
 		if err != nil {
 			return ""
-		}
-		if p, err := filepath.EvalSymlinks(self); err == nil {
-			self = p
 		}
 		return fmt.Sprintf("%q ssh-proxy %s", self, name)
 	}
