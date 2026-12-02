@@ -62,3 +62,31 @@ func TestAuditMissingTagOwner(t *testing.T) {
 		t.Errorf("findings = %+v", fs)
 	}
 }
+
+func TestAuditAutogroupTagged(t *testing.T) {
+	const owners = `"tagOwners":{"tag:regent":["autogroup:admin"]}`
+	tests := []struct {
+		name     string
+		rules    string
+		outbound bool // tag:regent can reach other devices
+		inbound  bool // devices can reach tag:regent
+	}{
+		{"tagged to members (grant)", `"grants":[{"src":["autogroup:tagged"],"dst":["autogroup:member"],"ip":["*"]}]`, true, false},
+		{"tagged to members (acl)", `"acls":[{"action":"accept","src":["autogroup:tagged"],"dst":["autogroup:member:*"]}]`, true, false},
+		{"tagged to tagged", `"grants":[{"src":["autogroup:tagged"],"dst":["autogroup:tagged"],"ip":["*"]}]`, true, true},
+		{"tag to tagged", `"acls":[{"action":"accept","src":["tag:ci"],"dst":["autogroup:tagged:22"]}]`, false, true},
+		{"user to tagged", `"grants":[{"src":["ada@example.com"],"dst":["autogroup:tagged"],"ip":["tcp:443"]}]`, false, false},
+		{"user to regent", `"grants":[{"src":["ada@example.com"],"dst":["tag:regent"],"ip":["tcp:443"]}]`, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := audit(t, "{"+owners+","+tt.rules+"}")
+			if got := has(fs, "can reach other devices"); got != tt.outbound {
+				t.Errorf("outbound finding = %v, want %v: %+v", got, tt.outbound, fs)
+			}
+			if got := has(fs, "devices, not only people"); got != tt.inbound {
+				t.Errorf("inbound finding = %v, want %v: %+v", got, tt.inbound, fs)
+			}
+		})
+	}
+}

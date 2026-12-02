@@ -89,11 +89,14 @@ func (p *Policy) Audit(tag string) []Finding {
 		rules = append(rules, rule{[]string{"*"}, []string{"*"}})
 	}
 
+	// includes reports whether a rule's source or destination covers devices with tag:
+	// autogroup:tagged is every tagged device, so it includes the environments too.
+	includes := func(s string) bool { return s == "*" || s == tag || s == "autogroup:tagged" }
 	allowAll, outbound := false, false
 	risky := map[string]bool{}
 	for _, r := range rules {
-		toTag := slices.ContainsFunc(r.dst, func(d string) bool { return d == "*" || d == tag })
-		fromTag := slices.ContainsFunc(r.src, func(s string) bool { return s == "*" || s == tag })
+		toTag := slices.ContainsFunc(r.dst, includes)
+		fromTag := slices.ContainsFunc(r.src, includes)
 		if slices.Contains(r.src, "*") && slices.Contains(r.dst, "*") {
 			allowAll = true
 			continue
@@ -122,7 +125,7 @@ func (p *Policy) Audit(tag string) []Finding {
 		}
 		sort.Strings(srcs)
 		what := fmt.Sprintf("devices, not only people, can reach %s: %s", tag, strings.Join(srcs, ", "))
-		if risky[tag] {
+		if risky[tag] || risky["autogroup:tagged"] {
 			what += " (one environment can control the others)"
 		}
 		out = append(out, Finding{What: what, Fix: "let only users (you@example.com, autogroup:admin) reach " + tag})
@@ -130,7 +133,7 @@ func (p *Policy) Audit(tag string) []Finding {
 	if outbound && !allowAll {
 		out = append(out, Finding{
 			What: tag + " can reach other devices in the tailnet; agents in an environment could use that",
-			Fix:  "remove " + tag + " (and \"*\") from rule sources that point anywhere else",
+			Fix:  "remove " + tag + " (and \"*\", autogroup:tagged) from rule sources that point anywhere else",
 		})
 	}
 	return out
