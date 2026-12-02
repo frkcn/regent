@@ -34,7 +34,7 @@ fi
 sed -i '/^# regent-share begin$/,/^# regent-share end$/d' /etc/environment
 if [ -n "${REGENT_SHARE_ENV:-}" ]; then
   printf '%s\n' "$REGENT_SHARE_ENV" | tr ';' '\n' | while IFS= read -r kv; do
-    [ -n "$kv" ] && printf 'export %s="%s"\n' "${kv%%=*}" "${kv#*=}"
+    if [ -n "$kv" ]; then printf 'export %s="%s"\n' "${kv%%=*}" "${kv#*=}"; fi
   done > /etc/profile.d/regent-share.sh
   {
     echo '# regent-share begin'

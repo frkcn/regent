@@ -28,7 +28,7 @@ printf 'REGENT_TS_HOSTNAME=%q\nREGENT_TS_TAGS=%q\n' "${REGENT_TS_HOSTNAME:-}" "$
 # Shared items: tart mounts them in /Volumes/My Shared Files/<item>.
 {
   printf '%s\n' "${REGENT_SHARE_ENV:-}" | tr ';' '\n' | while IFS= read -r kv; do
-    [ -n "$kv" ] && printf 'export %s="%s"\n' "${kv%%=*}" "${kv#*=}"
+    if [ -n "$kv" ]; then printf 'export %s="%s"\n' "${kv%%=*}" "${kv#*=}"; fi
   done
 } | sudo tee /etc/regent/share.sh >/dev/null
 printf '%s\n' "${REGENT_SHARE_LINKS:-}" | tr ';' '\n' | while IFS= read -r link; do
