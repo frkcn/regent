@@ -9,7 +9,8 @@
     "preview": "astro preview",
     "typecheck": "astro check",
     "lint:docs": "nimbus-docs lint",
-    "lint:docs:fix": "nimbus-docs lint --fix"
+    "lint:docs:fix": "nimbus-docs lint --fix",
+    "readme-art": "node scripts/readme-art.mjs"
   },
   "dependencies": {
     "@cloudflare/nimbus-docs": "^0.20.1",

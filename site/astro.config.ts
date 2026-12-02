@@ -6,8 +6,8 @@ import nimbus, {
 import { tableScroll } from "@cloudflare/nimbus-docs/markdown";
 
 const nimbusConfig = defineNimbusConfig({
-  // Local only: the site isn't deployed anywhere. Set the real origin here if it ever is.
-  site: "http://localhost:4321",
+  // Where the site is published: canonical links, the sitemap and llms.txt use it.
+  site: "https://regent.c4n.dev",
   title: "regent",
   description: "Disposable Linux and macOS machines on your Mac, for you and your coding agents.",
   locale: "en",

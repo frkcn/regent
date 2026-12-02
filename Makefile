@@ -26,6 +26,6 @@ check:
 e2e: build
 	$(GO) test -tags e2e -count=1 -timeout 30m ./e2e/...
 
-# The marketing page and docs (site/), on http://localhost:4321. Local only.
+# The marketing page and docs (site/, published at https://regent.c4n.dev), on http://localhost:4321.
 site:
 	cd site && pnpm install && pnpm dev
