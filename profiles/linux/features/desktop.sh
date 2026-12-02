@@ -8,9 +8,26 @@ sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   xvfb xauth x11-xserver-utils x11-utils dbus-x11 at-spi2-core \
   xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-terminal xfce4-settings thunar \
-  adwaita-icon-theme fonts-dejavu-core fonts-noto-core fonts-noto-cjk chromium \
+  adwaita-icon-theme fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji chromium \
   xdotool scrot wmctrl xclip
 sudo rm -rf /var/lib/apt/lists/*
+
+# Xfce's default bottom dock: it auto-hides behind maximised windows and leaves a thin
+# strip on screen. The top panel has the app menu and the window list, so drop the dock.
+sudo python3 - <<'PY'
+import xml.etree.ElementTree as ET
+path = "/etc/xdg/xfce4/panel/default.xml"
+tree = ET.parse(path)
+panels = tree.getroot().find("./property[@name='panels']")
+for v in list(panels.findall("value")):
+    if v.get("value") == "2":
+        panels.remove(v)
+for p in list(panels.findall("property")):
+    if p.get("name") == "panel-2":
+        panels.remove(p)
+tree.write(path, encoding="UTF-8", xml_declaration=True)
+PY
+grep -q 'name="panel-2"' /etc/xdg/xfce4/panel/default.xml && { echo "regent: Xfce's panel layout has changed; the dock is still there" >&2; exit 1; } || true
 
 # Screen Relay: the CLI from npm, and its engine built here (it installs its build
 # packages with apt) into /opt/regent/screen-relay. The engine normally lives in the home,
@@ -71,6 +88,19 @@ chmod 0755 /opt/regent/bin/regent-desktop
 sudo tee /etc/chromium.d/regent >/dev/null <<'EOF'
 # regent: the desktop's shared browser (see regent-browser-mcp).
 export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --user-data-dir=$HOME/.config/regent-browser --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --no-first-run --start-maximized --hide-crash-restore-bubble"
+EOF
+
+# No sign-in, sync or default-browser prompts: they cover pages in screenshots and get in
+# an agent's way.
+sudo mkdir -p /etc/chromium/policies/managed
+sudo tee /etc/chromium/policies/managed/regent.json >/dev/null <<'EOF'
+{
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "DefaultBrowserSettingEnabled": false,
+  "MetricsReportingEnabled": false,
+  "PrivacySandboxPromptEnabled": false
+}
 EOF
 
 # Its MCP server for agents (Google's Chrome DevTools MCP): it attaches to the Chromium that's
