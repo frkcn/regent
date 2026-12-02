@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -42,6 +44,9 @@ func (a *app) screenCmd() *cobra.Command {
 			if !e.Desktop && e.Backend != "tart" {
 				return &ui.Problem{What: name + " has no desktop", Fix: "regent reset " + name + " --desktop"}
 			}
+			if sub == "run" {
+				return screenRun(cmd.Context(), e, rest)
+			}
 			if sub != "screenshot" {
 				return execProcess(screenSSH(e, append([]string{sub}, rest...)))
 			}
@@ -69,6 +74,44 @@ func (a *app) screenCmd() *cobra.Command {
 		},
 	}
 	return cmd
+}
+
+// screenRun starts an app on the environment's screen. Screen Relay prints its pid on
+// stdout and a block of details on stderr; scripts still get the pid alone, and a
+// terminal gets one line instead of the block.
+func screenRun(ctx context.Context, e *store.Env, args []string) error {
+	argv := screenSSH(e, append([]string{"run"}, args...))
+	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	var out, details bytes.Buffer
+	c.Stdout, c.Stderr = &out, &details
+	if err := c.Run(); err != nil {
+		return &ui.Problem{What: "Nothing started on " + e.Name + "'s screen", Why: strings.TrimSpace(details.String())}
+	}
+	fmt.Print(screenRunResult(ui.Stdout, e.Name, out.String(), details.String(), args))
+	return nil
+}
+
+// screenRunResult is what regent screen NAME run prints: the pid for scripts, or one line
+// naming the app (from Screen Relay's "Started APP", else the command after --).
+func screenRunResult(t ui.Theme, name, pid, details string, args []string) string {
+	pid = strings.TrimSpace(pid)
+	if !t.TTY {
+		return pid + "\n"
+	}
+	app := ""
+	if first, _, _ := strings.Cut(details, "\n"); strings.HasPrefix(first, "Started ") {
+		app = strings.TrimSpace(strings.TrimPrefix(first, "Started "))
+	}
+	if app == "" {
+		for i, a := range args {
+			if a == "--" && i+1 < len(args) {
+				app = filepath.Base(args[i+1])
+				break
+			}
+		}
+	}
+	return fmt.Sprintf("%s Started %s on %s %s %s\n", t.Paint(ui.Success, t.G(ui.GDone)), t.Bold(app), name,
+		t.Dim("(pid "+pid+")"), t.Dim("· output: regent screen "+name+" logs apps"))
 }
 
 // screenSSH is the ssh command that runs screen-relay with args in e, in a login shell (it
