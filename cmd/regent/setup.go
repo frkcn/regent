@@ -47,6 +47,13 @@ func (a *app) tailnetSetupCmd() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			for flag, v := range map[string]string{"--oauth-client-secret": in.clientSecret, "--auth-key": in.authKey} {
+				if v != "" {
+					if err := refFlag(flag, v); err != nil {
+						return err
+					}
+				}
+			}
 			switch {
 			case in.clientID != "" || in.clientSecret != "":
 				if in.clientID == "" || in.clientSecret == "" {

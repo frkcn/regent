@@ -360,6 +360,17 @@ func tunnel(ctx context.Context, name string, port int) {
 	}
 }
 
+// refFlag checks that a flag holding a secret names a reference rather than the secret,
+// which would otherwise be saved in config.toml and printed by regent config.
+func refFlag(flag, value string) error {
+	if err := tailnet.CheckRef(value); err != nil {
+		return &ui.Problem{What: flag + " takes a secret reference, not the secret",
+			Why: "Regent saves it in " + store.ConfigPath() + " and shows it in regent config.",
+			Fix: flag + " 'op://Vault/Item/field' (or keychain:SERVICE/ACCOUNT, file:PATH, env:NAME)"}
+	}
+	return nil
+}
+
 func (a *app) secretCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "secret",
@@ -382,7 +393,12 @@ func (a *app) secretCmd() *cobra.Command {
 			if envVar == "" || hosts == "" {
 				return &ui.Problem{What: "A secret needs --env and --host", Fix: "regent secret set " + name + " --env API_KEY --host api.example.com"}
 			}
-			if ref == "" {
+			if ref != "" {
+				if err := refFlag("--ref", ref); err != nil {
+					return err
+				}
+				ref = strings.TrimSpace(ref)
+			} else {
 				if !interactive() {
 					return &ui.Problem{What: "No value", Fix: "--ref op://..., keychain:..., file:... or env:..., or run it in a terminal"}
 				}
@@ -444,7 +460,7 @@ func (a *app) secretCmd() *cobra.Command {
 			t := ui.Stdout
 			var rows [][]string
 			for _, s := range cfg.Secrets {
-				rows = append(rows, []string{t.Bold(s.Name), s.Env, strings.Join(s.Hosts, ","), t.Dim(s.Ref)})
+				rows = append(rows, []string{t.Bold(s.Name), s.Env, strings.Join(s.Hosts, ","), t.Dim(tailnet.Redact(s.Ref))})
 			}
 			ui.Table(os.Stdout, t, []string{"NAME", "VARIABLE", "HOSTS", "VALUE FROM"}, rows)
 			return nil

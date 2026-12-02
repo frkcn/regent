@@ -3,6 +3,7 @@ package tailnet
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,8 +17,28 @@ import (
 //	file:/path/to/file           a file's contents
 //	env:NAME                     an environment variable
 //
-// Anything else is returned as is, for values that aren't secret (an OAuth client ID).
+// Anything else is an error: a literal secret would sit in config.toml and show in
+// regent config. ReadValue reads values that may be literal.
 func ReadSecret(ctx context.Context, ref string) ([]byte, error) {
+	if err := CheckRef(ref); err != nil {
+		return nil, err
+	}
+	return read(ctx, strings.TrimSpace(ref))
+}
+
+// ReadValue reads a value that isn't secret (an OAuth client ID): a secret reference is
+// resolved, anything else is returned as is.
+func ReadValue(ctx context.Context, s string) ([]byte, error) {
+	if !IsRef(strings.TrimSpace(s)) {
+		if b := bytes.TrimSpace([]byte(s)); len(b) > 0 {
+			return b, nil
+		}
+		return nil, errors.New("the value is empty")
+	}
+	return read(ctx, strings.TrimSpace(s))
+}
+
+func read(ctx context.Context, ref string) ([]byte, error) {
 	var b []byte
 	var err error
 	switch {
@@ -37,15 +58,13 @@ func ReadSecret(ctx context.Context, ref string) ([]byte, error) {
 		b, err = os.ReadFile(strings.TrimPrefix(ref, "file:"))
 	case strings.HasPrefix(ref, "env:"):
 		b = []byte(os.Getenv(strings.TrimPrefix(ref, "env:")))
-	default:
-		b = []byte(ref)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", redact(ref), err)
+		return nil, fmt.Errorf("read %s: %w", Redact(ref), err)
 	}
 	b = bytes.TrimSpace(b)
 	if len(b) == 0 {
-		return nil, fmt.Errorf("%s is empty (was the password manager locked, or the prompt dismissed?)", redact(ref))
+		return nil, fmt.Errorf("%s is empty (was the password manager locked, or the prompt dismissed?)", Redact(ref))
 	}
 	return b, nil
 }
@@ -64,8 +83,17 @@ func IsRef(s string) bool {
 	return false
 }
 
-// redact names a reference without ever printing a literal secret.
-func redact(ref string) string {
+// CheckRef returns an error unless s (spaces around it aside) is a secret reference. The
+// error never contains s, which may be the secret itself.
+func CheckRef(s string) error {
+	if !IsRef(strings.TrimSpace(s)) {
+		return errors.New("not a secret reference: use op://Vault/Item/field, keychain:SERVICE/ACCOUNT, file:PATH or env:NAME, never the secret itself")
+	}
+	return nil
+}
+
+// Redact names a reference for printing, without ever printing a literal secret.
+func Redact(ref string) string {
 	if IsRef(ref) {
 		return ref
 	}

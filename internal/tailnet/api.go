@@ -188,7 +188,7 @@ func (m MintedKey) Open(ctx context.Context) (io.ReadCloser, error) {
 // RefKey is a KeySource reading a reusable auth key from a secret reference.
 type RefKey string
 
-func (r RefKey) String() string { return redact(string(r)) }
+func (r RefKey) String() string { return Redact(string(r)) }
 
 // Open reads the key.
 func (r RefKey) Open(ctx context.Context) (io.ReadCloser, error) {
@@ -202,7 +202,7 @@ func (r RefKey) Open(ctx context.Context) (io.ReadCloser, error) {
 // RefCredentials reads an OAuth client's ID and secret from secret references.
 func RefCredentials(idRef, secretRef string) func(context.Context) ([]byte, []byte, error) {
 	return func(ctx context.Context) ([]byte, []byte, error) {
-		id, err := ReadSecret(ctx, idRef)
+		id, err := ReadValue(ctx, idRef)
 		if err != nil {
 			return nil, nil, err
 		}

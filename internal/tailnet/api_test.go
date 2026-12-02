@@ -40,7 +40,9 @@ func TestAPI(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	a := &API{BaseURL: srv.URL, Credentials: RefCredentials("cid", "csecret")}
+	t.Setenv("REGENT_TEST_CSECRET", "csecret")
+	t.Setenv("REGENT_TEST_WRONG", "wrong")
+	a := &API{BaseURL: srv.URL, Credentials: RefCredentials("cid", "env:REGENT_TEST_CSECRET")}
 	ctx := context.Background()
 
 	k, err := MintedKey{API: a, Tags: []string{"tag:regent"}, Description: "regent dev"}.Open(ctx)
@@ -69,7 +71,7 @@ func TestAPI(t *testing.T) {
 		t.Errorf("token requested %d times, want 1 (cached)", tokens)
 	}
 
-	bad := &API{BaseURL: srv.URL, Credentials: RefCredentials("cid", "wrong")}
+	bad := &API{BaseURL: srv.URL, Credentials: RefCredentials("cid", "env:REGENT_TEST_WRONG")}
 	if _, err := bad.Devices(ctx); err == nil || !strings.Contains(err.Error(), "bad client") {
 		t.Errorf("bad secret: err = %v", err)
 	}
@@ -77,13 +79,59 @@ func TestAPI(t *testing.T) {
 
 func TestReadSecret(t *testing.T) {
 	t.Setenv("REGENT_TEST_SECRET", " s3cret\n")
-	if b, err := ReadSecret(context.Background(), "env:REGENT_TEST_SECRET"); err != nil || string(b) != "s3cret" {
-		t.Errorf("env: %q, %v", b, err)
+	tests := []struct {
+		ref     string
+		want    string
+		wantErr string
+	}{
+		{ref: "env:REGENT_TEST_SECRET", want: "s3cret"},
+		{ref: "env:REGENT_TEST_UNSET", wantErr: "empty"},
+		// A literal secret would end up in config.toml and in regent config's output.
+		{ref: "tskey-auth-abc123", wantErr: "not a secret reference"},
+		{ref: "plain-id", wantErr: "not a secret reference"},
 	}
-	if _, err := ReadSecret(context.Background(), "env:REGENT_TEST_UNSET"); err == nil || !strings.Contains(err.Error(), "empty") {
-		t.Errorf("empty: err = %v", err)
+	for _, tt := range tests {
+		b, err := ReadSecret(context.Background(), tt.ref)
+		if tt.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("ReadSecret(%q) err = %v, want %q", tt.ref, err, tt.wantErr)
+			}
+			if err != nil && strings.Contains(err.Error(), "abc123") {
+				t.Errorf("ReadSecret(%q) err shows the value: %v", tt.ref, err)
+			}
+			continue
+		}
+		if err != nil || string(b) != tt.want {
+			t.Errorf("ReadSecret(%q) = %q, %v; want %q", tt.ref, b, err, tt.want)
+		}
 	}
-	if b, _ := ReadSecret(context.Background(), "plain-id"); string(b) != "plain-id" {
-		t.Errorf("literal = %q", b)
+}
+
+func TestReadValue(t *testing.T) {
+	t.Setenv("REGENT_TEST_ID", "id-from-env")
+	for ref, want := range map[string]string{
+		"plain-id":           "plain-id", // a client ID isn't secret, so it may be literal
+		"env:REGENT_TEST_ID": "id-from-env",
+	} {
+		if b, err := ReadValue(context.Background(), ref); err != nil || string(b) != want {
+			t.Errorf("ReadValue(%q) = %q, %v; want %q", ref, b, err, want)
+		}
+	}
+}
+
+func TestCheckRef(t *testing.T) {
+	for s, ok := range map[string]bool{
+		"op://Vault/Item/field":    true,
+		"keychain:regent/authkey":  true,
+		"file:/tmp/key":            true,
+		"env:KEY":                  true,
+		" op://Vault/Item/field\n": true,
+		"tskey-auth-abc":           false,
+		"":                         false,
+		"keychain":                 false,
+	} {
+		if err := CheckRef(s); (err == nil) != ok {
+			t.Errorf("CheckRef(%q) = %v, want ok=%v", s, err, ok)
+		}
 	}
 }
