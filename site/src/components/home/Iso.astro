@@ -1,0 +1,27 @@
+---
+/* One isometric box, drawn with three faces. */
+import { box } from "./iso";
+interface Props { x: number; y: number; z: number; w: number; d: number; h: number; accent?: boolean; class?: string }
+const { x, y, z, w, d, h, accent = false, class: cls } = Astro.props;
+const b = box(x, y, z, w, d, h);
+---
+<g class:list={["iso", { accent }, cls]}>
+  <polygon class="f-left" points={b.left} />
+  <polygon class="f-right" points={b.right} />
+  <polygon class="f-top" points={b.top} />
+  <slot />
+</g>
+
+<style>
+  polygon {
+    stroke: color-mix(in oklch, var(--nb-foreground) 55%, transparent);
+    stroke-width: 1;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .f-top { fill: var(--nb-card); }
+  .f-left { fill: color-mix(in oklch, var(--nb-card) 88%, var(--nb-foreground)); }
+  .f-right { fill: color-mix(in oklch, var(--nb-card) 94%, var(--nb-foreground)); }
+  .accent polygon { stroke: var(--rg-accent); }
+  .accent .f-top { fill: color-mix(in oklch, var(--nb-card) 88%, var(--rg-accent)); }
+</style>

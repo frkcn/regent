@@ -1,27 +1,20 @@
 ---
-/* The home page: a line or two per idea, and the terminal that shows it.
-   It shares BaseLayout (fonts, theme, head) with the docs. */
+/* The home page: drawings, a few boxes and two terminals. Every figure is SVG or
+   HTML drawn here; the animations are CSS and stop under reduced motion. */
 import BaseLayout from "../layouts/BaseLayout.astro";
 import Logo from "../components/Logo.astro";
 import Term from "../components/home/Term.astro";
+import Iso from "../components/home/Iso.astro";
+import { at, inset } from "../components/home/iso";
 import { dashboard } from "../components/home/dashboard";
 import { ThemeToggle } from "../components/ui/theme-toggle";
 import { config } from "virtual:nimbus/config";
 
-// Each terminal's text, with colour spans. Kept as strings so the line breaks
-// stay exactly as written.
-const terms = [
-  `<span class="p">$</span> regent create web --desktop --agents claude-code
-<span class="ok">✓</span> network: ssh only (this Mac)
-<span class="ok">✓</span> agents: claude-code
-<span class="ok">✓</span> Environment ready <span class="mut">(0.2s)</span>
-<span class="ok">✓</span> Reachable <span class="mut">(2.3s)</span>
-<span class="ok">✓</span> <span class="b">web</span> ready <span class="mut">(6.4s) ·</span> ssh://regent-web <span class="mut"> (this Mac only)</span>
-  <span class="acc">regent ssh web</span>
+const docs = "/docs/";
+const github = config.github;
 
-<span class="p">$</span> ssh regent-web
-<span class="ok">regent@web</span>:<span class="info">~</span>$ `,
-  `<span class="p">$</span> regent skill setup
+// The Claude Code session in "Works with", with colour spans.
+const agentSession = `<span class="p">$</span> regent skill setup
 <span class="ok">✓</span> Claude Code  <span class="mut">~/.claude/skills/regent</span>
 <span class="ok">✓</span> Codex, OpenCode, Pi  <span class="mut">~/.agents/skills/regent</span>
 
@@ -33,25 +26,22 @@ const terms = [
 <span class="ok">⏺</span> <span class="b">Bash</span>(regent screen shot run -- chromium https://example.com)
 <span class="ok">⏺</span> <span class="b">Bash</span>(regent screen shot screenshot shot.png)
 <span class="ok">⏺</span> <span class="b">Read</span>(shot.png)
-<span class="ok">⏺</span> Chromium shows example.com. Saved to shot.png.`,
-  `<span class="p">$</span> regent desktop web
-<span class="acc">→</span> web's desktop → <span class="info">http://localhost:4100/</span> <span class="mut">(Ctrl-C to stop)</span>
+<span class="ok">⏺</span> Chromium shows example.com. Saved to shot.png.`;
 
-<span class="p">$</span> regent screen web screenshot home.png
-<span class="mut">home.png</span>
-<span class="p">$</span> regent screen web click 0.5 0.25
-<span class="p">$</span> regent screen web type <span class="warn">'hello'</span>`,
-  `<span class="p">$</span> regent snapshot create web before-migration
-<span class="ok">✓</span> Snapshot <span class="b">before-migration</span> of web
+// Hero: this Mac as a slab, and three machines on it.
+const vms = [
+  { name: "dev", kind: "linux", x: 24, y: 34, w: 78, d: 78, h: 64, accent: false, delay: 0 },
+  { name: "api", kind: "linux", x: 138, y: 22, w: 78, d: 78, h: 50, accent: false, delay: 0.5 },
+  { name: "ios", kind: "xcode", x: 196, y: 140, w: 92, d: 82, h: 92, accent: true, delay: 1 },
+].map((v) => {
+  const [lx, ly] = at(v.x + v.w / 2, v.y + v.d / 2, 12 + v.h);
+  // Labels sit above the tallest box, so none hides behind another.
+  return { ...v, lx, ly, top: { dev: -118, ios: -92, api: -66 }[v.name] ?? -100 };
+});
+const [macX, macY] = at(320, 0, 0);
 
-<span class="p">$</span> regent fork web web-2 --from before-migration
-<span class="ok">✓</span> <span class="b">web-2</span> ready <span class="mut">(4.8s) ·</span> ssh://regent-web-2
-
-<span class="p">$</span> regent snapshot restore web before-migration --yes`,
-];
-
-const docs = "/docs/";
-const github = config.github;
+// FIG 0.3: plates, each a little lower than the last.
+const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, i }));
 ---
 
 <BaseLayout title="regent: disposable machines for your agents, on your Mac" description={config.description}>
@@ -66,48 +56,214 @@ const github = config.github;
     </header>
 
     <main id="main-content">
-      <section class="row hero">
+      <!-- Hero -->
+      <section class="hero">
         <div class="copy">
           <p class="kicker">[ Local sandboxes for coding agents ]</p>
           <h1>Disposable machines for your agents. <span class="accent">On your Mac.</span></h1>
-          <p>Linux and macOS VMs you and your agents can break. No cloud, no bill.</p>
-          <pre class="install"><span class="p">$</span> brew install frkcn/tap/regent</pre>
-          <p class="links"><a href={docs}>Read the docs</a></p>
+          <p class="lead">
+            Linux and macOS VMs that you and your agents can break. Claude Code, Codex or any
+            agent with a shell can drive them, and each one shows up in Rex and herdr on its own.
+          </p>
+          <p class="small">No cloud. No bill. Nothing leaves your Mac.</p>
+          <p class="links"><a href="#start">Get started</a> <a href={docs}>Read the docs</a></p>
         </div>
-        <Term title="~/code/web" html={terms[0]} />
+
+        <figure class="hero-art" aria-label="Three machines running on a Mac">
+          <svg viewBox="-235 -150 540 450" role="img">
+            <Iso x={0} y={0} z={0} w={320} d={250} h={12} class="mac" />
+            {vms.map((v) => (
+              <g class="vm" style={`animation-delay:${v.delay}s`}>
+                <Iso x={v.x} y={v.y} z={12} w={v.w} d={v.d} h={v.h} accent={v.accent} />
+                <line x1={v.lx} y1={v.ly} x2={v.lx} y2={v.top} class="leader" />
+                <circle cx={v.lx} cy={v.top - 6} r="3.2" class={v.accent ? "dot dot-acc" : "dot"} />
+                <text x={v.lx + 9} y={v.top - 2} class="label">{v.name}<tspan class="label-dim"> · {v.kind}</tspan></text>
+              </g>
+            ))}
+            <text x={macX} y={macY + 40} text-anchor="end" class="label-dim">[ YOUR MAC ]</text>
+          </svg>
+        </figure>
       </section>
 
-      <section class="row">
-        <div class="copy">
-          <h2>Every machine, live</h2>
-          <p>Open, stop, reset or delete them from one screen.</p>
-        </div>
-        <Term title="regent dashboard" html={dashboard} />
+      <!-- Get started -->
+      <section class="start" id="start">
+        <ol class="steps">
+          <li>
+            <span class="step-no">01</span>
+            <h3>Install</h3>
+            <pre class="install"><span class="p">$</span> brew install frkcn/tap/regent</pre>
+          </li>
+          <li>
+            <span class="step-no">02</span>
+            <h3>Make a machine</h3>
+            <pre class="install"><span class="p">$</span> regent create dev</pre>
+          </li>
+          <li>
+            <span class="step-no">03</span>
+            <h3>Hand it to your agents</h3>
+            <pre class="install"><span class="p">$</span> regent skill setup</pre>
+          </li>
+        </ol>
+        <p class="links"><a href="/docs/getting-started/quick-start/">Quick start</a></p>
       </section>
 
-      <section class="row">
-        <div class="copy">
-          <h2>Agents use it too</h2>
-          <p>One command teaches Claude Code, Codex, OpenCode and Pi.</p>
-        </div>
-        <Term title="~" html={terms[1]} />
+      <!-- Statement -->
+      <section class="statement">
+        <p>
+          A computer for every task.{" "}
+          <span>
+            Each environment is a real VM with root, a desktop and its own network. Give one to an
+            agent and throw it away when the work is done. Or move your whole dev setup into one,
+            and keep your Mac clean.
+          </span>
+        </p>
       </section>
 
-      <section class="row">
-        <div class="copy">
-          <h2>See the screen</h2>
-          <p>A desktop in your browser. Agents can look at it and click.</p>
+      <!-- Figures -->
+      <section class="figs">
+        <div class="fig">
+          <span class="fig-no">FIG 0.1</span>
+          <svg viewBox="-120 -110 240 210" class="fig-art">
+            <Iso x={0} y={0} z={0} w={110} d={110} h={12} />
+            <Iso x={0} y={0} z={22} w={110} d={110} h={12} />
+            <g class="hover">
+              <Iso x={0} y={0} z={44} w={110} d={110} h={12}>
+                <polygon points={inset(18, 18, 56, 74, 74)} class="screen" />
+              </Iso>
+            </g>
+          </svg>
+          <h3>Real machines</h3>
+          <p>Debian on Apple's container, macOS with Xcode on Tart. Root on both.</p>
         </div>
-        <Term title="~" html={terms[2]} />
+        <div class="fig">
+          <span class="fig-no">FIG 0.2</span>
+          <svg viewBox="-120 -120 240 220" class="fig-art">
+            <Iso x={0} y={0} z={0} w={56} d={56} h={56} />
+            <Iso x={74} y={0} z={0} w={56} d={56} h={40} />
+            <Iso x={0} y={74} z={0} w={56} d={56} h={40} />
+            <g class="bob"><Iso x={74} y={74} z={14} w={56} d={56} h={56} accent /></g>
+          </svg>
+          <h3>Built for agents</h3>
+          <p>One skill teaches Claude Code, Codex, OpenCode and Pi to use it.</p>
+        </div>
+        <div class="fig">
+          <span class="fig-no">FIG 0.3</span>
+          <svg viewBox="-130 -110 260 210" class="fig-art">
+            {plates.map((p) => (
+              <g class="plate" style={`--d:${p.i * 0.15}s`}>
+                <Iso x={p.x} y={0} z={0} w={6} d={120} h={p.h} />
+              </g>
+            ))}
+          </svg>
+          <h3>Seconds, after the first</h3>
+          <p>An image builds once. Every machine like it after that starts in seconds.</p>
+        </div>
       </section>
 
-      <section class="row">
-        <div class="copy">
-          <h2>Undo anything</h2>
-          <p>Snapshot before the risky part. Fork to try it twice.</p>
+      <!-- Boxes -->
+      <section class="block">
+        <div class="block-head">
+          <h2>Everything a machine needs</h2>
+          <p>Open it, watch it, copy it, close it. From the dashboard, the CLI, or your agent.</p>
         </div>
-        <Term title="~" html={terms[3]} />
+
+        <div class="bento">
+          <article class="card wide">
+            <div class="vis vis-term"><Term title="regent dashboard" html={dashboard} /></div>
+            <h3>Every machine, live</h3>
+            <p>Open a shell, start, stop, reset or delete from one screen.</p>
+          </article>
+
+          <article class="card">
+            <div class="vis">
+              <div class="win">
+                <div class="win-bar"><i></i><i></i><i></i><span>localhost:4100</span></div>
+                <div class="desk">
+                  <div class="panel"><span>Applications</span><span>12:04</span></div>
+                  <div class="browser">
+                    <div class="tab">Example Domain</div>
+                    <div class="page">
+                      <b>Example Domain</b>
+                      <span class="line"></span><span class="line short"></span>
+                      <u>Learn more</u>
+                    </div>
+                  </div>
+                  <svg class="cursor" viewBox="0 0 12 18"><path d="M0 0L0 14L4 10L7 17L9 16L6 9L11 9Z" /></svg>
+                  <span class="ripple"></span>
+                </div>
+              </div>
+            </div>
+            <h3>See the screen</h3>
+            <p>A Linux or macOS desktop in your browser. Agents look and click too.</p>
+          </article>
+
+          <article class="card">
+            <div class="vis">
+              <svg viewBox="0 0 300 170" class="tree">
+                <path d="M60 30 H150" class="wire" />
+                <path d="M150 30 C 190 30, 190 85, 230 85" class="wire flow" />
+                <path d="M150 30 C 190 30, 190 140, 230 140" class="wire flow" style="animation-delay:.6s" />
+                <path d="M150 30 H230" class="wire flow" style="animation-delay:1.2s" />
+                <g class="node"><rect x="8" y="16" width="62" height="28" /><text x="39" y="34">web</text></g>
+                <g class="node snap"><rect x="104" y="16" width="92" height="28" /><text x="150" y="34">snapshot</text></g>
+                <g class="node"><rect x="230" y="16" width="62" height="28" /><text x="261" y="34">web</text></g>
+                <g class="node fork"><rect x="230" y="71" width="62" height="28" /><text x="261" y="89">web-2</text></g>
+                <g class="node fork"><rect x="230" y="126" width="62" height="28" /><text x="261" y="144">web-3</text></g>
+              </svg>
+            </div>
+            <h3>Undo anything</h3>
+            <p>Snapshot before the risky part. Fork to try two ideas at once.</p>
+          </article>
+
+          <article class="card">
+            <div class="vis">
+              <ul class="egress">
+                <li style="--i:0"><b class="ok">✓</b> api.anthropic.com</li>
+                <li style="--i:1"><b class="ok">✓</b> registry.npmjs.org</li>
+                <li style="--i:2"><b class="ok">✓</b> github.com</li>
+                <li style="--i:3" class="no"><b>✗</b> paste.example.net <em>refused</em></li>
+              </ul>
+            </div>
+            <h3>Only the hosts you allow</h3>
+            <p>Guarded machines reach the internet through an allowlist. Keys stay out of reach.</p>
+          </article>
+
+          <article class="card">
+            <div class="vis">
+              <div class="cycle">
+                <span style="--i:0"><b class="ok">●</b> running</span>
+                <span style="--i:1"><b class="warn">◌</b> idle 30m</span>
+                <span style="--i:2"><b class="mut">○</b> stopped</span>
+                <span style="--i:3"><b class="p">$</b> ssh regent-dev</span>
+              </div>
+            </div>
+            <h3>Sleeps when idle</h3>
+            <p>Unused machines stop. The next ssh, from you or an agent, wakes them.</p>
+          </article>
+        </div>
       </section>
+
+      <!-- Works with -->
+      <section class="block">
+        <div class="block-head">
+          <h2>Works with what you already use</h2>
+          <p>
+            It's ssh underneath, so any agent that can run a shell can use it. With Rex or herdr
+            installed, every machine shows up there as well.
+          </p>
+        </div>
+        <div class="split">
+          <ul class="with">
+            <li><b>Rex</b><span>Each machine is a Rex host. Watch agents work, take over.</span></li>
+            <li><b>herdr</b><span>Each machine is a saved herdr machine.</span></li>
+            <li><b>Claude Code · Codex · OpenCode · Pi</b><span>Learn regent from one skill: regent skill setup.</span></li>
+            <li><b>Any agent with a shell</b><span>ssh regent-NAME is all it takes.</span></li>
+            <li><b>Tailscale</b><span>Reach a machine from your phone or another laptop.</span></li>
+          </ul>
+          <Term title="claude" html={agentSession} />
+        </div>
+      </section>
+
     </main>
 
     <footer class="foot">
@@ -120,107 +276,170 @@ const github = config.github;
 </BaseLayout>
 
 <style>
-  .home {
-    max-width: 76rem;
-    margin: 0 auto;
-    padding: 0 2rem;
-    font-size: 0.8125rem;
-    line-height: 1.7rem;
-  }
-  .top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    height: 4rem;
-  }
-  .top nav {
-    display: flex;
-    align-items: center;
-    gap: 1.25rem;
-    font-size: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-  }
-  .plain {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    color: var(--nb-foreground);
-    text-decoration: none;
-  }
+  .home { max-width: 76rem; margin: 0 auto; padding: 0 2rem; font-size: 0.8125rem; line-height: 1.7rem; }
+  .top { display: flex; align-items: center; justify-content: space-between; height: 4rem; }
+  .top nav { display: flex; align-items: center; gap: 1.25rem; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
+  .plain { display: inline-flex; align-items: center; gap: 0.5rem; color: var(--nb-foreground); text-decoration: none; }
   .plain:hover { color: var(--rg-accent); }
-  .top :global(.mark) { color: var(--rg-accent); }
 
-  .row {
-    display: grid;
-    grid-template-columns: minmax(0, 22rem) minmax(0, 1fr);
-    gap: 4rem;
-    align-items: center;
-    padding: 4.5rem 0;
-    border-top: 1px solid var(--nb-border);
-  }
-  .hero { border-top: 0; padding-top: 3rem; }
-  @media (max-width: 960px) {
-    .row { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding: 3rem 0; }
-  }
-
-  .kicker {
-    color: var(--rg-accent);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    font-size: 0.72rem;
-  }
-  h1 {
-    font-size: 1.75rem;
-    line-height: 2.35rem;
-    font-weight: 650;
-    margin: 0.75rem 0 1.25rem;
-    text-wrap: balance;
-  }
-  .accent { color: var(--rg-accent); }
-  h2 {
-    font-size: 0.85rem;
-    font-weight: 650;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    margin-bottom: 0.6rem;
-  }
-  h2::before { content: "## "; color: var(--rg-accent); }
   p { margin: 0 0 1rem; color: var(--nb-muted-foreground); }
-  h1 + p { color: var(--nb-foreground); }
-  .install {
-    font-family: var(--nb-font-mono);
-    font-size: 0.78rem;
-    background: var(--nb-card);
-    border: 1px solid var(--nb-border);
-    border-left: 3px solid var(--rg-accent);
-    padding: 0.8rem 1.1rem;
-    margin: 0 0 1.25rem;
-    overflow-x: auto;
-  }
+  h1 { font-size: 1.9rem; line-height: 2.5rem; font-weight: 650; margin: 0.75rem 0 1.25rem; text-wrap: balance; }
+  h2 { font-size: 1.35rem; line-height: 1.9rem; font-weight: 650; margin: 0 0 0.75rem; text-wrap: balance; }
+  h3 { font-size: 0.82rem; font-weight: 650; margin: 0 0 0.3rem; color: var(--nb-foreground); }
+  .accent { color: var(--rg-accent); }
+  .kicker { color: var(--rg-accent); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.72rem; margin: 0; }
+  .lead { color: var(--nb-foreground); font-size: 0.875rem; line-height: 1.6rem; }
+  .small { font-size: 0.75rem; }
   .p { color: #8e98a7; user-select: none; }
-  .links a {
-    font-weight: 650;
-    text-transform: uppercase;
-    font-size: 0.75rem;
-    letter-spacing: 0.05em;
-    color: var(--nb-foreground);
-    text-decoration: underline;
-    text-decoration-color: var(--rg-accent);
-    text-decoration-thickness: 2px;
-    text-underline-offset: 4px;
+  .ok { color: var(--rg-success); }
+  .warn { color: var(--rg-warning); }
+  .mut { color: var(--rg-muted); }
+
+  .install {
+    font-family: var(--nb-font-mono); font-size: 0.78rem; line-height: 1.5rem;
+    background: var(--nb-card); border: 1px solid var(--nb-border); border-left: 3px solid var(--rg-accent);
+    padding: 0.8rem 1.1rem; margin: 0 0 1.25rem; overflow-x: auto;
   }
+  .links a {
+    font-weight: 650; text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em;
+    color: var(--nb-foreground); text-decoration: underline; text-decoration-color: var(--rg-accent);
+    text-decoration-thickness: 2px; text-underline-offset: 4px;
+  }
+  .links { display: flex; gap: 1.5rem; }
   .links a::after { content: " →"; }
 
-  .foot {
-    display: flex;
-    gap: 1.5rem;
-    padding: 2rem 0 3rem;
-    border-top: 1px solid var(--nb-border);
-    color: var(--nb-muted-foreground);
-    font-size: 0.75rem;
+  /* Get started */
+  .start { padding: 0 0 4rem; }
+  .steps { list-style: none; margin: 0 0 1.5rem; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+  .steps li { background: var(--nb-card); border: 1px solid var(--nb-border); padding: 1.1rem 1.25rem 1.25rem; min-width: 0; }
+  .step-no { display: block; color: var(--rg-accent); font-size: 0.7rem; letter-spacing: 0.08em; margin-bottom: 0.4rem; }
+  .steps h3 { margin-bottom: 0.75rem; }
+  .steps .install { margin: 0; background: var(--nb-background); }
+
+  /* Hero */
+  .hero { display: grid; grid-template-columns: minmax(0, 27rem) minmax(0, 1fr); gap: 3rem; align-items: center; padding: 3rem 0 2.5rem; }
+  .hero-art { margin: 0; }
+  .hero-art svg { width: 100%; height: auto; overflow: visible; }
+  .vm { animation: vm-cycle 12s ease-in-out infinite both; transform-box: view-box; }
+  @keyframes vm-cycle {
+    0% { opacity: 0; transform: translateY(-26px); }
+    6%, 84% { opacity: 1; transform: none; }
+    91%, 100% { opacity: 0; transform: translateY(-14px); }
   }
+  .leader { stroke: var(--nb-border-strong); stroke-dasharray: 2 3; }
+  .dot { fill: var(--rg-success); animation: pulse 2.4s ease-in-out infinite; }
+  .dot-acc { fill: var(--rg-accent); }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  .label { font-family: var(--nb-font-mono); font-size: 11px; font-weight: 650; fill: var(--nb-foreground); }
+  .label-dim, .label :global(.label-dim) { font-family: var(--nb-font-mono); font-size: 10.5px; font-weight: 400; fill: var(--nb-muted-foreground); letter-spacing: 0.05em; }
+
+  /* Statement */
+  .statement { padding: 4rem 0 3rem; border-top: 1px solid var(--nb-border); }
+  .statement p { font-size: 1.45rem; line-height: 2.15rem; color: var(--nb-foreground); font-weight: 600; max-width: 56rem; margin: 0; text-wrap: pretty; }
+  .statement span { color: var(--nb-muted-foreground); font-weight: 500; }
+
+  /* Figures */
+  .figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--nb-border); border-bottom: 1px solid var(--nb-border); margin-bottom: 5rem; }
+  .fig { padding: 1.5rem 1.75rem 2rem; border-left: 1px solid var(--nb-border); }
+  .fig:first-child { border-left: 0; padding-left: 0; }
+  .fig-no { font-size: 0.68rem; letter-spacing: 0.08em; color: var(--nb-muted-foreground); }
+  .fig-art { display: block; width: 100%; max-width: 15rem; height: 12rem; margin: 1rem auto 1.5rem; overflow: visible; }
+  .fig p { margin: 0; font-size: 0.78rem; line-height: 1.4rem; }
+  .screen { fill: color-mix(in oklch, var(--rg-accent) 22%, transparent); stroke: var(--rg-accent); stroke-width: 1; }
+  .hover { animation: hover 4s ease-in-out infinite; }
+  @keyframes hover { 50% { transform: translateY(-9px); } }
+  .bob { animation: bob 3s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(-12px); } }
+  .plate :global(polygon) { animation: plate 2.4s ease-in-out infinite; animation-delay: var(--d); }
+  @keyframes plate { 0%, 40%, 100% { stroke: color-mix(in oklch, var(--nb-foreground) 55%, transparent); } 15% { stroke: var(--rg-accent); } }
+
+  /* Blocks */
+  .block { padding: 0 0 5rem; }
+  .block-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3rem; align-items: end; margin-bottom: 2rem; }
+  .block-head p { margin: 0; font-size: 0.875rem; line-height: 1.6rem; max-width: 30rem; }
+
+  .bento { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+  .card { background: var(--nb-card); border: 1px solid var(--nb-border); padding: 1.25rem 1.4rem 1.4rem; display: flex; flex-direction: column; min-width: 0; }
+  .card.wide { grid-column: span 2; }
+  .card p { margin: 0; font-size: 0.78rem; line-height: 1.4rem; }
+  .vis { height: 15rem; display: flex; align-items: center; justify-content: center; margin-bottom: 1.25rem; overflow: hidden; }
+  .vis-term { height: auto; align-items: stretch; display: block; }
+  .vis-term :global(pre) { font-size: 0.68rem; line-height: 1.2rem; }
+
+  /* Desktop */
+  .win { width: 100%; max-width: 19rem; border: 1px solid var(--nb-border-strong); background: var(--nb-background); }
+  .win-bar { display: flex; align-items: center; gap: 0.3rem; height: 1.5rem; padding: 0 0.5rem; border-bottom: 1px solid var(--nb-border); font-size: 0.6rem; color: var(--nb-muted-foreground); }
+  .win-bar i { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--nb-border-strong); }
+  .win-bar span { margin-left: auto; margin-right: auto; }
+  .desk { position: relative; height: 10.5rem; background: linear-gradient(160deg, #2b2440, #141218); }
+  .panel { display: flex; justify-content: space-between; height: 1.1rem; padding: 0 0.5rem; font-size: 0.55rem; line-height: 1.1rem; color: #cfcfe0; background: #0c0b10; }
+  .browser { position: absolute; left: 1.2rem; top: 1.8rem; right: 1.2rem; bottom: 1rem; background: #fff; color: #222; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+  .tab { height: 1.1rem; font-size: 0.55rem; line-height: 1.1rem; padding: 0 0.5rem; background: #e9e9ee; color: #333; }
+  .page { padding: 0.6rem 0.8rem; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.62rem; line-height: 1; }
+  .page b { font-size: 0.75rem; }
+  .line { display: block; height: 0.3rem; background: #ddd; width: 90%; }
+  .line.short { width: 65%; }
+  .page u { color: #3d5bd8; }
+  .cursor { position: absolute; width: 0.75rem; fill: #fff; stroke: #000; stroke-width: 1; animation: cursor 5s ease-in-out infinite; }
+  @keyframes cursor {
+    0%, 10% { left: 80%; top: 80%; }
+    45%, 70% { left: 26%; top: 62%; }
+    100% { left: 80%; top: 80%; }
+  }
+  .ripple { position: absolute; left: calc(26% - 0.4rem); top: calc(62% - 0.4rem); width: 0.8rem; height: 0.8rem; border-radius: 50%; border: 2px solid var(--rg-accent); opacity: 0; animation: ripple 5s ease-out infinite; }
+  @keyframes ripple { 0%, 46% { opacity: 0; transform: scale(0.4); } 50% { opacity: 1; } 62%, 100% { opacity: 0; transform: scale(2.2); } }
+
+  /* Fork tree */
+  .tree { width: 100%; max-width: 19rem; overflow: visible; }
+  .wire { fill: none; stroke: var(--nb-border-strong); stroke-width: 1.2; }
+  .flow { stroke: var(--rg-accent); stroke-dasharray: 4 6; animation: flow 1.6s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -20; } }
+  .node rect { fill: var(--nb-background); stroke: color-mix(in oklch, var(--nb-foreground) 45%, transparent); }
+  .node text { font-family: var(--nb-font-mono); font-size: 11px; text-anchor: middle; fill: var(--nb-foreground); }
+  .snap rect { stroke: var(--rg-accent); fill: color-mix(in oklch, var(--nb-card) 88%, var(--rg-accent)); }
+  .fork rect { stroke: var(--rg-accent); }
+
+  /* Egress */
+  .egress { list-style: none; margin: 0; padding: 0; width: 100%; max-width: 17rem; font-size: 0.74rem; }
+  .egress li { display: flex; gap: 0.6rem; padding: 0.45rem 0.7rem; border: 1px solid var(--nb-border); margin-bottom: 0.4rem; background: var(--nb-background); animation: row 4s ease-out infinite; animation-delay: calc(var(--i) * 1s); }
+  .egress b { font-weight: 700; }
+  .egress .no { border-color: color-mix(in oklch, var(--rg-error) 55%, transparent); color: var(--nb-foreground); }
+  .egress .no b { color: #e05a5a; }
+  .egress em { margin-left: auto; font-style: normal; color: #e05a5a; font-size: 0.68rem; }
+  /* Each request lights up in turn, as the proxy sees it. */
+  @keyframes row { 0% { background: color-mix(in oklch, var(--nb-background) 80%, var(--rg-accent)); transform: translateX(4px); } 20%, 100% { background: var(--nb-background); transform: none; } }
+
+  /* Idle cycle */
+  .cycle { position: relative; width: 12rem; height: 2.6rem; }
+  .cycle span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 0.5rem; border: 1px solid var(--nb-border-strong); background: var(--nb-background); font-size: 0.8rem; opacity: 0; animation: cycle 10s infinite; animation-delay: calc(var(--i) * 2.5s); }
+  @keyframes cycle { 0% { opacity: 0; transform: translateY(6px); } 4%, 22% { opacity: 1; transform: none; } 26%, 100% { opacity: 0; transform: translateY(-6px); } }
+
+  /* Works with */
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 2rem; align-items: start; }
+  .with { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--nb-border); }
+  .with li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.1rem; padding: 0.85rem 0; border-bottom: 1px solid var(--nb-border); }
+  .with b { font-weight: 650; }
+  .with span { color: var(--nb-muted-foreground); font-size: 0.78rem; }
+
+
+  .foot { display: flex; gap: 1.5rem; padding: 2rem 0 3rem; border-top: 1px solid var(--nb-border); color: var(--nb-muted-foreground); font-size: 0.75rem; }
   .foot .spacer { flex: 1; }
   .foot a { color: var(--nb-foreground); text-decoration: none; }
   .foot a:hover { color: var(--rg-accent); }
+
+  /* Reduced motion: everything shown, nothing moving. */
+  @media (prefers-reduced-motion: reduce) {
+    .vm, .egress li, .hover, .bob, .cursor, .plate :global(polygon) { animation: none !important; opacity: 1; transform: none; }
+    .ripple, .cycle span { animation: none !important; }
+    .cycle span:first-child { opacity: 1; }
+    .cursor { left: 26%; top: 62%; }
+  }
+
+  @media (max-width: 960px) {
+    .hero, .block-head, .split { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+    .figs, .bento, .steps { grid-template-columns: minmax(0, 1fr); }
+    .card.wide { grid-column: auto; }
+    .fig { border-left: 0; border-top: 1px solid var(--nb-border); padding-left: 0; }
+    .fig:first-child { border-top: 0; }
+  }
 </style>
