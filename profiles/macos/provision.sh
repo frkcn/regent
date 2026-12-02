@@ -51,7 +51,7 @@ sudo pmset -a sleep 0 displaysleep 0 disksleep 0 >/dev/null 2>&1 || true
 # npm packages in /opt/regent/npm; plus uv. As on Linux: other versions are each project's.
 # (no python3 or jq on a fresh macOS: the first release whose "lts" is a name)
 curl -fsSL https://nodejs.org/dist/index.json -o /tmp/node-index.json
-v=$(grep -oE '"version":"v[0-9.]+"[^}]*"lts":"' /tmp/node-index.json | head -1 | cut -d'"' -f4)
+v=$(grep -m1 -oE '"version":"v[0-9.]+"[^}]*"lts":"' /tmp/node-index.json | cut -d'"' -f4)
 rm /tmp/node-index.json
 f="node-$v-darwin-arm64.tar.gz"
 (cd /tmp && curl -fsSLO "https://nodejs.org/dist/$v/$f" && curl -fsSL "https://nodejs.org/dist/$v/SHASUMS256.txt" | grep " $f\$" | shasum -a 256 -c -)

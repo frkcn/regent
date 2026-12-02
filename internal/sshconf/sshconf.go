@@ -153,12 +153,14 @@ func (m Manager) WaitReady(ctx context.Context, alias string, timeout time.Durat
 // ForgetHostKey drops the guest's host key (a recreated guest has a new one).
 func ForgetHostKey(name string) { _ = os.Remove(store.KnownHostsPath(name)) }
 
-// WaitReady waits until ssh to alias works.
+// WaitReady waits until ssh to alias works. It goes straight to the entry's address, not
+// through regent ssh-proxy: regent has just written it, and the proxy's own startup would
+// eat the short timeout.
 func WaitReady(ctx context.Context, r run.Runner, alias string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	var err error
 	for {
-		if _, err = r.Output(ctx, run.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", alias, "true")); err == nil {
+		if _, err = r.Output(ctx, run.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", "-o", "ProxyCommand=none", alias, "true")); err == nil {
 			return nil
 		}
 		if time.Now().After(deadline) {
