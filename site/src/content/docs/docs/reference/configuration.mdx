@@ -69,3 +69,8 @@ creates a one-time key for each environment and deletes its device on `rm`.
 | `REGENT_ASCII=1` | ASCII instead of Unicode glyphs |
 | `NO_COLOR` | No colour |
 | `REGENT_TRACE=1` | Record where the time went; read it with `regent trace` |
+| `REGENT_TS_OAUTH_CLIENT_ID` | Overrides `oauth_client_id` in `config.toml`: the ID or a reference to it |
+| `REGENT_TS_OAUTH_CLIENT_SECRET` | Overrides `oauth_client_secret`: a reference to the secret |
+| `REGENT_TS_AUTHKEY_REF` | Overrides `auth_key`: a reference to a reusable `tag:regent` auth key |
+| `REGENT_TS_AUTHKEY_FILE` | A file holding the auth key, used when no `auth_key` is set (after it, Regent tries the Keychain item `regent`/`tailscale-authkey`) |
+| `OP_ACCOUNT` | The 1Password account for `op://` references; when it isn't set, `op_account` in `config.toml` (`regent tailnet setup --op-account`) |
