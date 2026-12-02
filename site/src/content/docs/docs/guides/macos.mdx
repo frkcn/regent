@@ -1,0 +1,32 @@
+---
+title: macOS and Xcode
+description: macOS VMs on Tart, with Xcode and the simulators when you need them.
+sidebar:
+  order: 2
+---
+
+```sh
+regent create ios --profile xcode
+```
+
+| Profile | What it is | Image size |
+| --- | --- | --- |
+| `macos` | macOS 27 | about 30 GB |
+| `xcode` | macOS with Xcode and the simulators | about 70 GB |
+
+The first create downloads the image. Do it ahead of time with `regent setup macos` (or
+`--xcode`); regent checks there's room on the disk first.
+
+macOS environments need the [Rex](https://www.superlogical.com/rex) app on this Mac: regent
+copies its server into them.
+
+## Use it
+
+```sh
+ssh regent-ios 'xcodebuild -version'
+ssh regent-ios 'xcrun simctl list devices available'
+regent desktop ios           # its screen, in your browser
+```
+
+The user is `admin`, with passwordless sudo. Everything else works as it does on Linux:
+`stop`, `start`, `snapshot`, `fork`, `rm`, `screen`.

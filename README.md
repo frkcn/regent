@@ -95,6 +95,8 @@ make e2e        # boots real VMs on this Mac (REGENT_E2E_TAILSCALE=1 adds tailne
 REGENT_TRACE=1 ./bin/regent create dev && ./bin/regent trace   # where the time went
 ```
 
+The website and docs are in [site/](site/) (Astro and Nimbus, local only): `make site`.
+
 Architecture and decisions: [docs/adr](docs/adr). Code style: [docs/STYLE.md](docs/STYLE.md).
 
 ## License

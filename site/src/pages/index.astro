@@ -1,0 +1,328 @@
+---
+/* The marketing page: one page, regent's own words, code instead of pictures.
+   It shares BaseLayout (fonts, theme, head) with the docs. */
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Logo from "../components/Logo.astro";
+import { ThemeToggle } from "../components/ui/theme-toggle";
+import { config } from "virtual:nimbus/config";
+
+const docs = "/docs/";
+const github = config.github;
+
+const agentRows = [
+  ["Shell", "ssh regent-NAME 'make test'"],
+  ["Files", "scp, rsync -e ssh"],
+  ["Ports", "regent forward NAME 3000"],
+  ["Screen", "regent screen NAME screenshot"],
+  ["State", "regent ls --json"],
+  ["Cleanup", "regent rm NAME --yes"],
+];
+
+const compare = [
+  ["Runs on", "their servers", "your Mac"],
+  ["Pricing", "per vCPU-second", "free, Apache-2.0"],
+  ["Your code", "uploaded", "stays on your Mac"],
+  ["Account, API key", "required", "none"],
+  ["macOS and Xcode", "rare", "--profile xcode"],
+  ["A desktop", "sometimes", "--desktop"],
+];
+
+// An ASCII table, drawn the way a terminal would.
+function table(rows: string[][], head?: string[]) {
+  const all = head ? [head, ...rows] : rows;
+  const w = all[0].map((_, i) => Math.max(...all.map((r) => r[i].length)));
+  const line = "+" + w.map((n) => "-".repeat(n + 2)).join("+") + "+";
+  const row = (r: string[]) => "| " + r.map((c, i) => c.padEnd(w[i])).join(" | ") + " |";
+  const out = [line];
+  if (head) out.push(row(head), "|" + w.map((n) => "-".repeat(n + 2)).join("|") + "|");
+  rows.forEach((r) => out.push(row(r)));
+  out.push(line);
+  return out.join("\n");
+}
+---
+
+<BaseLayout title="regent: disposable machines for your agents, on your Mac" description={config.description}>
+  <div class="rg-home">
+    <header class="rg-top">
+      <a href="/" class="rg-brand rg-plain"><Logo class="h-3.5 w-3.5" /> regent</a>
+      <nav>
+        <a href={docs} class="rg-plain">[ Docs ]</a>
+        {github && <a href={github} class="rg-plain">[ GitHub ]</a>}
+        <ThemeToggle />
+      </nav>
+    </header>
+
+    <main id="main-content" class="rg-grid">
+      <div class="rg-text rg-hero">
+        <section>
+          <p class="rg-kicker">[ Local sandboxes for coding agents ]</p>
+          <h1>Disposable machines for your agents. On your Mac.</h1>
+          <p>
+            Linux and macOS VMs that you and your agents can break. Root, a desktop, any
+            toolchain. Up in seconds, gone when you're done.
+          </p>
+          <p class="rg-dim">No cloud account. No API key. Nothing billed by the second.</p>
+          <pre class="rg-code"><span class="rg-p">$</span> brew install frkcn/tap/regent
+<span class="rg-p">$</span> regent setup
+<span class="rg-p">$</span> regent create dev</pre>
+          <p class="rg-links"><a href={docs}>Read the docs</a> <a href="/docs/getting-started/quick-start/">Quick start</a></p>
+        </section>
+      </div>
+
+      <div class="rg-text rg-rest">
+
+        <section>
+          <h2>Features</h2>
+          <ul>
+            <li>A full machine per task: Debian on Apple's <code>container</code>, or macOS on Tart, with Xcode and the simulators if you need them.</li>
+            <li>ssh in, and you've got root. <code>ssh regent-dev</code> works with scp, rsync and your editor.</li>
+            <li>A desktop in your browser, with Chromium. Agents can see it and click it.</li>
+            <li>Snapshot before the risky part. Fork to try two things at once. Reset to start over and keep your home.</li>
+            <li>Stops when nobody uses it. The next ssh starts it again.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2>Any agent, any harness</h2>
+          <p>
+            One command teaches Claude Code, Codex, OpenCode and Pi to use regent. They create
+            their own machines, install what they need, look at the screen, and delete what they
+            made.
+          </p>
+          <pre class="rg-code"><span class="rg-p">$</span> regent skill setup</pre>
+          <pre class="rg-ascii">{table(agentRows)}</pre>
+          <p class="rg-dim">
+            Agents get the same power you have. In Codex, run regent outside the sandbox.
+          </p>
+        </section>
+
+        <section>
+          <h2>Local, not cloud</h2>
+          <p>
+            Cloud sandboxes are the right call when you need a thousand of them. Most days you
+            need three, and you already own the computer.
+          </p>
+          <pre class="rg-ascii">{table(compare.map((r) => r), ["", "Cloud sandbox", "regent"])}</pre>
+        </section>
+
+        <section>
+          <h2>Isolated by default</h2>
+          <ul>
+            <li>No host folders mounted, no ssh agent forwarded, one key per environment.</li>
+            <li><code>--egress guarded</code>: the internet only through an allowlist. <code>regent egress log</code> shows what it tried.</li>
+            <li>Secrets an agent can use but never read: regent's proxy puts them into requests on the way out.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2>Log in once</h2>
+          <p>
+            Share Claude Code, Codex and GitHub logins between environments. Log in inside one,
+            and the others are logged in. Your git identity is set once.
+          </p>
+        </section>
+
+        <section>
+          <h2>Works with</h2>
+          <p>
+            <a href="https://www.superlogical.com/rex">Rex</a>, <a href="https://herdr.dev">herdr</a> and <a href="https://tailscale.com">Tailscale</a>,
+            when you have them: every environment shows up
+            there, and your tailnet reaches it from your phone. Without them, it's ssh.
+          </p>
+        </section>
+
+        <section>
+          <h2>Requirements</h2>
+          <ul>
+            <li>An Apple silicon Mac.</li>
+            <li>Homebrew. regent installs the rest: Apple container, Tart, the images.</li>
+          </ul>
+        </section>
+
+        <footer class="rg-foot">
+          <span>regent · Apache-2.0</span>
+          <a href={docs}>Docs</a>
+          {github && <a href={github}>GitHub</a>}
+        </footer>
+      </div>
+
+      <aside class="rg-side" aria-label="A regent session">
+        <div class="rg-term">
+          <div class="rg-term-bar"><span></span><span></span><span></span><em>~/code/web</em></div>
+<pre><span class="rg-p">$</span> regent create web --desktop --agents claude-code
+<span class="rg-ok">✓</span> network: ssh only (this Mac)
+<span class="rg-ok">✓</span> agents: claude-code
+<span class="rg-ok">✓</span> Environment ready (0.2s)
+<span class="rg-ok">✓</span> Reachable (2.3s)
+<span class="rg-ok">✓</span> web ready (6.4s) <span class="rg-d">· ssh://regent-web  (this Mac only)</span>
+
+<span class="rg-p">$</span> rsync -az ./ regent-web:~/web/
+<span class="rg-p">$</span> ssh regent-web 'cd web &amp;&amp; npm ci &amp;&amp; npm run dev &amp;'
+<span class="rg-p">$</span> regent forward web 3000 --open
+<span class="rg-d">http://localhost:3000</span>
+
+<span class="rg-p">$</span> regent screen web run -- chromium http://localhost:3000
+<span class="rg-p">$</span> regent screen web screenshot home.png
+<span class="rg-d">home.png</span>
+
+<span class="rg-p">$</span> regent snapshot create web before-migration
+<span class="rg-p">$</span> regent fork web web-2 --from before-migration
+
+<span class="rg-p">$</span> regent ls
+<span class="rg-d">NAME   STATE      IP              AGENTS</span>
+web    <span class="rg-ok">●</span> running  192.168.64.131  claude-code +desktop
+web-2  <span class="rg-ok">●</span> running  192.168.64.133  claude-code +desktop
+
+<span class="rg-p">$</span> regent rm web-2 --yes
+<span class="rg-p">$</span> <span class="rg-cursor"> </span></pre>
+        </div>
+      </aside>
+    </main>
+  </div>
+</BaseLayout>
+
+<style>
+  .rg-home {
+    max-width: 82rem;
+    margin: 0 auto;
+    padding: 0 2rem;
+    font-size: 0.8125rem;
+    line-height: 1.75rem;
+  }
+  .rg-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 4rem;
+  }
+  .rg-top nav {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .rg-plain {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--nb-foreground);
+    text-decoration: none;
+  }
+  .rg-plain:hover { opacity: 0.65; }
+
+  .rg-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
+    grid-template-areas: "hero side" "rest side";
+    grid-template-rows: auto 1fr;
+    column-gap: 5rem;
+    padding: 3rem 0 4rem;
+  }
+  .rg-hero { grid-area: hero; }
+  .rg-rest { grid-area: rest; }
+  .rg-side { grid-area: side; }
+  @media (max-width: 1000px) {
+    .rg-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "side" "rest"; }
+    .rg-side { margin-bottom: 3.25rem; }
+  }
+
+  .rg-text section { margin-bottom: 3.25rem; }
+  .rg-kicker {
+    color: var(--nb-muted-foreground);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 0.75rem;
+  }
+  h1 {
+    font-size: 1.75rem;
+    line-height: 2.4rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    margin: 0.75rem 0 1.25rem;
+    text-wrap: balance;
+  }
+  h2 {
+    font-size: 0.8125rem;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 1rem;
+  }
+  h2::before { content: "## "; color: var(--nb-muted-foreground); opacity: 0.6; }
+  p { margin: 0 0 1rem; }
+  .rg-dim { color: var(--nb-muted-foreground); }
+  ul { margin: 0 0 1rem; padding: 0; list-style: none; }
+  li { position: relative; padding-left: 1.75rem; margin-bottom: 0.6rem; line-height: 1.6rem; }
+  li::before { content: "*"; position: absolute; left: 0.5rem; color: var(--nb-muted-foreground); }
+  code { font-weight: 650; }
+  .rg-text a:not(.rg-plain) {
+    color: var(--nb-foreground);
+    text-decoration: underline;
+    text-decoration-color: var(--nb-border-strong);
+    text-underline-offset: 3px;
+  }
+  .rg-text a:not(.rg-plain):hover { text-decoration-color: var(--nb-foreground); }
+  .rg-links { display: flex; gap: 1.5rem; font-weight: 650; text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em; }
+  .rg-links a::after { content: " →"; }
+
+  .rg-code, .rg-ascii {
+    font-family: var(--nb-font-mono);
+    font-size: 0.78rem;
+    line-height: 1.5rem;
+    overflow-x: auto;
+    margin: 0 0 1rem;
+  }
+  .rg-code {
+    background: var(--nb-card);
+    border: 1px solid var(--nb-border);
+    padding: 0.85rem 1.1rem;
+  }
+  .rg-ascii { color: var(--nb-foreground); padding: 0.25rem 0; }
+  .rg-p { color: var(--nb-muted-foreground); user-select: none; }
+
+  .rg-side { position: relative; }
+  .rg-term {
+    position: sticky;
+    top: 2rem;
+    background: var(--rg-term-bg);
+    color: var(--rg-term-fg);
+    border: 1px solid #000;
+    box-shadow: 10px 10px 0 var(--nb-border);
+  }
+  .rg-term-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    height: 2.25rem;
+    padding: 0 0.9rem;
+    border-bottom: 1px solid #262626;
+  }
+  .rg-term-bar span { width: 0.6rem; height: 0.6rem; border: 1px solid #555; border-radius: 50%; }
+  .rg-term-bar em { margin-left: auto; font-style: normal; color: var(--rg-term-dim); font-size: 0.72rem; }
+  .rg-term pre {
+    margin: 0;
+    padding: 1.1rem 1.25rem 1.4rem;
+    font-family: var(--nb-font-mono);
+    font-size: 0.75rem;
+    line-height: 1.4rem;
+    overflow-x: auto;
+    background: transparent;
+    color: inherit;
+  }
+  .rg-term .rg-p { color: var(--rg-term-dim); }
+  .rg-term .rg-d { color: var(--rg-term-dim); }
+  .rg-ok { color: var(--rg-ok); }
+  .rg-cursor { display: inline-block; width: 0.55rem; background: var(--rg-term-fg); animation: rg-blink 1.1s steps(1) infinite; }
+  @keyframes rg-blink { 50% { opacity: 0; } }
+
+  .rg-foot {
+    display: flex;
+    gap: 1.5rem;
+    padding-top: 2rem;
+    border-top: 1px solid var(--nb-border);
+    color: var(--nb-muted-foreground);
+    font-size: 0.75rem;
+  }
+</style>

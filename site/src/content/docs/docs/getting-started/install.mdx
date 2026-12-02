@@ -1,0 +1,56 @@
+---
+title: Install
+description: Install regent with Homebrew, then let it set up Apple container (and Tart for macOS).
+sidebar:
+  order: 2
+---
+
+You need an Apple silicon Mac and [Homebrew](https://brew.sh).
+
+## 1. Install regent
+
+```sh
+brew install frkcn/tap/regent
+```
+
+Or build it from source with Go:
+
+```sh
+git clone https://github.com/frkcn/regent
+cd regent && make build      # bin/regent
+```
+
+## 2. Set up Linux environments
+
+```sh
+regent setup
+```
+
+This installs Apple's `container` CLI and starts its services, which download a Linux
+kernel the first time. It asks before each step; `--yes` doesn't ask. `regent create` does
+the same the first time you run it, so this step is optional.
+
+## 3. Set up macOS environments (optional)
+
+```sh
+regent setup macos            # Tart and the macOS image (about 30 GB)
+regent setup macos --xcode    # the image with Xcode and the simulators (about 70 GB)
+```
+
+macOS environments also need the [Rex](https://www.superlogical.com/rex) app on this Mac:
+regent copies its server into them.
+
+## 4. Check
+
+```sh
+regent doctor
+```
+
+`doctor` lists what's installed, what's missing and how to fix it. Missing requirements make
+it fail; optional things (Rex, herdr, Tailscale) are warnings.
+
+## Shell completion
+
+```sh
+regent completion install     # zsh, fish, carapace: environment names, snapshots, flags
+```

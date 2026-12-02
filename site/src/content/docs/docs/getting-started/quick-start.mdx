@@ -1,0 +1,75 @@
+---
+title: Quick start
+description: Create an environment, run something in it, open a port, and delete it.
+sidebar:
+  order: 3
+---
+
+## 1. Create an environment
+
+```sh
+regent create dev
+```
+
+The first time, regent asks how you want to reach environments (this Mac only, or your
+tailnet), which coding agents to install, your git identity and which logins to share. It can
+remember the answers. Pass them as flags to skip the questions:
+
+```sh
+regent create dev --network ssh --agents claude-code --share none
+```
+
+```
+✓ network: ssh only (this Mac)
+✓ agents: claude-code
+✓ shared: nothing
+✓ git: Ada Lovelace <ada@example.com>
+✓ Image built (2m14s, 7 stages)
+✓ Environment ready (0.2s)
+✓ Reachable (2.3s)
+✓ dev ready (2m25.6s) · ssh://regent-dev  (this Mac only)
+```
+
+The image build only happens the first time for this setup. The next `create` takes seconds.
+
+## 2. Use it
+
+```sh
+regent ssh dev                          # a shell
+ssh regent-dev 'uname -a'               # or plain ssh
+scp ./notes.md regent-dev:~/            # copy files in
+```
+
+You're `regent`, with passwordless sudo. Install whatever the work needs.
+
+## 3. Open a port
+
+Start a server inside, then forward its port to this Mac:
+
+```sh
+ssh regent-dev 'python3 -m http.server 8000 &'
+regent forward dev 8000 --open          # http://localhost:8000, until Ctrl-C
+```
+
+## 4. See what you have
+
+```sh
+regent ls
+```
+
+```
+NAME  STATE      IP              AGENTS       TAILNET  CPU  MEM
+dev   ● running  192.168.64.131  claude-code  off      4    8G
+```
+
+Or open the live dashboard with `regent dashboard`.
+
+## 5. Delete it
+
+```sh
+regent rm dev
+```
+
+`rm` deletes the VM, its home, its ssh entry and its key. It asks you to type the name;
+`--yes` doesn't. `--keep-image` keeps the image so the next environment like this one
+starts in seconds.

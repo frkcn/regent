@@ -1,0 +1,30 @@
+---
+title: Snapshots and forks
+description: Save an environment before a risky change, put it back, or copy it to try something else.
+sidebar:
+  order: 8
+---
+
+A snapshot is a copy of an environment's system and home. Copies are APFS clones: they take
+space only as the environment changes. Taking one stops the environment for a few seconds.
+
+```sh
+regent snapshot create dev before-upgrade    # named by date if you leave the name out
+regent snapshot ls
+regent snapshot restore dev before-upgrade   # changes since are lost
+regent snapshot rm dev before-upgrade
+```
+
+Snapshots outlive the environment: `regent rm` keeps them.
+
+## Fork
+
+`fork` creates a new environment as a copy of another: same profile, agents, sharing and
+desktop, with its system and home as they are now or as they were in a snapshot.
+
+```sh
+regent fork dev dev2
+regent fork dev experiment --from before-upgrade
+```
+
+Give two agents a fork each and compare what they did.

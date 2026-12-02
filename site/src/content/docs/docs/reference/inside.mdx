@@ -1,0 +1,35 @@
+---
+title: Inside an environment
+description: Users, the home volume, and the tools every image has.
+sidebar:
+  order: 2
+---
+
+## Linux
+
+- **User:** `regent`, with passwordless sudo.
+- **Home:** `/home/regent` is a persistent volume. Files, agent logins, shell history and the
+  tailnet identity survive `regent reset`; `--wipe` replaces them.
+- **Tools:** git, gh, build tools, ripgrep, fd, jq, tmux, sqlite3, Python 3 with
+  [uv](https://docs.astral.sh/uv/), and Node.js LTS (`npm i -g` works without sudo).
+- **regent's tools** live in `/opt/regent` and come from the image. Put your own in
+  `~/.local/bin`, which survives `reset`.
+
+Other languages and versions are up to each project: apt, `uv python install`, or a version
+manager in `~/.local/bin`:
+
+```sh
+curl https://mise.run | sh
+```
+
+Non-interactive ssh commands don't read login files. For tools installed in your profile, use
+a login shell:
+
+```sh
+ssh regent-dev "bash -lc 'node --version'"
+```
+
+## macOS
+
+- **User:** `admin`, with passwordless sudo.
+- The `xcode` profile has Xcode and the simulators.

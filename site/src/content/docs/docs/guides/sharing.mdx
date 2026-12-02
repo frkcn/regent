@@ -1,0 +1,40 @@
+---
+title: Logins and sharing
+description: Log in once inside any environment, and every environment that shares the login is logged in.
+sidebar:
+  order: 5
+---
+
+Environments can share agent logins and settings, and the GitHub CLI login. Log in inside any
+of them and the others pick it up.
+
+```sh
+regent create dev --share claude-code,gh
+regent share ls
+```
+
+```
+ITEM         NAME              LOGGED IN                          SHARED BY
+claude-code  Claude Code       ✓                                  dev,api
+codex        Codex CLI         no · codex login (inside)          –
+gh           GitHub CLI login  ✓                                  dev,api
+```
+
+Shared items live on this Mac in `~/.local/share/regent/shared`, private to you, and are
+mounted only into the environments that share them. Anything running in such an environment
+can read them.
+
+| Command | What it does |
+| --- | --- |
+| `regent config set share claude-code,gh` | The default for new environments |
+| `regent reset NAME --share none` | Change what one environment shares |
+| `regent share forget ITEM` | Delete the shared login: everyone sharing it is logged out |
+
+## Git identity
+
+The git identity isn't shared per environment: every environment uses the one in
+`regent config`:
+
+```sh
+regent config set git 'Ada Lovelace <ada@example.com>'
+```

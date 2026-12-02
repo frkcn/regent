@@ -24,9 +24,10 @@ func (a *app) desktopCmd() *cobra.Command {
 	var urlOnly bool
 	cmd := &cobra.Command{
 		Use:   "desktop NAME",
-		Short: "Open an environment's desktop (Linux: in your browser; macOS: in Screen Sharing), through Rex, until Ctrl-C",
+		Short: "Open an environment's desktop in your browser (Screen Relay), until Ctrl-C",
 		Long: "Open an environment's desktop. Linux (created with --desktop): Screen Relay's viewer in\n" +
-			"your browser, forwarded through Rex (over the tailnet or ssh, never exposed elsewhere).\n" +
+			"your browser, forwarded through Rex when it's installed, otherwise over ssh (never exposed\n" +
+			"elsewhere).\n" +
 			"macOS: the same, signed in with the environment's token.",
 		Example: "  regent create web --desktop\n  regent desktop web",
 		Args:    cobra.ExactArgs(1),

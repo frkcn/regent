@@ -3,7 +3,7 @@ GO ?= go
 STATICCHECK ?= $(GO) run honnef.co/go/tools/cmd/staticcheck@latest
 GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@latest
 
-.PHONY: build test check e2e fmt
+.PHONY: build test check e2e fmt site
 
 build:
 	$(GO) build -o bin/regent ./cmd/regent
@@ -25,3 +25,7 @@ check:
 # REGENT_E2E_TAILSCALE=1 to include tailnet tests (they leave devices to delete).
 e2e: build
 	$(GO) test -tags e2e -count=1 -timeout 30m ./e2e/...
+
+# The marketing page and docs (site/), on http://localhost:4321. Local only.
+site:
+	cd site && pnpm install && pnpm dev

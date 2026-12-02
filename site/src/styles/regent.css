@@ -1,0 +1,162 @@
+/* regent's look: one monospace face, quiet greys, headings in capitals with a
+   "##" mark, flat code blocks. Loaded after globals.css and prose.css, so it
+   wins over them. */
+
+:root {
+	--nb-background: #f7f7f7;
+	--nb-foreground: #1c1c1c;
+	--nb-card: #ffffff;
+	--nb-muted: #f2f2f2;
+	--nb-muted-foreground: #6b6b6b;
+	--nb-accent: #ececec;
+	--nb-border: #e4e4e4;
+	--nb-border-strong: #d0d0d0;
+	--nb-brand: #1c1c1c;
+	--nb-brand-wash: transparent;
+	--nb-link: #1f5fd1;
+
+	--nb-font-sans: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Menlo, monospace;
+
+	--nb-h1-size: 1.125rem;
+	--nb-h1-leading: 1.75rem;
+	--nb-h1-weight: 650;
+	--nb-h1-tracking: 0.02em;
+	--nb-h2-size: 0.875rem;
+	--nb-h2-leading: 1.5rem;
+	--nb-h2-weight: 650;
+	--nb-h2-tracking: 0.03em;
+	--nb-h3-size: 0.8125rem;
+	--nb-h3-leading: 1.5rem;
+	--nb-h3-weight: 650;
+	--nb-h3-tracking: 0.03em;
+
+	--nb-radius: 0;
+	--nb-radius-sm: 0;
+	--nb-shadow-sm: none;
+	--nb-shadow: none;
+	--nb-shadow-lg: 0 8px 24px oklch(0 0 0 / 0.08);
+	--nb-sidebar-width: 17rem;
+	--nb-content-max: 46rem;
+
+	--rg-term-bg: #121212;
+	--rg-term-fg: #e8e8e8;
+	--rg-term-dim: #8a8a8a;
+	--rg-ok: #3fb37f;
+}
+
+[data-mode="dark"] {
+	--nb-background: #111111;
+	--nb-foreground: #e6e6e6;
+	--nb-card: #171717;
+	--nb-muted: #151515;
+	--nb-muted-foreground: #9a9a9a;
+	--nb-accent: #222222;
+	--nb-border: #262626;
+	--nb-border-strong: #333333;
+	--nb-brand: #e6e6e6;
+	--nb-link: #7aa7ff;
+	--rg-term-bg: #0a0a0a;
+}
+
+html {
+	font-family: var(--nb-font-sans);
+	font-feature-settings: normal;
+	font-size: 15px;
+}
+
+/* ---- Docs headings: capitals, with a quiet ## in front ---- */
+.docs-content :where(h2:not([class]), h3:not([class])) {
+	text-transform: uppercase;
+}
+.docs-content :where(h2:not([class]))::before {
+	content: "## ";
+	color: var(--nb-muted-foreground);
+	opacity: 0.6;
+}
+.docs-content :where(h3:not([class]))::before {
+	content: "### ";
+	color: var(--nb-muted-foreground);
+	opacity: 0.6;
+}
+[data-slot="page-header"] h1 {
+	text-transform: uppercase;
+}
+[data-slot="page-header"] h1::before {
+	content: "# ";
+	color: var(--nb-muted-foreground);
+	opacity: 0.6;
+}
+[data-slot="page-header"] p {
+	font-size: 0.875rem !important;
+	line-height: 1.6rem !important;
+}
+
+.docs-content :where(p:not([class]), li:not([class]), td:not([class]), th:not([class])) {
+	font-size: 0.8125rem;
+	line-height: 1.6rem;
+}
+.docs-content :where(a:not([class])) {
+	color: var(--nb-foreground);
+	text-decoration: underline;
+	text-decoration-color: var(--nb-border-strong);
+	text-underline-offset: 3px;
+	font-weight: 600;
+}
+.docs-content :where(a:not([class]):hover) {
+	text-decoration-color: var(--nb-foreground);
+}
+.docs-content :where(ul:not([class]) > li:not([class]))::marker {
+	content: "—  ";
+	color: var(--nb-muted-foreground);
+}
+.docs-content :where(code:not([class])):not(:where(pre *)) {
+	background: transparent;
+	padding: 0;
+	font-weight: 600;
+}
+.docs-content :where(blockquote:not([class])) {
+	border-inline-start: 2px solid var(--nb-border-strong);
+	font-style: normal;
+}
+
+/* ---- Code blocks: white, square, thin border ---- */
+pre.astro-code {
+	font-size: 0.78rem;
+	line-height: 1.45rem;
+	padding: 1rem 1.25rem;
+}
+
+/* ---- Sidebar: capital group labels, a ~ on the current page ---- */
+[data-nb-desktop-sidebar] summary,
+[data-nb-sidebar] summary {
+	text-transform: uppercase;
+	font-size: 0.75rem;
+	letter-spacing: 0.04em;
+	font-weight: 650;
+}
+[data-nb-desktop-sidebar] li > a,
+[data-nb-sidebar] li > a {
+	font-size: 0.78rem;
+}
+[data-nb-desktop-sidebar] li > a[aria-current="page"],
+[data-nb-sidebar] li > a[aria-current="page"] {
+	background: transparent;
+	font-weight: 650;
+}
+[data-nb-desktop-sidebar] li > a[aria-current="page"]::before,
+[data-nb-sidebar] li > a[aria-current="page"]::before {
+	content: "~ ";
+	color: var(--nb-muted-foreground);
+}
+
+/* ---- The header's brand: REGENT > DOCS ---- */
+.rg-brand {
+	font-size: 0.78rem;
+	font-weight: 650;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+.rg-brand .rg-sep {
+	color: var(--nb-muted-foreground);
+	margin-inline: 0.4em;
+}

@@ -1,0 +1,65 @@
+---
+title: Configuration
+description: Defaults, where regent keeps its files, and environment variables.
+sidebar:
+  order: 3
+---
+
+## Defaults
+
+```sh
+regent config
+```
+
+```
+SETTING    VALUE
+network    not set: regent create asks
+agents     not set: regent create asks
+share      not set: regent create asks
+git        Ada Lovelace <ada@example.com>
+rex-app    copy  (copies the address for Rex.app after create)
+idle-stop  off
+```
+
+| Key | Values |
+| --- | --- |
+| `network` | `tailnet` or `ssh` |
+| `agents` | IDs separated by commas, `detected` or `none` |
+| `share` | Items separated by commas, or `none` |
+| `git` | `'Name <email>'` or `off` |
+| `rex-app` | `copy` or `off` |
+| `idle-stop` | A duration like `30m`, or `off` |
+
+`regent config unset KEY` forgets a default, so `create` asks again.
+
+## Files
+
+| Path | What it holds |
+| --- | --- |
+| `~/.config/regent/config.toml` | Defaults and tailnet credentials (as references) |
+| `~/.local/share/regent/shared` | Shared logins |
+| `~/.ssh/config` | One `regent-NAME` entry per environment |
+
+## Tailnet credentials
+
+Credentials are references, never values: `op://Vault/Item/field` (1Password),
+`keychain:SERVICE/ACCOUNT`, `file:PATH` or `env:NAME`.
+
+```toml
+[tailscale]
+oauth_client_id     = "op://Personal/Tailscale Regent/Client ID"
+oauth_client_secret = "op://Personal/Tailscale Regent/Client secret"
+auth_key            = "op://Personal/Tailscale Regent/Auth Key"   # fallback
+```
+
+With an OAuth client (scopes `devices:core` and `auth_keys`, write, for `tag:regent`), regent
+creates a one-time key for each environment and deletes its device on `rm`.
+
+## Environment variables
+
+| Variable | What it does |
+| --- | --- |
+| `REGENT_INTEGRATIONS` | `rex,herdr`, `herdr`, `none`: which integrations to use |
+| `REGENT_ASCII=1` | ASCII instead of Unicode glyphs |
+| `NO_COLOR` | No colour |
+| `REGENT_TRACE=1` | Record where the time went; read it with `regent trace` |
