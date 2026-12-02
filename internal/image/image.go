@@ -47,6 +47,12 @@ func Ensure(ctx context.Context, b vm.Backend, rep progress.Reporter, prof profi
 	if err := prof.Extract(dir, features); err != nil {
 		return "", err
 	}
+	// Said up front: the build takes minutes and a first create would otherwise look stuck.
+	if image == plain {
+		rep.Logf("Building the image for this setup: a few minutes, once. Later creates like this one take seconds.")
+	} else {
+		rep.Logf("Building a fresh image without the cache: a few minutes.")
+	}
 	logf, err := os.Create(dir + ".log")
 	if err != nil {
 		return "", err
