@@ -15,7 +15,7 @@ sudo rm -rf /var/lib/apt/lists/*
 # Screen Relay: the CLI from npm, and its engine built here (it installs its build
 # packages with apt) into /opt/regent/screen-relay. The engine normally lives in the home,
 # which is a separate volume at run time: regent-desktop links it there.
-npm install -g screen-relay >/dev/null 2>&1
+npm install -g --no-fund --no-audit --loglevel=error screen-relay
 HOME=/opt/regent/screen-relay/build screen-relay install --backend x11 --desktop none --yes
 mkdir -p /opt/regent/screen-relay
 mv /opt/regent/screen-relay/build/.local/share/screen-relay/engine /opt/regent/screen-relay/engine
@@ -76,7 +76,7 @@ EOF
 # Its MCP server for agents (Google's Chrome DevTools MCP): it attaches to the Chromium that's
 # open, or else opens it on the desktop the first time the agent uses the browser and closes
 # it when the agent's session ends.
-npm install -g chrome-devtools-mcp >/dev/null 2>&1
+npm install -g --no-fund --no-audit --loglevel=error chrome-devtools-mcp
 cat > /opt/regent/bin/regent-browser-mcp <<'EOF'
 #!/bin/sh
 export DISPLAY="${DISPLAY:-:1}"

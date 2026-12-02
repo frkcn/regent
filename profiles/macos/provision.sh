@@ -93,7 +93,7 @@ done
 # Recording and Accessibility to that one binary, which we grant here (by its code hash:
 # no other program can use the grant).
 export PATH="/opt/regent/bin:/opt/regent/npm/bin:/usr/local/bin:$PATH"
-npm install -g screen-relay >/dev/null 2>&1
+npm install -g --no-fund --no-audit --loglevel=error screen-relay
 HOME=/opt/regent/screen-relay/build screen-relay install --backend macos --yes >/dev/null
 mv /opt/regent/screen-relay/build/.local/share/screen-relay/engine /opt/regent/screen-relay/engine
 rm -rf /opt/regent/screen-relay/build
