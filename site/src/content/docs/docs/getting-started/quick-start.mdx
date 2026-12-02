@@ -11,13 +11,21 @@ sidebar:
 regent create dev
 ```
 
-The first time, Regent asks how you want to reach environments (this Mac only, or your
-tailnet), which coding agents to install, your git identity and which logins to share. It can
-remember the answers. Pass them as flags to skip the questions:
+In a terminal, Regent asks about the machine (Linux or macOS, a desktop, CPUs, memory, open
+or guarded internet, idle stop), how you want to reach it (this Mac only, or your tailnet),
+which coding agents to install and which logins to share. It can remember the network,
+agents, logins and idle stop as defaults. The first time, it also asks for your git identity (set it
+ahead with `regent config set git 'Name <email>'`, or `off`).
+
+Each flag skips its question. This line asks nothing (except the git identity the first time):
 
 ```sh
-regent create dev --network ssh --agents claude-code --share none
+regent create dev --profile linux --desktop=false --cpus 4 --memory 8G --egress open \
+  --idle-stop off --network ssh --agents claude-code --share none
 ```
+
+Without a terminal (in scripts and agents) Regent never asks: a choice with no flag and no
+default fails with the flag to add.
 
 ```
 ✓ network: ssh only (this Mac)
