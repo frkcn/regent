@@ -407,9 +407,14 @@ func (b Backend) Delete(ctx context.Context, name string) error {
 
 // Inspect returns a machine's state and IP.
 func (b Backend) Inspect(ctx context.Context, name string) (vm.Info, bool, error) {
-	v, ok := b.find(ctx, name)
-	if !ok {
-		return vm.Info{}, false, nil
+	// tart get, not tart list: list also sizes every cached OCI image (2 s with two of them).
+	out, err := b.tart(ctx, "get", name, "--format", "json")
+	if err != nil {
+		return vm.Info{}, false, nil // tart fails for an unknown name
+	}
+	var v struct{ Running bool }
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		return vm.Info{}, false, err
 	}
 	info := vm.Info{State: "stopped"}
 	if v.Running {

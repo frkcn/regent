@@ -1067,8 +1067,10 @@ func List(ctx context.Context, d Deps) ([]Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := []Row{}
-	for _, e := range envs {
+	// Each machine is asked at once: the slowest one sets the time, not their sum.
+	rows := make([]Row, len(envs))
+	var wg sync.WaitGroup
+	for i, e := range envs {
 		r := Row{Name: e.Name, State: "missing", Profile: e.Profile, Agents: e.Agents, Tailscale: e.Tailscale,
 			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Desktop: e.Desktop, Created: e.Created, DesktopPort: e.DesktopPort}
 		if r.Agents == nil {
@@ -1077,13 +1079,18 @@ func List(ctx context.Context, d Deps) ([]Row, error) {
 		if r.Mounts == nil {
 			r.Mounts = []string{}
 		}
+		rows[i] = r
 		if b := d.backend(e.Backend); b != nil {
-			if info, ok, _ := b.Inspect(ctx, e.ContainerName()); ok {
-				r.State, r.IP = info.State, info.IP
-			}
+			wg.Add(1)
+			go func(i int, b vm.Backend, name string) {
+				defer wg.Done()
+				if info, ok, _ := b.Inspect(ctx, name); ok {
+					rows[i].State, rows[i].IP = info.State, info.IP
+				}
+			}(i, b, e.ContainerName())
 		}
-		rows = append(rows, r)
 	}
+	wg.Wait()
 	return rows, nil
 }
 
