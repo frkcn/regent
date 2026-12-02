@@ -231,11 +231,14 @@ func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.R
 	}, rep)
 }
 
+// snapshotImage names a snapshot's image. Names can't contain "_", so ENV_SNAP is unique
+// (web + dev-x1 and web-dev + x1 differ) and never a machine's name (regent-NAME).
+// Snapshots taken before keep the image named in their snapshot.json.
 func snapshotImage(e *store.Env, snap string) string {
 	if e.Backend == "tart" {
-		return "regent-snap-" + e.Name + "-" + snap
+		return "regent-snap_" + e.Name + "_" + snap
 	}
-	return "regent/snapshot:" + e.Name + "-" + snap
+	return "regent/snapshot:" + e.Name + "_" + snap
 }
 
 // cloneHomeFrom makes volume's disk image a copy of file (the volume isn't attached).

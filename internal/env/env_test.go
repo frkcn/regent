@@ -711,3 +711,39 @@ func TestListSaysUnknownWhenTheBackendIsDown(t *testing.T) {
 		t.Fatalf("rows = %+v, err = %v; want one unknown", rows, err)
 	}
 }
+
+func TestImageInUseKeepsMachines(t *testing.T) {
+	newRig(t)
+	for _, e := range []*store.Env{
+		{Name: "snap-ios", Backend: "tart", Image: "regent-macos-0123456789ab"},
+		{Name: "macos-abcdefabcdef", Backend: "tart", Image: "regent-macos-0123456789ab"},
+	} {
+		if err := e.Save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for img, want := range map[string]bool{
+		"regent-snap-ios":           true, // snap-ios's machine
+		"regent-macos-abcdefabcdef": true, // a machine named like a built image
+		"regent-macos-0123456789ab": true, // their image
+		"regent-macos-ffffffffffff": false,
+		"regent-snap_dev_before":    false,
+	} {
+		if got := ImageInUse(img, ""); got != want {
+			t.Errorf("ImageInUse(%q) = %v, want %v", img, got, want)
+		}
+	}
+}
+
+func TestSnapshotImagesDontCollide(t *testing.T) {
+	for _, backend := range []string{"container", "tart"} {
+		a := snapshotImage(&store.Env{Name: "web", Backend: backend}, "dev-x1")
+		b := snapshotImage(&store.Env{Name: "web-dev", Backend: backend}, "x1")
+		if a == b {
+			t.Errorf("%s: web/dev-x1 and web-dev/x1 both get %q", backend, a)
+		}
+		if m := (&store.Env{Name: "snap-web"}).ContainerName(); a == m || b == m {
+			t.Errorf("%s: snapshot image %q is a machine name", backend, a)
+		}
+	}
+}

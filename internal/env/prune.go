@@ -3,7 +3,6 @@ package env
 import (
 	"context"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/frkcn/regent/internal/store"
@@ -17,11 +16,13 @@ type ImageLister interface {
 func normImage(ref string) string { return strings.TrimPrefix(ref, "docker.io/") }
 
 // ImageInUse reports whether an environment other than except, or a snapshot, uses image.
+// An environment's own machine counts too: a stopped tart machine is listed alongside the
+// images, and a name like regent-snap-ios (environment snap-ios) looks like a snapshot's.
 func ImageInUse(image, except string) bool {
 	image = normImage(image)
 	envs, _ := store.List()
 	for _, e := range envs {
-		if e.Name != except && normImage(e.Image) == image {
+		if e.Name != except && (normImage(e.Image) == image || e.ContainerName() == image) {
 			return true
 		}
 	}
@@ -75,6 +76,3 @@ func Prune(ctx context.Context, d Deps) (*Pruned, error) {
 	}
 	return out, nil
 }
-
-// TartImage matches the names of images regent makes with tart (not machines).
-var TartImage = regexp.MustCompile(`^regent-(linux|macos|xcode)-[0-9a-f]{12}$|^regent-snap-`)

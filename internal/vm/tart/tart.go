@@ -487,7 +487,8 @@ func (b Backend) Commit(ctx context.Context, name, ref string) error {
 func (b Backend) DeleteImage(ctx context.Context, ref string) error { return b.Delete(ctx, ref) }
 
 // RegentImages lists regent's images: built ones (regent-<profile>-<hash>) and snapshots
-// (regent-snap-...), not machines.
+// (regent-snap_ENV_SNAP; before 0.1.0 regent-snap-ENV-SNAP), not machines. A machine can
+// match the older form too (environment snap-x is regent-snap-x): env.ImageInUse keeps it.
 func (b Backend) RegentImages(ctx context.Context) ([]string, error) {
 	vms, err := b.List(ctx)
 	if err != nil {
@@ -502,4 +503,4 @@ func (b Backend) RegentImages(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-var imageName = regexp.MustCompile(`^regent-(linux|macos|xcode)-[0-9a-f]{12}$|^regent-snap-`)
+var imageName = regexp.MustCompile(`^regent-(linux|macos|xcode)-[0-9a-f]{12}$|^regent-snap[-_]`)
