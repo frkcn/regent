@@ -412,10 +412,9 @@ func (a *app) secretCmd() *cobra.Command {
 					return &ui.Problem{What: "No value", Fix: "--ref op://..., keychain:..., file:... or env:..., or run it in a terminal"}
 				}
 				var v string
-				if err := huh.NewForm(huh.NewGroup(huh.NewInput().Title("Value for " + name).
+				if err := runForm(cmd.Context(), huh.NewForm(huh.NewGroup(huh.NewInput().Title("Value for "+name).
 					Description("Kept in the macOS Keychain; environments see only a placeholder.").
-					EchoMode(huh.EchoModePassword).Value(&v).Validate(nonEmpty))).
-					WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+					EchoMode(huh.EchoModePassword).Value(&v).Validate(nonEmpty)))); err != nil {
 					return cancelled(err)
 				}
 				// On stdin, never as an argument: ps would show the key to any process.

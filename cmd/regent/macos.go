@@ -139,11 +139,10 @@ func ensureMacImage(ctx context.Context, p profiles.Profile) error {
 		fmt.Fprintf(os.Stderr, "Downloading the %s image (about %d GB; %d GB free) (--yes)\n", p.Name, p.BaseGB, free)
 	} else if !interactive() {
 		return &ui.Problem{What: "The " + p.Name + " image isn't downloaded yet", Fix: pull + "\n(or " + macSetupCmd(p) + ")"}
-	} else if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
+	} else if err := runForm(ctx, huh.NewForm(huh.NewGroup(huh.NewConfirm().
 		Title(fmt.Sprintf("Download the %s image (%s)? About %d GB; every %s environment shares it.", p.Name, p.Summary, p.BaseGB, p.Name)).
 		Description(fmt.Sprintf("%s\n%d GB free on this Mac. At 100 Mbit/s that's about %s; Ctrl-C stops it, and a later run resumes.", pull, free, downloadTime(p.BaseGB, 100))).
-		Affirmative("Download").Negative("Not now").Value(&ok))).
-		WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+		Affirmative("Download").Negative("Not now").Value(&ok)))); err != nil {
 		return cancelled(err)
 	}
 	if !ok {
@@ -251,10 +250,9 @@ func ensure(ctx context.Context, r requirement) error {
 			desc += "\n\n" + r.Note
 		}
 		ok := true
-		if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
-			Title(r.Why + ". " + verb + " it now?").Description(desc).
-			Affirmative(verb).Negative("Not now").Value(&ok))).
-			WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+		if err := runForm(ctx, huh.NewForm(huh.NewGroup(huh.NewConfirm().
+			Title(r.Why+". "+verb+" it now?").Description(desc).
+			Affirmative(verb).Negative("Not now").Value(&ok)))); err != nil {
 			return cancelled(err)
 		}
 		if !ok {

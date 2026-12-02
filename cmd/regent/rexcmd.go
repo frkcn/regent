@@ -41,11 +41,10 @@ func (a *app) rexCmd() *cobra.Command {
 					return &ui.Problem{What: "Changing init.lua needs confirmation", Fix: "regent rex install --yes"}
 				}
 				ok := true
-				if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
-					Title("Add this line to " + rexlua.InitPath() + "?").
+				if err := runForm(cmd.Context(), huh.NewForm(huh.NewGroup(huh.NewConfirm().
+					Title("Add this line to "+rexlua.InitPath()+"?").
 					Description(rexlua.Line()).
-					Affirmative("Add it").Negative("Cancel").Value(&ok))).
-					WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil || !ok {
+					Affirmative("Add it").Negative("Cancel").Value(&ok)))); err != nil || !ok {
 					return &ui.Problem{What: "Nothing changed"}
 				}
 			}

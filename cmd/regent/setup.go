@@ -85,7 +85,7 @@ func (a *app) tailnetSetupCmd() *cobra.Command {
 
 func askSetup(ctx context.Context, in *setupInput) error {
 	where := "1password"
-	if err := huh.NewForm(huh.NewGroup(setupFields(in, &where)...)).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+	if err := runForm(ctx, huh.NewForm(huh.NewGroup(setupFields(in, &where)...))); err != nil {
 		return cancelled(err)
 	}
 	return finishSetup(ctx, in, where)
@@ -122,7 +122,7 @@ func finishSetup(ctx context.Context, in *setupInput, where string) error {
 	case "paste":
 		return askPaste(ctx, in)
 	}
-	return askRefs(in)
+	return askRefs(ctx, in)
 }
 
 func ask1Password(ctx context.Context, in *setupInput) error {
@@ -142,9 +142,8 @@ func ask1Password(ctx context.Context, in *setupInput) error {
 		opts = append(opts, huh.NewOption(fmt.Sprintf("%s  (%s · %s)", it.Title, it.Vault, it.Account), i))
 	}
 	var pick int
-	if err := huh.NewForm(huh.NewGroup(huh.NewSelect[int]().Title("Which 1Password item?").
-		Description("/ to filter").Options(opts...).Height(12).Value(&pick))).
-		WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+	if err := runForm(ctx, huh.NewForm(huh.NewGroup(huh.NewSelect[int]().Title("Which 1Password item?").
+		Description("/ to filter").Options(opts...).Height(12).Value(&pick)))); err != nil {
 		return cancelled(err)
 	}
 	it := items[pick]
@@ -183,7 +182,7 @@ func ask1Password(ctx context.Context, in *setupInput) error {
 	} else {
 		group = huh.NewGroup(huh.NewSelect[string]().Title("Field with the auth key").Description("starts with tskey-auth-").Options(fieldOpts()...).Value(&a))
 	}
-	if err := huh.NewForm(group).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+	if err := runForm(ctx, huh.NewForm(group)); err != nil {
 		return cancelled(err)
 	}
 	if in.method == "oauth" {
@@ -207,7 +206,7 @@ func askPaste(ctx context.Context, in *setupInput) error {
 		group = huh.NewGroup(huh.NewInput().Title("Auth key").Description("tskey-auth-…; stored in the macOS Keychain").
 			EchoMode(huh.EchoModePassword).Value(&secret).Validate(prefix("tskey-auth-")))
 	}
-	if err := huh.NewForm(group).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+	if err := runForm(ctx, huh.NewForm(group)); err != nil {
 		return cancelled(err)
 	}
 	account := "tailscale-authkey"
@@ -226,7 +225,7 @@ func askPaste(ctx context.Context, in *setupInput) error {
 	return nil
 }
 
-func askRefs(in *setupInput) error {
+func askRefs(ctx context.Context, in *setupInput) error {
 	var group *huh.Group
 	if in.method == "oauth" {
 		group = huh.NewGroup(
@@ -236,7 +235,7 @@ func askRefs(in *setupInput) error {
 	} else {
 		group = huh.NewGroup(huh.NewInput().Title("Reference to the auth key").Placeholder("keychain:regent/tailscale-authkey").Value(&in.authKey).Validate(isRef))
 	}
-	if err := huh.NewForm(group).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+	if err := runForm(ctx, huh.NewForm(group)); err != nil {
 		return cancelled(err)
 	}
 	return nil
@@ -315,6 +314,13 @@ func saveSetup(in setupInput, inline bool) error {
 		fmt.Printf("\nNext: %s\n", t.Paint(ui.Accent, "regent create NAME"))
 	}
 	return nil
+}
+
+// runForm shows f on stderr in regent's theme until it's answered or ctx ends. ctx ends
+// when the terminal closes (SIGHUP, see main): without it the form waits for keys that
+// never come, and regent stays behind with no terminal.
+func runForm(ctx context.Context, f *huh.Form) error {
+	return f.WithOutput(os.Stderr).WithTheme(huhTheme()).RunWithContext(ctx)
 }
 
 func cancelled(err error) error {

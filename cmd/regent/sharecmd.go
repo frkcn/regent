@@ -71,8 +71,7 @@ func (a *app) shareCmd() *cobra.Command {
 					return &ui.Problem{What: "Forgetting a shared item needs confirmation", Fix: "regent share forget " + ids[0] + " --yes"}
 				}
 				ok := false
-				if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().Title("Delete the shared " + ids[0] + " (login and settings) for every environment?").Value(&ok))).
-					WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil || !ok {
+				if err := runForm(cmd.Context(), huh.NewForm(huh.NewGroup(huh.NewConfirm().Title("Delete the shared "+ids[0]+" (login and settings) for every environment?").Value(&ok)))); err != nil || !ok {
 					return &ui.Problem{What: "Nothing deleted"}
 				}
 			}

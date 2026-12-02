@@ -418,11 +418,10 @@ func (a *app) rmCmd() *cobra.Command {
 			if !keepImage && !deleteImage && !yes && interactive() {
 				if e, err := store.Load(name); err == nil && e.Image != "" && !env.ImageInUse(e.Image, name) {
 					del := true
-					if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
+					if err := runForm(cmd.Context(), huh.NewForm(huh.NewGroup(huh.NewConfirm().
 						Title(fmt.Sprintf("Also delete its image (%s%s)?", e.Image, imageSize(cmd.Context(), e))).
 						Description("No other environment or snapshot uses it. Keeping it makes the next create with the same setup faster.").
-						Affirmative("Delete image").Negative("Keep it").Value(&del))).
-						WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+						Affirmative("Delete image").Negative("Keep it").Value(&del)))); err != nil {
 						return cancelled(err)
 					}
 					keepImage = !del

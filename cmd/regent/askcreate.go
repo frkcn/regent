@@ -284,7 +284,7 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 			groups[i] = groups[i].Title(" ")
 		}
 	}
-	if err := huh.NewForm(groups...).WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
+	if err := runForm(ctx, huh.NewForm(groups...)); err != nil {
 		return cancelled(err)
 	}
 
