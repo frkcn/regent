@@ -1,4 +1,20 @@
+# Build output
 /bin/
 /dist/
-*.log
+*.test
+*.out
+*.prof
+
+# Local settings and secrets
+.env
+.env.*
+*.local
+.claude/settings.local.json
+.claude/worktrees/
+
+# Editors and OS
 .DS_Store
+.idea/
+.vscode/
+*.swp
+*.log
