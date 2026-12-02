@@ -9,6 +9,7 @@ pnpm install
 pnpm dev        # http://localhost:4321
 pnpm build      # static files in dist/
 pnpm readme-art # after a build: the animated drawing for the GitHub README (.github/assets)
+wrangler deploy # after a build: publish dist/ to https://regent.c4n.dev (Cloudflare Workers, see wrangler.jsonc)
 ```
 
 - `src/pages/index.astro`: the marketing page.
