@@ -1,0 +1,50 @@
+---
+/* A terminal window for the home page: a title bar and a <pre>. Colour spans
+   inside use regent's theme roles: acc, ok, warn, err, info, mut. */
+interface Props { title?: string; html: string }
+const { title = "~", html } = Astro.props;
+---
+<div class="term">
+  <div class="term-bar"><span></span><span></span><span></span><em>{title}</em></div>
+  <pre set:html={html} />
+</div>
+
+<style>
+  .term {
+    background: var(--rg-term-bg);
+    color: var(--rg-term-fg);
+    border: 1px solid #000;
+    box-shadow: 8px 8px 0 var(--rg-shadow);
+    min-width: 0;
+  }
+  .term-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    height: 2.1rem;
+    padding: 0 0.9rem;
+    border-bottom: 1px solid #262626;
+  }
+  .term-bar span { width: 0.6rem; height: 0.6rem; border-radius: 50%; }
+  .term-bar span:nth-child(1) { background: #ff8080; }
+  .term-bar span:nth-child(2) { background: #f5c451; }
+  .term-bar span:nth-child(3) { background: #5ee08a; }
+  .term-bar em { margin-left: auto; font-style: normal; color: #8e98a7; font-size: 0.72rem; }
+  pre {
+    margin: 0;
+    padding: 1rem 1.2rem 1.2rem;
+    font-family: var(--nb-font-mono);
+    font-size: 0.74rem;
+    line-height: 1.35rem;
+    overflow-x: auto;
+    background: transparent;
+    color: inherit;
+  }
+  pre :global(.acc) { color: #b49cff; }
+  pre :global(.ok) { color: #5ee08a; }
+  pre :global(.warn) { color: #f5c451; }
+  pre :global(.err) { color: #ff8080; }
+  pre :global(.info) { color: #56d4e8; }
+  pre :global(.mut) { color: #8e98a7; }
+  pre :global(.b) { font-weight: 700; }
+</style>

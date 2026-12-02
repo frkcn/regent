@@ -38,10 +38,17 @@
 	--nb-sidebar-width: 17rem;
 	--nb-content-max: 46rem;
 
-	--rg-term-bg: #121212;
-	--rg-term-fg: #e8e8e8;
-	--rg-term-dim: #8a8a8a;
-	--rg-ok: #3fb37f;
+	--rg-term-bg: #141218;
+	--rg-term-fg: #e8e6ee;
+	--rg-shadow: #e2dcf5;
+	/* regent's theme roles (internal/ui/theme.go), and the accent darkened enough
+	   to read on the light background. */
+	--rg-accent: #7a5cf0;
+	--rg-success: #5ee08a;
+	--rg-warning: #f5c451;
+	--rg-error: #ff8080;
+	--rg-info: #56d4e8;
+	--rg-muted: #8e98a7;
 }
 
 [data-mode="dark"] {
@@ -55,7 +62,9 @@
 	--nb-border-strong: #333333;
 	--nb-brand: #e6e6e6;
 	--nb-link: #7aa7ff;
-	--rg-term-bg: #0a0a0a;
+	--rg-term-bg: #0c0b10;
+	--rg-shadow: #24202e;
+	--rg-accent: #b49cff;
 }
 
 html {
@@ -70,8 +79,7 @@ html {
 }
 .docs-content :where(h2:not([class]))::before {
 	content: "## ";
-	color: var(--nb-muted-foreground);
-	opacity: 0.6;
+	color: var(--rg-accent);
 }
 .docs-content :where(h3:not([class]))::before {
 	content: "### ";
@@ -83,8 +91,7 @@ html {
 }
 [data-slot="page-header"] h1::before {
 	content: "# ";
-	color: var(--nb-muted-foreground);
-	opacity: 0.6;
+	color: var(--rg-accent);
 }
 [data-slot="page-header"] p {
 	font-size: 0.875rem !important;
@@ -103,7 +110,7 @@ html {
 	font-weight: 600;
 }
 .docs-content :where(a:not([class]):hover) {
-	text-decoration-color: var(--nb-foreground);
+	text-decoration-color: var(--rg-accent);
 }
 .docs-content :where(ul:not([class]) > li:not([class]))::marker {
 	content: "—  ";
@@ -146,7 +153,7 @@ pre.astro-code {
 [data-nb-desktop-sidebar] li > a[aria-current="page"]::before,
 [data-nb-sidebar] li > a[aria-current="page"]::before {
 	content: "~ ";
-	color: var(--nb-muted-foreground);
+	color: var(--rg-accent);
 }
 
 /* ---- The header's brand: REGENT > DOCS ---- */
@@ -160,3 +167,6 @@ pre.astro-code {
 	color: var(--nb-muted-foreground);
 	margin-inline: 0.4em;
 }
+
+/* The brand mark takes the accent. */
+.rg-brand svg { color: var(--rg-accent); }
