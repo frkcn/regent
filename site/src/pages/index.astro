@@ -6,6 +6,7 @@ import Logo from "../components/Logo.astro";
 import Term from "../components/home/Term.astro";
 import Iso from "../components/home/Iso.astro";
 import HeroArt from "../components/home/HeroArt.astro";
+import Command from "../components/home/Command.astro";
 import { inset } from "../components/home/iso";
 import { dashboard } from "../components/home/dashboard";
 import { ThemeToggle } from "../components/ui/theme-toggle";
@@ -67,17 +68,17 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
           <li>
             <h3><span class="step-no">01</span> Install</h3>
             <p>One binary from Homebrew. <code>regent setup</code> gets Apple's container ready.</p>
-            <pre class="install"><span class="p">$</span> brew install frkcn/tap/regent</pre>
+            <Command command="brew install frkcn/tap/regent" />
           </li>
           <li>
             <h3><span class="step-no">02</span> Make a machine</h3>
             <p>Debian with root, reachable over ssh. Add <code>--desktop</code> for a screen.</p>
-            <pre class="install"><span class="p">$</span> regent create dev</pre>
+            <Command command="regent create dev" />
           </li>
           <li>
             <h3><span class="step-no">03</span> Hand it to your agents</h3>
             <p>Claude Code, Codex, OpenCode and Pi learn to make and use machines.</p>
-            <pre class="install"><span class="p">$</span> regent skill setup</pre>
+            <Command command="regent skill setup" />
           </li>
         </ol>
         <p class="links"><a href="/docs/getting-started/quick-start/">Quick start</a></p>
@@ -271,11 +272,6 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
   .warn { color: var(--rg-warning); }
   .mut { color: var(--rg-muted); }
 
-  .install {
-    font-family: var(--nb-font-mono); font-size: 0.78rem; line-height: 1.5rem;
-    background: var(--nb-card); border: 1px solid var(--nb-border); border-left: 3px solid var(--rg-accent);
-    padding: 0.8rem 1.1rem; margin: 0 0 1.25rem; overflow-x: auto;
-  }
   .links a {
     font-weight: 650; text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em;
     color: var(--nb-foreground); text-decoration: underline; text-decoration-color: var(--rg-accent);
@@ -293,7 +289,6 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
   .steps h3 { margin-bottom: 0.35rem; }
   .steps p { font-size: 0.78rem; line-height: 1.4rem; margin: 0 0 1rem; flex: 1; }
   .steps code { font-family: var(--nb-font-mono); color: var(--nb-foreground); font-size: 0.75rem; }
-  .steps .install { margin: 0; background: var(--nb-background); }
 
   /* Hero */
   .hero { display: grid; grid-template-columns: minmax(0, 27rem) minmax(0, 1fr); gap: 3rem; align-items: center; padding: 3rem 0 2.5rem; }
