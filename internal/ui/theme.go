@@ -136,6 +136,7 @@ const (
 	GRunning
 	GBarFull
 	GBarEmpty
+	GEllipsis
 )
 
 var glyphs = map[Glyph][2]string{
@@ -147,6 +148,8 @@ var glyphs = map[Glyph][2]string{
 	GFocus:    {"›", ">"},
 	GBrand:    {"◆", "*"},
 	GArrow:    {"→", "->"},
+	GRunning:  {"●", "*"},
+	GEllipsis: {"…", "..."},
 	GBarFull:  {"━", "#"},
 	GBarEmpty: {"─", "-"},
 }

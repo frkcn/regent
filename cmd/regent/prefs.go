@@ -353,7 +353,7 @@ func (a *app) configCmd() *cobra.Command {
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
-		Use:   "unset network|agents|share|git",
+		Use:   "unset network|agents|share|git|rex-app|idle-stop",
 		Short: "Forget a default, so regent create asks again",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -373,13 +373,24 @@ func (a *app) configCmd() *cobra.Command {
 					return err
 				}
 				cfg.Create.Git = ""
+			case "rex-app":
+				cfg.Rex.AppHosts = "" // copy, the default
+			case "idle-stop":
+				cfg.Create.IdleStop = ""
 			default:
-				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network or agents"}
+				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network, agents, share, git, rex-app or idle-stop"}
 			}
 			if err := cfg.Save(); err != nil {
 				return err
 			}
-			fmt.Printf("%s %s unset; regent create will ask\n", ui.Stdout.Paint(ui.Success, ui.Stdout.G(ui.GDone)), args[0])
+			what := "regent create will ask"
+			switch strings.ToLower(args[0]) {
+			case "rex-app":
+				what = "back to copy"
+			case "idle-stop":
+				what = "new environments don't stop when idle"
+			}
+			fmt.Printf("%s %s unset; %s\n", ui.Stdout.Paint(ui.Success, ui.Stdout.G(ui.GDone)), args[0], what)
 			return nil
 		},
 	})

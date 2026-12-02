@@ -165,7 +165,7 @@ func (t *Task) Start() {
 	}
 	t.state, t.start = running, time.Now()
 	if !p.theme.TTY && p.mode == Full {
-		fmt.Fprintf(p.out, "%s %s\n", p.theme.Dim("…"), t.label)
+		fmt.Fprintf(p.out, "%s %s\n", p.theme.Dim(p.theme.G(GEllipsis)), t.label)
 	}
 }
 

@@ -57,3 +57,14 @@ func TestProblemError(t *testing.T) {
 		t.Fatalf("Error() = %q", p.Error())
 	}
 }
+
+func TestStateTextASCII(t *testing.T) {
+	th := Theme{ASCII: true}
+	for _, s := range []string{"running", "stopped", "missing"} {
+		for _, r := range StateText(th, s) {
+			if r > 127 {
+				t.Errorf("StateText(%q) has %q in ASCII mode", s, r)
+			}
+		}
+	}
+}

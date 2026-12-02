@@ -53,11 +53,11 @@ func (a *app) lsCmd() *cobra.Command {
 			for _, r := range rows {
 				ag := strings.Join(r.Agents, ",")
 				if ag == "" {
-					ag = "–"
+					ag = t.G(ui.GSkipped)
 				}
 				ip := r.IP
 				if ip == "" {
-					ip = "–"
+					ip = t.G(ui.GSkipped)
 				}
 				ts := "off"
 				if r.Tailscale {
@@ -133,7 +133,7 @@ func (a *app) doctorCmd() *cobra.Command {
 						"turn on 1Password › Settings › Developer › Integrate with 1Password CLI, let your terminal app access 1Password's data (Privacy & Security), and set OP_ACCOUNT if you have several accounts")
 				}
 			} else {
-				add("Tailscale", false, false, "not connected to your tailnet", "regent tailnet setup (or create environments with --no-tailscale)")
+				add("Tailscale", false, false, "not connected to your tailnet", "regent tailnet setup (or create environments with --network ssh)")
 			}
 			add("Tailscale", false, tailscaleRunning(ctx, r), "Tailscale running on this Mac", "open Tailscale.app; until then Rex here uses the ssh endpoint")
 			add("Integrations", false, useRex(), "Rex: environments are Rex hosts", "optional: install Rex from https://www.superlogical.com/rex")
@@ -170,7 +170,7 @@ func (a *app) doctorCmd() *cobra.Command {
 						group = c.Group
 						note := ""
 						if group == "Tailscale" {
-							note = "  " + t.Dim("optional · skip with --no-tailscale")
+							note = "  " + t.Dim("optional · skip with --network ssh")
 						}
 						if group == "macOS" {
 							note = "  " + t.Dim("optional · only for macOS environments")

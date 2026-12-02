@@ -74,7 +74,7 @@ func noAuthKeyProblem() *ui.Problem {
 		Fix: "export REGENT_TS_AUTHKEY_REF='op://Vault/Item/field'   (1Password; set OP_ACCOUNT if you have several)\n" +
 			"export REGENT_TS_AUTHKEY_FILE=/path/to/key\n" +
 			"security add-generic-password -s regent -a tailscale-authkey -w   (macOS Keychain)\n" +
-			"or pass --no-tailscale for an ssh-only environment",
+			"or pass --network ssh for an ssh-only environment",
 	}
 }
 

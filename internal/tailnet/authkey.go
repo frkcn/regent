@@ -58,7 +58,7 @@ const Help = `No Tailscale auth key is configured. Create a reusable auth key ta
   export REGENT_TS_AUTHKEY_FILE=/path/to/key
   security add-generic-password -s regent -a tailscale-authkey -w   # macOS Keychain
 
-Or pass --no-tailscale to create an ssh-only environment.`
+Or pass --network ssh to create an ssh-only environment.`
 
 // Open starts streaming the key. The caller must Close the returned reader, which waits
 // for the helper process and reports its error.

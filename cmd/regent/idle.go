@@ -324,7 +324,7 @@ func ensureIdleService() error {
 			return ensureAgent("dev.regent.idle", []string{"idle", "serve"}, filepath.Join(idleDir(), "idle.log"))
 		}
 	}
-	return nil
+	return removeAgent("dev.regent.idle") // nothing to watch
 }
 
 // parseIdle reads an idle stop: a duration of a minute or more (30m, 2h), or off.
@@ -348,7 +348,12 @@ func (a *app) idleCmd() *cobra.Command {
 			"no Rex app attached, no program reporting it's working (Claude Code does), no ssh\n" +
 			"terminal and a quiet CPU. Connecting to it again (regent ssh, Rex, ssh) starts it.",
 		Example: "  regent idle dev 30m\n  regent idle dev off\n  regent create api --idle-stop 1h\n  regent config set idle-stop 30m",
-		Args:    cobra.RangeArgs(1, 2),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) < 1 || len(args) > 2 {
+				return &ui.Problem{What: "regent idle takes a name, and optionally a duration", Fix: "regent idle NAME (show), regent idle NAME 30m, or regent idle NAME off"}
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := store.Load(args[0])
 			if err != nil {

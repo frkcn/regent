@@ -241,8 +241,9 @@ func (a *app) resetCmd() *cobra.Command {
 		Use:   "reset NAME",
 		Short: "Rebuild an environment's system from a fresh image; the home is kept",
 		Long: "Rebuild an environment's system from a fresh image, with the current agents (or\n" +
-			"new ones with --agents). /home/regent is a persistent volume, so your files, agent\n" +
-			"logins, history and the tailnet identity stay. --wipe replaces the home too.",
+			"new ones with --agents). On Linux, /home/regent is a persistent volume, so your files,\n" +
+			"agent logins, history and the tailnet identity stay. --wipe replaces the home too.\n" +
+			"macOS environments keep the home inside the machine, so reset needs --wipe there.",
 		Example: "  regent reset dev\n  regent reset dev --agents claude,pi\n  regent reset dev --wipe",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -412,7 +413,7 @@ func (a *app) rmCmd() *cobra.Command {
 				}
 			}
 			// The image, when this was the last thing using it: ask (in a terminal).
-			if !keepImage && !deleteImage && interactive() {
+			if !keepImage && !deleteImage && !yes && interactive() {
 				if e, err := store.Load(name); err == nil && e.Image != "" && !env.ImageInUse(e.Image, name) {
 					del := true
 					if err := huh.NewForm(huh.NewGroup(huh.NewConfirm().
@@ -435,6 +436,9 @@ func (a *app) rmCmd() *cobra.Command {
 				status("error", "Removing "+name+" failed: "+failure(err))
 				notice("Removing "+name+" failed", failure(err), "")
 				return err
+			}
+			if out.Env.IdleStop != "" {
+				_ = ensureIdleService() // the idle watcher goes with the last environment using it
 			}
 			if out.Env.Tailscale && !out.DeviceDeleted {
 				// Without the API, signing out expires the node key but leaves the device listed.

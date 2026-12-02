@@ -21,11 +21,11 @@ func Pad(s string, w int) string {
 func StateText(t Theme, s string) string {
 	switch s {
 	case "running":
-		return t.Paint(Success, "● running")
+		return t.Paint(Success, t.G(GRunning)+" running")
 	case "missing":
 		return t.Paint(Error, t.G(GFailed)+" missing")
 	default:
-		return t.Dim("○ " + s)
+		return t.Dim(t.G(GPending) + " " + s)
 	}
 }
 

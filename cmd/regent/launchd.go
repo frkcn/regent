@@ -10,6 +10,17 @@ import (
 	"strings"
 )
 
+// removeAgent stops and uninstalls a launchd agent ensureAgent installed, if it is.
+func removeAgent(label string) error {
+	home, _ := os.UserHomeDir()
+	path := filepath.Join(home, "Library", "LaunchAgents", label+".plist")
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	_ = exec.Command("launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+label).Run()
+	return os.Remove(path)
+}
+
 // ensureAgent installs and starts a launchd agent that runs this regent with args, and
 // restarts it when the regent binary changed.
 func ensureAgent(label string, args []string, logPath string) error {

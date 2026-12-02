@@ -38,6 +38,9 @@ func (a *app) pruneCmd() *cobra.Command {
 			if len(res.Images) == 0 && len(failed) == 0 {
 				fmt.Println("Nothing to delete: every image is in use.")
 			}
+			if len(failed) > 0 {
+				return &ui.Problem{What: fmt.Sprintf("%d image(s) couldn't be deleted", len(failed)), Fix: "regent prune again; if it keeps failing, check the backend (regent doctor)"}
+			}
 			return nil
 		},
 	}

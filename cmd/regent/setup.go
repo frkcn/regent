@@ -312,7 +312,7 @@ func saveSetup(in setupInput, inline bool) error {
 
 func cancelled(err error) error {
 	if errors.Is(err, huh.ErrUserAborted) {
-		return &ui.Problem{What: "Setup cancelled; nothing saved"}
+		return &ui.Problem{What: "Cancelled"}
 	}
 	return err
 }

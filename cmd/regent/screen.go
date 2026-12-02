@@ -28,8 +28,11 @@ func (a *app) screenCmd() *cobra.Command {
 			"  regent screen web type 'hello'\n  regent screen web key ctrl+l",
 		DisableFlagParsing: true, // flags belong to screen-relay
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) < 2 || args[0] == "-h" || args[0] == "--help" {
+			if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 				return cmd.Help()
+			}
+			if len(args) < 2 {
+				return &ui.Problem{What: "regent screen needs a command after the name", Fix: "regent screen " + args[0] + " screenshot (or: regent screen " + args[0] + " help)"}
 			}
 			name, sub, rest := args[0], args[1], args[2:]
 			e, err := store.Load(name)
