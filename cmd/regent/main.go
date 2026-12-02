@@ -92,7 +92,7 @@ func refuseSandbox(cmd *cobra.Command) error {
 		}
 	}
 	return &ui.Problem{
-		What: "regent can't run inside Codex's sandbox",
+		What: "Regent can't run inside Codex's sandbox",
 		Why:  "it starts and reaches VMs (Apple container, Tart, ssh), which the sandbox blocks",
 		Fix:  "run this command again with escalated permissions (outside the sandbox)",
 	}

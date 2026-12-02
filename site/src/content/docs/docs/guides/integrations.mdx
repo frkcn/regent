@@ -5,7 +5,7 @@ sidebar:
   order: 10
 ---
 
-regent works with plain ssh. When [Rex](https://www.superlogical.com/rex) or
+Regent works with plain ssh. When [Rex](https://www.superlogical.com/rex) or
 [herdr](https://herdr.dev) is installed, it also registers each environment there, and removes
 it on `rm`.
 
@@ -18,7 +18,7 @@ agents do:
 rex -S dev ls
 ```
 
-`regent forward` and `regent desktop` go through Rex when it's there. Add regent's actions
+`regent forward` and `regent desktop` go through Rex when it's there. Add Regent's actions
 (New, Open, Start, Stop, Reset, Remove, Dashboard) to Rex's command palette with:
 
 ```sh
@@ -27,16 +27,16 @@ regent rex install
 
 ## herdr
 
-Each environment is a saved herdr machine, labelled with its name. regent installs the
+Each environment is a saved herdr machine, labelled with its name. Regent installs the
 matching herdr binary inside the environment the first time.
 
 ## Choose
 
-regent finds Rex and herdr on your `PATH`. To choose explicitly:
+Regent finds Rex and herdr on your `PATH`. To choose explicitly:
 
 ```sh
 REGENT_INTEGRATIONS=herdr regent create dev   # only herdr
 REGENT_INTEGRATIONS=none regent create dev    # neither
 ```
 
-A failure to register an environment doesn't fail the create: regent warns and carries on.
+A failure to register an environment doesn't fail the create: Regent warns and carries on.

@@ -13,7 +13,7 @@ regent doctor
 
 ## Something is missing
 
-If regent says Apple container, Tart or a macOS image is missing, run the setup command it
+If Regent says Apple container, Tart or a macOS image is missing, run the setup command it
 names. `--yes` installs without asking, for agents and scripts:
 
 ```sh
@@ -23,7 +23,7 @@ regent setup macos --yes
 
 ## Every environment shows as unknown
 
-`unknown` means regent couldn't reach Apple container, so it can't tell. Check that its
+`unknown` means Regent couldn't reach Apple container, so it can't tell. Check that its
 services run:
 
 ```sh
@@ -31,7 +31,7 @@ container system status
 container system start
 ```
 
-## "regent can't run inside Codex's sandbox"
+## "Regent can't run inside Codex's sandbox"
 
 Codex's command sandbox blocks VMs and the VM network. Let the command run outside the
 sandbox, or start Codex with `-s danger-full-access`.

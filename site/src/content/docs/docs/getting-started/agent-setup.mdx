@@ -1,11 +1,11 @@
 ---
 title: Agent setup
-description: Teach Claude Code, Codex, OpenCode and Pi to create and use regent environments.
+description: Teach Claude Code, Codex, OpenCode and Pi to create and use Regent environments.
 sidebar:
   order: 4
 ---
 
-regent ships a skill that tells coding agents when and how to use it: create an environment,
+Regent ships a skill that tells coding agents when and how to use it: create an environment,
 run commands in it, open ports, look at its screen and clean up after themselves.
 
 ```sh
@@ -17,7 +17,7 @@ regent skill setup
 | Claude Code (terminal and desktop app) | `~/.claude/skills/regent` |
 | Codex, OpenCode, Pi | `~/.agents/skills/regent` |
 
-The installed skill is a small stub that runs `regent skill show`, so upgrading regent also
+The installed skill is a small stub that runs `regent skill show`, so upgrading Regent also
 updates what agents are told. Read the full guide yourself with:
 
 ```sh
@@ -38,8 +38,8 @@ The agent runs `regent create` with flags (it never answers prompts), opens Chro
 
 ## Codex
 
-Codex runs shell commands in a sandbox that blocks VMs and the VM network. regent refuses to
-run inside it and says so; the agent then asks to run regent outside the sandbox. To skip the
+Codex runs shell commands in a sandbox that blocks VMs and the VM network. Regent refuses to
+run inside it and says so; the agent then asks to run Regent outside the sandbox. To skip the
 question, start Codex with full access:
 
 ```sh
@@ -48,7 +48,7 @@ codex -s danger-full-access
 
 ## What agents can do
 
-Agents have the same power you do: regent doesn't limit what they create or delete. The skill
+Agents have the same power you do: Regent doesn't limit what they create or delete. The skill
 tells them to delete only what they created, and to use `regent ls --json` instead of
-guessing names. Everything regent does without a terminal is non-interactive: a missing choice
+guessing names. Everything Regent does without a terminal is non-interactive: a missing choice
 fails with the flag to add.

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-regent is a Go CLI that makes disposable Linux (Apple `container`) and macOS (Tart) machines on
+Regent is a Go CLI that makes disposable Linux (Apple `container`) and macOS (Tart) machines on
 an Apple silicon Mac, for people and coding agents. Each machine is reachable over ssh, and over
 Tailscale through the Rex server that runs inside it. The website and docs live in `site/`
 (published at https://regent.c4n.dev).

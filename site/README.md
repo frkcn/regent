@@ -1,4 +1,4 @@
-# regent site
+# Regent site
 
 The marketing page and the docs, built with [Astro](https://astro.build) and
 [Nimbus](https://github.com/cloudflare/nimbus), published at https://regent.c4n.dev.

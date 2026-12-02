@@ -8,7 +8,7 @@ import { tableScroll } from "@cloudflare/nimbus-docs/markdown";
 const nimbusConfig = defineNimbusConfig({
   // Where the site is published: canonical links, the sitemap and llms.txt use it.
   site: "https://regent.c4n.dev",
-  title: "regent",
+  title: "Regent",
   description: "Disposable Linux and macOS machines on your Mac, for you and your coding agents.",
   locale: "en",
   github: "https://github.com/frkcn/regent",

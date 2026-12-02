@@ -2,7 +2,7 @@
   <img src=".github/assets/logo.svg" width="44" height="44" alt="">
 </p>
 
-<h1 align="center">regent</h1>
+<h1 align="center">Regent</h1>
 
 <p align="center">
   Disposable Linux and macOS machines on your Mac, for you and your coding agents.
@@ -80,7 +80,7 @@ make site       # the website and docs (site/), on http://localhost:4321
 REGENT_TRACE=1 bin/regent create dev && bin/regent trace   # where the time went
 ```
 
-Working on regent, or pointing an agent at it: [AGENTS.md](AGENTS.md).
+Working on Regent, or pointing an agent at it: [AGENTS.md](AGENTS.md).
 The drawing above is the home page's, exported with `cd site && pnpm build && pnpm readme-art`.
 
 ## License
