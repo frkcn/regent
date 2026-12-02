@@ -52,12 +52,14 @@ You're `regent`, with passwordless sudo. Install whatever the work needs.
 
 ## 3. Open a port
 
-Start a server inside, then forward its port to this Mac:
+Start a server inside in the background, then forward its port to this Mac:
 
 ```sh
-ssh regent-dev 'python3 -m http.server 8000 &'
+regent ssh dev --detach -- 'python3 -m http.server 8000'   # returns at once; prints the pid
 regent forward dev 8000 --open          # http://localhost:8000, until Ctrl-C
 ```
+
+`--detach` keeps the server's output in a log inside the environment and says how to stop it.
 
 ## 4. See what you have
 

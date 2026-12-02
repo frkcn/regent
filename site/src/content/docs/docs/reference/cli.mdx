@@ -14,7 +14,7 @@ Run `regent` on its own for help. Global flags: `-q` (one live line instead of e
 | --- | --- |
 | `regent create NAME` | Create an environment. [Flags](/docs/guides/linux/#options) |
 | `regent ls [--json]` | List environments |
-| `regent ssh NAME [-- CMD]` | A shell, or run a command |
+| `regent ssh NAME [-- CMD]` | A shell, or run a command (`--detach`: in the background, output to a log) |
 | `regent start NAME` | Start a stopped environment |
 | `regent stop NAME` | Stop it; the disk is kept |
 | `regent reset NAME` | A fresh system from the image; on Linux the home is kept (`--wipe`: not). macOS keeps the home inside the machine, so it needs `--wipe`. `--refresh` builds the image again without the cache: the latest packages and agents |

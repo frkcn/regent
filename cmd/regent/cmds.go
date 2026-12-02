@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -533,14 +534,36 @@ func rmNotice(t ui.Theme, name string, kept []string) string {
 }
 
 func (a *app) sshCmd() *cobra.Command {
-	return &cobra.Command{
+	var detach bool
+	cmd := &cobra.Command{
 		Use:   "ssh NAME [-- COMMAND...]",
 		Short: "Open a shell (or run a command) in an environment over ssh",
-		Args:  cobra.MinimumNArgs(1),
+		Long: "Open a shell in the environment, or run a command there. --detach starts the command\n" +
+			"in the background (a server, a watcher) and returns at once: its output goes to a log in\n" +
+			"the environment, and it prints the pid (in a terminal, also the log and how to stop it).",
+		Example: "  regent ssh dev\n  regent ssh dev -- make test\n" +
+			"  regent ssh dev --detach -- 'cd app && python3 -m http.server 3000'",
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := store.Load(args[0])
 			if err != nil {
 				return &env.Error{Op: "ssh", Env: args[0], Kind: env.NotFound}
+			}
+			if detach {
+				if len(args) < 2 {
+					return &ui.Problem{What: "--detach needs a command", Fix: "regent ssh " + args[0] + " --detach -- 'COMMAND'"}
+				}
+				log := ".local/state/regent/background/" + time.Now().Format("20060102-150405.000") + ".log"
+				c := exec.CommandContext(cmd.Context(), "ssh", "-n", "-o", "BatchMode=yes", e.ContainerName(),
+					detachScript(strings.Join(args[1:], " "), log))
+				var errb bytes.Buffer
+				c.Stderr = &errb
+				out, err := c.Output()
+				if err != nil {
+					return &ui.Problem{What: "Couldn't start it on " + e.Name, Why: strings.TrimSpace(errb.String())}
+				}
+				fmt.Print(detachResult(ui.Stdout, e.Name, string(out), log))
+				return nil
 			}
 			argv := []string{"ssh"}
 			if term.IsTerminal(int(os.Stdin.Fd())) { // /dev/null is a char device, not a terminal
@@ -550,6 +573,30 @@ func (a *app) sshCmd() *cobra.Command {
 			return execProcess(append(argv, args[1:]...))
 		},
 	}
+	cmd.Flags().BoolVarP(&detach, "detach", "d", false, "run the command in the background and return (output to a log in the environment)")
+	return cmd
+}
+
+// detachScript is the shell command that starts command in the background in the
+// environment and prints its pid. A login shell, as an interactive ssh would have (PATH for
+// node and the agents); its own process group (set -m), so kill -- -PID stops all of it;
+// and no stdin or terminal output, so ssh returns at once. log is relative to the home.
+func detachScript(command, log string) string {
+	inner := "set -m; mkdir -p \"$HOME/" + filepath.Dir(log) + "\"; " +
+		"nohup bash -lc " + shellQuote(command) + " >\"$HOME/" + log + "\" 2>&1 </dev/null & echo $!"
+	return "bash -c " + shellQuote(inner)
+}
+
+// detachResult is what regent ssh --detach prints: the pid for scripts; in a terminal, also
+// where the output goes and how to stop it.
+func detachResult(t ui.Theme, name, pid, log string) string {
+	pid = strings.TrimSpace(pid)
+	if !t.TTY {
+		return pid + "\n"
+	}
+	return fmt.Sprintf("%s Running in the background on %s %s\n", t.Paint(ui.Success, t.G(ui.GDone)), name, t.Dim("(pid "+pid+")")) +
+		fmt.Sprintf("  %s   ~/%s  %s\n", t.Dim("log"), log, t.Dim("(regent ssh "+name+" -- tail -f "+log+")")) +
+		fmt.Sprintf("  %s  regent ssh %s -- kill -- -%s\n", t.Dim("stop"), name, pid)
 }
 
 // rexAddress is what to enter in Rex.app's Add Remote Host for an environment, and a

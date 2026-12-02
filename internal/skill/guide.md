@@ -56,7 +56,13 @@ NAME: lowercase letters, digits and dashes. The ssh host is `regent-NAME`.
 ssh regent-NAME 'cd ~/app && make test'        # or: regent ssh NAME -- COMMAND
 scp ./file regent-NAME:~/                       # rsync -az -e ssh ./dir/ regent-NAME:~/dir/
 ssh regent-NAME 'sudo apt-get install -y jq'    # Linux: user regent, passwordless sudo
+regent ssh NAME --detach -- 'cd ~/app && npm run dev'   # in the background: prints the pid
 ```
+
+For servers and watchers use `--detach`, not `&` over ssh (that keeps ssh waiting). It runs
+the command in a login shell and its own process group, with its output in
+~/.local/state/regent/background/ in the environment; stop it with
+`regent ssh NAME -- kill -- -PID`.
 
 The user is `regent` on Linux (home /home/regent, kept by `regent reset`) and `admin` on
 macOS; both have passwordless sudo. Non-interactive ssh commands don't read login files:
