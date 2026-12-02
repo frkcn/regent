@@ -39,7 +39,7 @@ const key = isNext ? shortcuts.nextPage : shortcuts.previousPage;
 >
   {!isNext && key && <PaginationKey data-nb-shortcut-hint={key}>{shortcutLabel(key)}</PaginationKey>}
   <span class="min-w-0">
-    <span data-slot="pagination-label" class="block text-[0.6875rem] leading-4 text-muted-foreground">{caption}</span>
+    <span data-slot="pagination-label" class="block text-[0.6875rem] leading-4 text-muted-foreground transition-colors">{caption}</span>
     <span data-slot="pagination-title" class="nb-pagination-title block text-sm leading-5 font-medium text-muted-foreground transition-colors"><slot /></span>
   </span>
   {isNext && key && <PaginationKey data-nb-shortcut-hint={key}>{shortcutLabel(key)}</PaginationKey>}
@@ -58,8 +58,8 @@ const key = isNext ? shortcuts.nextPage : shortcuts.previousPage;
     transition: opacity 200ms;
   }
   /* Muted until pointed at or focused. */
-  .nb-pagination-link:hover .nb-pagination-title,
-  .nb-pagination-link:focus-visible .nb-pagination-title {
+  .nb-pagination-link:hover :is(.nb-pagination-title, [data-slot="pagination-label"], [data-slot="pagination-key"]),
+  .nb-pagination-link:focus-visible :is(.nb-pagination-title, [data-slot="pagination-label"], [data-slot="pagination-key"]) {
     color: var(--nb-foreground);
   }
 
