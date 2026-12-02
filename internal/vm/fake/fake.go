@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -24,7 +26,9 @@ type Backend struct {
 	// ExecFunc answers Exec; nil returns "".
 	ExecFunc func(name, user, stdin string, argv []string) (string, error)
 	Builds   []vm.BuildSpec
-	nextIP   int
+	// VolumeDir, when set, holds a file per volume, for VolumePath.
+	VolumeDir string
+	nextIP    int
 }
 
 // Machine is a fake machine.
@@ -209,4 +213,22 @@ func (b *Backend) RegentImages(context.Context) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// VolumePath returns a file standing in for volume name's disk image (VolumeDir must be
+// set).
+func (b *Backend) VolumePath(_ context.Context, name string) (string, error) {
+	if b.VolumeDir == "" {
+		return "", fmt.Errorf("fake: no VolumeDir")
+	}
+	p := filepath.Join(b.VolumeDir, name+".img")
+	if _, err := os.Stat(p); err != nil {
+		if err := os.MkdirAll(b.VolumeDir, 0o700); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(p, []byte(name), 0o600); err != nil {
+			return "", err
+		}
+	}
+	return p, nil
 }

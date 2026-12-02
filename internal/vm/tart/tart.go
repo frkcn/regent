@@ -410,7 +410,18 @@ func (b Backend) Inspect(ctx context.Context, name string) (vm.Info, bool, error
 	// tart get, not tart list: list also sizes every cached OCI image (2 s with two of them).
 	out, err := b.tart(ctx, "get", name, "--format", "json")
 	if err != nil {
-		return vm.Info{}, false, nil // tart fails for an unknown name
+		// tart fails for an unknown name, and when it can't run at all: tell them apart
+		// by listing.
+		vms, lerr := b.List(ctx)
+		if lerr != nil {
+			return vm.Info{}, false, fmt.Errorf("tart: %w", lerr)
+		}
+		for _, v := range vms {
+			if v.Name == name {
+				return vm.Info{}, false, err // it exists, but tart get failed
+			}
+		}
+		return vm.Info{}, false, nil
 	}
 	var v struct{ Running bool }
 	if err := json.Unmarshal([]byte(out), &v); err != nil {

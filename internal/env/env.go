@@ -461,6 +461,9 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 		return nil, err
 	}
 	d = d.forEnv(e)
+	if !d.VM.Ready(ctx) {
+		return fail(BackendDown, nil)
+	}
 	if e.HomeVolume == "" && !o.Wipe && o.Image == "" {
 		return fail(NoHome, nil)
 	}
@@ -646,6 +649,9 @@ func start(ctx context.Context, d Deps, name string, waitHTTPS bool, rep progres
 		return nil, err
 	}
 	d = d.forEnv(e)
+	if !d.VM.Ready(ctx) {
+		return nil, &Error{Op: "start", Env: name, Kind: BackendDown}
+	}
 	info, ok, err := d.VM.Inspect(ctx, e.ContainerName())
 	if err != nil {
 		return nil, &Error{Op: "start", Env: name, Err: err}
@@ -1102,7 +1108,15 @@ func Remove(ctx context.Context, d Deps, name string, keepHome bool, rep progres
 	}
 	d = d.forEnv(e)
 	out := &Removed{Env: e}
-	info, exists, _ := d.VM.Inspect(ctx, e.ContainerName())
+	// With the backend down, rm can't tell a missing machine from one it can't see: it
+	// would forget an environment whose machine and home still exist.
+	if !d.VM.Ready(ctx) {
+		return nil, &Error{Op: "rm", Env: name, Kind: BackendDown}
+	}
+	info, exists, err := d.VM.Inspect(ctx, e.ContainerName())
+	if err != nil {
+		return nil, &Error{Op: "rm", Env: name, Err: err}
+	}
 	if e.Tailscale && d.Devices != nil {
 		st := rep.Step("Delete tailnet device")
 		st.Start()

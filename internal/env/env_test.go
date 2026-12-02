@@ -41,6 +41,7 @@ func newRig(t *testing.T) *rig {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
 	r := &rig{vm: fake.New(), rex: &fakeRex{}, ssh: &fakeSSH{}, enrolled: map[string]bool{}}
 	r.vm.ExecFunc = r.exec
+	r.vm.VolumeDir = filepath.Join(dir, "volumes")
 	r.deps = Deps{
 		VM: r.vm, Hosts: []Integration{r.rex}, SSH: r.ssh, CacheDir: filepath.Join(dir, "cache"),
 		FindKey: func(context.Context) (KeySource, bool) { return r.key, r.key != nil },
@@ -873,4 +874,74 @@ func TestResetDeletesOldImage(t *testing.T) {
 			t.Errorf("shared=%v: old image kept = %v", shared, got)
 		}
 	}
+}
+
+// With the backend down, rm, start and reset stop before changing anything.
+func TestBackendDownKeepsEnvironment(t *testing.T) {
+	r := newRig(t)
+	if _, err := Create(context.Background(), r.deps, opts("dev"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	r.vm.NotReady = true
+	if _, err := Remove(context.Background(), r.deps, "dev", false, progress.Nop{}); !isKind(err, BackendDown) {
+		t.Errorf("rm: %v, want BackendDown", err)
+	}
+	if _, err := Start(context.Background(), r.deps, "dev", false, progress.Nop{}); !isKind(err, BackendDown) {
+		t.Errorf("start: %v, want BackendDown", err)
+	}
+	if _, err := Reset(context.Background(), r.deps, "dev", ResetOptions{}, progress.Nop{}); !isKind(err, BackendDown) {
+		t.Errorf("reset: %v, want BackendDown", err)
+	}
+	if _, err := store.Load("dev"); err != nil {
+		t.Errorf("record gone: %v", err)
+	}
+}
+
+// A fork to a taken or invalid name fails before a snapshot is taken; a fork that fails
+// later deletes the snapshot it took.
+func TestForkChecksFirst(t *testing.T) {
+	r := newRig(t)
+	for _, n := range []string{"dev", "web"} {
+		if _, err := Create(context.Background(), r.deps, opts(n), progress.Nop{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []string{"web", "Bad_Name"} {
+		if _, err := Fork(context.Background(), r.deps, "dev", "", bad, progress.Nop{}); err == nil {
+			t.Errorf("fork to %q succeeded", bad)
+		}
+	}
+	r.vm.Fail["run"] = errors.New("boom")
+	if _, err := Fork(context.Background(), r.deps, "dev", "", "api", progress.Nop{}); err == nil {
+		t.Fatal("fork succeeded with run failing")
+	}
+	if snaps, _ := Snapshots("dev"); len(snaps) != 0 {
+		t.Errorf("snapshots left: %v", snaps)
+	}
+}
+
+// Restoring a snapshot whose system is gone fails before the environment is touched.
+func TestRestoreChecksImage(t *testing.T) {
+	r := newRig(t)
+	if _, err := Create(context.Background(), r.deps, opts("dev"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := TakeSnapshot(context.Background(), r.deps, "dev", "one", progress.Nop{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(r.vm.Images, s.Image)
+	before, _ := store.Load("dev")
+	if _, err := RestoreSnapshot(context.Background(), r.deps, "dev", "one", progress.Nop{}); err == nil {
+		t.Fatal("restore succeeded without the snapshot's image")
+	}
+	after, _ := store.Load("dev")
+	if after.Image != before.Image || len(r.vm.Machines) != 1 {
+		t.Error("restore changed the environment before failing")
+	}
+}
+
+func isKind(err error, k Kind) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Kind == k
 }

@@ -120,9 +120,21 @@ func TakeSnapshot(ctx context.Context, d Deps, name, snap string, rep progress.R
 	if !ok {
 		return nil, &Error{Op: "snapshot", Env: name, Err: errors.New("this kind of environment can't be snapshotted")}
 	}
-	info, exists, _ := d.VM.Inspect(ctx, e.ContainerName())
+	if !d.VM.Ready(ctx) {
+		return nil, &Error{Op: "snapshot", Env: name, Kind: BackendDown}
+	}
+	info, exists, err := d.VM.Inspect(ctx, e.ContainerName())
+	if err != nil {
+		return nil, &Error{Op: "snapshot", Env: name, Err: err}
+	}
 	if !exists {
 		return nil, &Error{Op: "snapshot", Env: name, Err: errors.New("its machine is missing")}
+	}
+	image := snapshotImage(e, snap)
+	if d.VM.ImageExists(ctx, image) {
+		// A deleted snapshot of that name whose image a fork still runs from.
+		return nil, &Error{Op: "snapshot", Env: name, Kind: Invalid,
+			Err: fmt.Errorf("an earlier snapshot %q left its image, which a fork still uses; choose another name", snap)}
 	}
 	wasRunning := info.State == "running"
 	if wasRunning {
@@ -134,13 +146,17 @@ func TakeSnapshot(ctx context.Context, d Deps, name, snap string, rep progress.R
 		}
 		st.Done("for a consistent copy")
 	}
-	s := &Snapshot{Env: name, Name: snap, Created: time.Now().UTC(), Source: *e, Image: snapshotImage(e, snap)}
+	s := &Snapshot{Env: name, Name: snap, Created: time.Now().UTC(), Source: *e, Image: image}
 	dir := snapDir(name, snap)
+	committed := false
 	fail := func(err error) (*Snapshot, error) {
 		_ = os.RemoveAll(dir)
-		_ = sn.DeleteImage(context.Background(), s.Image)
+		if committed { // only the image this call made
+			_ = sn.DeleteImage(context.WithoutCancel(ctx), s.Image)
+		}
 		if wasRunning {
-			_, _ = Start(context.Background(), d, name, false, progress.Nop{})
+			// start, not Start: this call holds the lock.
+			_, _ = start(context.WithoutCancel(ctx), d, name, false, progress.Nop{})
 		}
 		return nil, &Error{Op: "snapshot", Env: name, Err: err}
 	}
@@ -153,6 +169,7 @@ func TakeSnapshot(ctx context.Context, d Deps, name, snap string, rep progress.R
 		st.Fail("")
 		return fail(err)
 	}
+	committed = true
 	st.Done(s.Image)
 	if e.HomeVolume != "" {
 		vf, ok := d.VM.(VolumeFiles)
@@ -218,20 +235,46 @@ func RestoreSnapshot(ctx context.Context, d Deps, name, snap string, rep progres
 	if err != nil {
 		return nil, &Error{Op: "restore", Env: name, Kind: Invalid, Err: err}
 	}
-	image := s.Image
-	if s.Source.Backend == "tart" {
-		// The snapshot is a VM; Reset clones the image it's given, so this restores it.
-		image = s.Image
+	e, err := load("restore", name)
+	if err != nil {
+		return nil, err
 	}
-	return Reset(ctx, d, name, ResetOptions{Image: image, HomeFrom: s.HomeFile}, rep)
+	// Checked before Reset deletes anything: the environment must still be the kind the
+	// snapshot was taken of, and the snapshot's system must still be there.
+	if s.Source.Backend != e.Backend {
+		return nil, &Error{Op: "restore", Env: name, Kind: Invalid,
+			Err: fmt.Errorf("snapshot %s was taken of a %s environment; %s is now a %s one", snap, backendNoun(s.Source.Backend), name, backendNoun(e.Backend))}
+	}
+	b := d.backend(e.Backend)
+	if !b.Ready(ctx) {
+		return nil, &Error{Op: "restore", Env: name, Kind: BackendDown}
+	}
+	if !b.ImageExists(ctx, s.Image) {
+		return nil, &Error{Op: "restore", Env: name, Kind: Invalid,
+			Err: fmt.Errorf("snapshot %s's system (%s) is gone; delete the snapshot with regent snapshot rm %s %s", snap, s.Image, name, snap)}
+	}
+	// The snapshot's system is a VM (tart) or an image; Reset runs a machine from it.
+	return Reset(ctx, d, name, ResetOptions{Image: s.Image, HomeFrom: s.HomeFile}, rep)
 }
 
 // Fork creates environment newName from snapshot snap of src (taken now when snap is "").
 func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.Reporter) (*Result, error) {
 	var s *Snapshot
 	var err error
-	if snap == "" {
+	// The new name is checked before a snapshot is taken for it.
+	if err := store.ValidName(newName); err != nil {
+		return nil, &Error{Op: "fork", Env: newName, Kind: Invalid, Err: err}
+	}
+	if _, err := store.Load(newName); err == nil {
+		return nil, &Error{Op: "fork", Env: newName, Kind: Exists}
+	}
+	auto := snap == ""
+	if auto {
+		// fork-NEW, when that's a valid snapshot name (NEW can be up to 32 characters).
 		snap = "fork-" + newName
+		if store.ValidName(snap) != nil {
+			snap = "fork-" + time.Now().UTC().Format("20060102-150405")
+		}
 		if s, err = TakeSnapshot(ctx, d, src, snap, rep); err != nil {
 			return nil, err
 		}
@@ -239,13 +282,25 @@ func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.R
 		return nil, &Error{Op: "fork", Env: src, Kind: Invalid, Err: err}
 	}
 	o := s.Source
-	return Create(ctx, d, CreateOptions{
+	res, err := Create(ctx, d, CreateOptions{
 		Name: newName, Profile: o.Profile, CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS,
 		Mounts: o.Mounts, Volumes: o.Volumes, Agents: o.Agents, Share: o.Share,
 		Tailscale: o.Tailscale, Desktop: o.Desktop,
 		Egress: o.Egress, Allow: o.Allow, Secrets: o.Secrets,
 		FromImage: s.Image, HomeFrom: s.HomeFile,
 	}, rep)
+	if err != nil && auto {
+		// The snapshot was only for this fork.
+		_ = DeleteSnapshot(context.WithoutCancel(ctx), d, src, snap)
+	}
+	return res, err
+}
+
+func backendNoun(b string) string {
+	if b == "tart" {
+		return "macOS"
+	}
+	return "Linux"
 }
 
 // snapshotImage names a snapshot's image. Names can't contain "_", so ENV_SNAP is unique

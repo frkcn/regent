@@ -139,7 +139,12 @@ func ParseInspect(out string) (vm.Info, error) {
 func (b Backend) Inspect(ctx context.Context, name string) (vm.Info, bool, error) {
 	out, err := b.out(ctx, "inspect", name)
 	if err != nil {
-		return vm.Info{}, false, nil // the CLI fails for an unknown name
+		// The CLI fails for an unknown name, and when its services are down: only the
+		// first is "not found".
+		if !b.Ready(ctx) {
+			return vm.Info{}, false, fmt.Errorf("container services aren't running: %w", err)
+		}
+		return vm.Info{}, false, nil
 	}
 	info, err := ParseInspect(out)
 	return info, err == nil, err
