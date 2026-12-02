@@ -252,7 +252,7 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 	}
 
 	// Review, with the offer to remember the answers, when there are defaults to save.
-	remember := true
+	var remember bool
 	if q.defaults() || q.machine() {
 		review := []huh.Field{
 			huh.NewNote().Title(q.name+" will be created with").Height(reviewLines(q)+2).
@@ -261,10 +261,7 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 						&c.profile, &c.desktop, &c.cpus, &c.memory, &c.egress, &c.idle}),
 		}
 		if q.defaults() {
-			review = append(review, huh.NewConfirm().
-				Title("Remember these as your defaults?").
-				Description("regent create won't ask again (the kind, size and internet access are asked each time). Change them any time: regent config").
-				Affirmative("Yes").Negative("No, just this once").Value(&remember))
+			review = append(review, rememberField(&remember))
 		}
 		tabs = append(tabs, tab{"Review", review})
 	}
@@ -341,6 +338,16 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 		fmt.Fprintln(os.Stderr)
 	}
 	return nil
+}
+
+// rememberField offers to keep the answers as defaults. It starts on "No, just this once":
+// pressing Enter through the questions shouldn't change what every later create does.
+func rememberField(remember *bool) *huh.Confirm {
+	*remember = false
+	return huh.NewConfirm().
+		Title("Remember these as your defaults?").
+		Description("regent create won't ask again (the kind, size and internet access are asked each time). Change them any time: regent config").
+		Affirmative("Yes").Negative("No, just this once").Value(remember)
 }
 
 // tabHeader is the tab bar, with the design's spacing and rule when roomy.

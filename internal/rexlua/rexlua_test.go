@@ -6,6 +6,22 @@ import (
 	"testing"
 )
 
+// Rex's create asks whether to remember the answers; like the CLI, it starts on "No, just
+// this once", so confirming through the questions doesn't change every later create.
+func TestRememberPickStartsOnNo(t *testing.T) {
+	s := script
+	at := strings.Index(s, "Remember these as your defaults?")
+	if at < 0 {
+		t.Fatal("no remember question in regent.lua")
+	}
+	pick := s[at:]
+	pick = pick[:strings.Index(pick, "} })")]
+	no, yes := strings.Index(pick, `id = "no"`), strings.Index(pick, `id = "yes"`)
+	if no < 0 || yes < 0 || no > yes {
+		t.Errorf("the remember pick doesn't start on no:\n%s", pick)
+	}
+}
+
 func TestInstallAndRemoveKeepTheUsersConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if err := os.MkdirAll(Dir(), 0o755); err != nil {

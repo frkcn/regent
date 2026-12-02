@@ -232,8 +232,8 @@ rex.action{ name = "regent_new", title = "Regent: New Environment", run = functi
   -- Remember the answers, as create does.
   if asked then
     local keep = answer(rex.ui.pick{ title = "Remember these as your defaults?", confirm = "Create", items = {
-      { id = "yes", title = "Yes", subtitle = "regent create won't ask again; change them with regent config" },
       { id = "no", title = "No, just this once" },
+      { id = "yes", title = "Yes", subtitle = "regent create won't ask again; change them with regent config" },
     } })
     if not keep then return end
     if keep == "yes" then
