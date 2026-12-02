@@ -309,18 +309,26 @@ func (b Backend) Start(ctx context.Context, name string) error {
 	if err := b.waitAgent(ctx, name, 3*time.Minute); err != nil {
 		return err
 	}
-	args := []string{"/usr/bin/env"}
-	keys := make([]string, 0, len(spec.Env))
-	for k := range spec.Env {
+	stdin, argv := bootCommand(spec.Env, "/usr/local/libexec/regent-boot")
+	_, err := b.Exec(ctx, name, "", bytes.NewReader(stdin), argv...)
+	return err
+}
+
+// bootCommand runs script with env. The variables go on stdin (NAME=value, each ended by
+// a NUL byte), not in arguments, where ps on the Mac would show the desktop token.
+func bootCommand(env map[string]string, script string) (stdin []byte, argv []string) {
+	keys := make([]string, 0, len(env))
+	for k := range env {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	var b bytes.Buffer
 	for _, k := range keys {
-		args = append(args, k+"="+spec.Env[k])
+		b.WriteString(k + "=" + env[k])
+		b.WriteByte(0)
 	}
-	args = append(args, "/bin/bash", "/usr/local/libexec/regent-boot")
-	_, err := b.Exec(ctx, name, "", nil, args...)
-	return err
+	const read = `while IFS= read -r -d '' kv; do export "$kv"; done; exec /bin/bash "$1" </dev/null`
+	return b.Bytes(), []string{"/bin/bash", "-c", read, "regent-boot", script}
 }
 
 // launch starts tart run in its own session, so it outlives regent; its output goes to a
