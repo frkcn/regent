@@ -37,8 +37,14 @@ idle-stop  off
 | Path | What it holds |
 | --- | --- |
 | `~/.config/regent/config.toml` | Defaults and tailnet credentials (as references) |
+| `~/.config/regent/ssh/NAME.conf` | The `regent-NAME` ssh entry, one file per environment |
+| `~/.ssh/config` | One `Include ~/.config/regent/ssh/*.conf` line at the top, added once; the file before it is kept as `~/.ssh/config.before-regent` |
+| `~/.local/state/regent/NAME` | Each environment's metadata and ssh key |
+| `~/.local/state/regent` | Also snapshots, the egress proxy's lists and log, and the last trace |
 | `~/.local/share/regent/shared` | Shared logins |
-| `~/.ssh/config` | One `regent-NAME` entry per environment |
+
+Regent respects `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` in place of
+`~/.config`, `~/.local/state` and `~/.local/share`.
 
 ## Tailnet credentials
 
