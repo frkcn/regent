@@ -57,11 +57,11 @@ func TestDeletedEnvironmentLeavesAtOnce(t *testing.T) {
 func TestStopShowsAtOnce(t *testing.T) {
 	m := newDash(env.Row{Name: "a", State: "running"})
 	m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
-	if m.busy["a"] != "stopping" || !strings.Contains(m.View(), "⠋ stopping…") {
+	if m.busy["a"] != "stopping" || !strings.Contains(m.View(), "◴ stopping…") {
 		t.Fatalf("busy = %q:\n%s", m.busy["a"], m.View())
 	}
 	m = send(m, spinMsg{})
-	if !strings.Contains(m.View(), "⠙ stopping…") {
+	if !strings.Contains(m.View(), "◷ stopping…") {
 		t.Error("the spinner doesn't turn")
 	}
 	// Keys that act on it wait.
@@ -278,5 +278,22 @@ func TestDesktopOpenWhileItsPortListens(t *testing.T) {
 	m = send(m, m.checkDesktops()())
 	if m.desktopURL("b") != "" {
 		t.Error("closed desktop still open")
+	}
+}
+
+func TestColumnsDontMoveWhenBusy(t *testing.T) {
+	m := newDash(env.Row{Name: "a", State: "running", Agents: []string{"claude-code"}}, env.Row{Name: "b", State: "stopped", Agents: []string{"codex"}})
+	col := func(m dashModel) int {
+		for _, l := range strings.Split(m.View(), "\n") {
+			if i := strings.Index(l, "AGENTS"); i >= 0 {
+				return i
+			}
+		}
+		return -1
+	}
+	before := col(m)
+	m.busy["a"] = "deleting"
+	if after := col(m); after != before {
+		t.Errorf("AGENTS moved from %d to %d when a row got busy", before, after)
 	}
 }

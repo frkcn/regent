@@ -136,7 +136,7 @@ func (m dashModel) load() tea.Cmd {
 type spinMsg struct{}
 
 func spinTick() tea.Cmd {
-	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
+	return tea.Tick(150*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
 }
 
 // spin starts the spinner's tick if something is busy and it isn't running yet.
@@ -148,9 +148,18 @@ func (m *dashModel) spin() tea.Cmd {
 	return spinTick()
 }
 
-// spinner is the current frame: dots turning in a circle, every frame the same size (as
-// regent's progress lines use).
-func (m dashModel) spinner() string { return m.t.Spinner(m.frame) }
+// spinFrames: a circle the size of ○ whose marked quarter turns clockwise, like a loading
+// circle. (Half-filled circles seem to grow and shrink as the filled half moves, and ◌ is
+// smaller and lower than ● in most fonts.)
+var spinFrames = []string{"◴", "◷", "◶", "◵"}
+
+// spinner is the current frame.
+func (m dashModel) spinner() string {
+	if m.t.ASCII {
+		return m.t.Spinner(m.frame)
+	}
+	return spinFrames[m.frame%len(spinFrames)]
+}
 
 // busyColor: deleting is red, starting and stopping yellow.
 func busyColor(what string) ui.Role {
@@ -937,6 +946,9 @@ func (m dashModel) table(w int) []string {
 	tailC, cpuC, memC := col{"TAILNET", tailnets, false}, col{"CPU", cpus, false}, col{"MEM", mems, false}
 	widthOf := func(c col) int {
 		x := ui.Width(c.name)
+		if c.name == "STATE" {
+			x = stateWidth // room for a busy state, so the columns after it never move
+		}
 		for _, s := range c.cells {
 			if ui.Width(s) > x {
 				x = ui.Width(s)
@@ -1015,6 +1027,9 @@ func (m dashModel) table(w int) []string {
 	}
 	return out
 }
+
+// stateWidth fits every state, busy ones included ("◴ stopping…").
+const stateWidth = 11
 
 // cutANSI cuts a line with colors to w columns.
 func cutANSI(s string, w int) string {
