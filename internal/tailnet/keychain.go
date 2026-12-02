@@ -38,6 +38,8 @@ func SaveKeychain(ctx context.Context, service, account string, secret []byte) (
 	if err != nil {
 		return "", err
 	}
+	// Run directly, not through run.Runner: its script carries the secret, and -v and
+	// regent trace show what runners run.
 	cmd := exec.CommandContext(ctx, "security", "-i")
 	cmd.Stdin = strings.NewReader(line)
 	var out bytes.Buffer

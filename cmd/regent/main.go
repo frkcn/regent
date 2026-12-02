@@ -39,6 +39,10 @@ type app struct {
 	trace   *run.Trace
 }
 
+// sys runs the Mac commands that aren't a backend's (launchctl, container network), so
+// they show in -v and regent trace like the rest.
+var sys run.Runner = run.OS{}
+
 func (a *app) runner() run.Runner { return run.OS{Verbose: a.verbose, Trace: a.trace} }
 
 func (a *app) deps() env.Deps {
@@ -174,7 +178,10 @@ func main() {
 	root.PersistentFlags().BoolVarP(&a.verbose, "verbose", "v", false, "print every command regent runs")
 	root.PersistentFlags().BoolVarP(&a.quiet, "quiet", "q", false, "one live line instead of every step")
 	root.SetVersionTemplate(versionText() + "\n")
-	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error { return refuseSandbox(cmd) }
+	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		sys = a.runner() // after flags: -v and trace see launchctl and the rest
+		return refuseSandbox(cmd)
+	}
 	root.AddCommand(a.dashboardCmd(), a.versionCmd(), a.rexCmd(), a.skillCmd(), a.screenCmd(), a.idleCmd(), a.sshProxyCmd(), a.pruneCmd(), a.egressCmd(), a.secretCmd(), a.snapshotCmd(), a.forkCmd(), a.setupCmd(), a.desktopCmd(), a.createCmd(), a.startCmd(), a.stopCmd(), a.resetCmd(), a.rmCmd(), a.forwardCmd(), a.lsCmd(), a.sshCmd(),
 		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd(), a.tailnetCmd(), a.configCmd(), a.shareCmd())
 	root.InitDefaultCompletionCmd()

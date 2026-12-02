@@ -1,13 +1,15 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/frkcn/regent/internal/run"
 )
 
 // removeAgent stops and uninstalls a launchd agent ensureAgent installed, if it is.
@@ -17,13 +19,14 @@ func removeAgent(label string) error {
 	if _, err := os.Stat(path); err != nil {
 		return nil
 	}
-	_ = exec.Command("launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+label).Run()
+	_, _ = sys.Output(context.Background(), run.Command("launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+label))
 	return os.Remove(path)
 }
 
 // ensureAgent installs and starts a launchd agent that runs this regent with args, and
 // restarts it when the regent binary changed.
 func ensureAgent(label string, args []string, logPath string) error {
+	ctx := context.Background()
 	self, err := selfPath()
 	if err != nil {
 		return err
@@ -59,14 +62,14 @@ func ensureAgent(label string, args []string, logPath string) error {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		_ = exec.Command("launchctl", "bootout", domain+"/"+label).Run()
+		_, _ = sys.Output(ctx, run.Command("launchctl", "bootout", domain+"/"+label))
 		if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
 			return err
 		}
 	}
-	if exec.Command("launchctl", "print", domain+"/"+label).Run() != nil {
-		if out, err := exec.Command("launchctl", "bootstrap", domain, path).CombinedOutput(); err != nil {
-			return fmt.Errorf("launchctl bootstrap: %v: %s", err, out)
+	if _, err := sys.Output(ctx, run.Command("launchctl", "print", domain+"/"+label)); err != nil {
+		if _, err := sys.Output(ctx, run.Command("launchctl", "bootstrap", domain, path)); err != nil {
+			return err // run.Error carries launchctl's stderr
 		}
 	}
 	// A rebuilt or updated regent: restart the agent so it runs the new binary.
@@ -74,7 +77,7 @@ func ensureAgent(label string, args []string, logPath string) error {
 		stamp := filepath.Join(dir, "binary")
 		cur := strconv.FormatInt(fi.ModTime().UnixNano(), 10)
 		if old, _ := os.ReadFile(stamp); string(old) != cur {
-			_ = exec.Command("launchctl", "kickstart", "-k", domain+"/"+label).Run()
+			_, _ = sys.Output(ctx, run.Command("launchctl", "kickstart", "-k", domain+"/"+label))
 			_ = os.WriteFile(stamp, []byte(cur), 0o600)
 		}
 	}

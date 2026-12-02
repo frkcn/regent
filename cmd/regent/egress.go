@@ -19,6 +19,7 @@ import (
 
 	"github.com/frkcn/regent/internal/egress"
 	"github.com/frkcn/regent/internal/env"
+	"github.com/frkcn/regent/internal/run"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/ui"
@@ -36,7 +37,7 @@ func egressDir() string { return egress.Dir(store.StateRoot()) }
 // address on it).
 func egressGateway(ctx context.Context) (string, error) {
 	inspect := func() (string, error) {
-		out, err := exec.CommandContext(ctx, "container", "network", "inspect", egressNetwork).Output()
+		out, err := sys.Output(ctx, run.Command("container", "network", "inspect", egressNetwork))
 		if err != nil {
 			return "", err
 		}
@@ -45,7 +46,7 @@ func egressGateway(ctx context.Context) (string, error) {
 				Gateway string `json:"ipv4Gateway"`
 			} `json:"status"`
 		}
-		if err := json.Unmarshal(out, &n); err != nil || len(n) == 0 || n[0].Status.Gateway == "" {
+		if err := json.Unmarshal([]byte(out), &n); err != nil || len(n) == 0 || n[0].Status.Gateway == "" {
 			return "", fmt.Errorf("network %s has no gateway", egressNetwork)
 		}
 		return n[0].Status.Gateway, nil
@@ -53,8 +54,8 @@ func egressGateway(ctx context.Context) (string, error) {
 	if gw, err := inspect(); err == nil {
 		return gw, nil
 	}
-	if out, err := exec.CommandContext(ctx, "container", "network", "create", "--internal", "--label", egressLabel+"=1", egressNetwork).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("create network %s: %v: %s", egressNetwork, err, out)
+	if _, err := sys.Output(ctx, run.Command("container", "network", "create", "--internal", "--label", egressLabel+"=1", egressNetwork)); err != nil {
+		return "", fmt.Errorf("create network %s: %w", egressNetwork, err)
 	}
 	return inspect()
 }
@@ -487,7 +488,7 @@ func (a *app) secretCmd() *cobra.Command {
 			for _, s := range cfg.Secrets {
 				if s.Name == args[0] {
 					if s.Ref == "keychain:regent-secret/"+s.Name {
-						_ = exec.Command("security", "delete-generic-password", "-s", "regent-secret", "-a", s.Name).Run()
+						_, _ = sys.Output(cmd.Context(), run.Command("security", "delete-generic-password", "-s", "regent-secret", "-a", s.Name))
 					}
 					continue
 				}
