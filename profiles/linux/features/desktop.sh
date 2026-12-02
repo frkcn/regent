@@ -20,6 +20,13 @@ HOME=/opt/regent/screen-relay/build screen-relay install --backend x11 --desktop
 mkdir -p /opt/regent/screen-relay
 mv /opt/regent/screen-relay/build/.local/share/screen-relay/engine /opt/regent/screen-relay/engine
 rm -rf /opt/regent/screen-relay/build
+
+# Open the viewer at Actual size (1:1 pixels), not Screen Relay's default Fit; choosing
+# Fit in its Scaling menu is remembered (per address: regent desktop keeps one per
+# environment). A viewer that has changed keeps Fit, with a note in the build log.
+viewer_js="$(npm root -g)/screen-relay/dist/viewer/viewer.js"
+sed -i 's/stored("relay.scale") === "actual" ? "actual" : "fit"/stored("relay.scale") === "fit" ? "fit" : "actual"/' "$viewer_js"
+grep -q 'stored("relay.scale") === "fit" ? "fit" : "actual"' "$viewer_js" || echo "regent: Screen Relay's viewer has changed; it opens at Fit" >&2
 sudo rm -rf /var/lib/apt/lists/*
 
 cat > /opt/regent/bin/regent-desktop <<'EOF'

@@ -80,6 +80,13 @@ npm install -g screen-relay >/dev/null 2>&1
 HOME=/opt/regent/screen-relay/build screen-relay install --backend macos --yes >/dev/null
 mv /opt/regent/screen-relay/build/.local/share/screen-relay/engine /opt/regent/screen-relay/engine
 rm -rf /opt/regent/screen-relay/build
+
+# Open the viewer at Actual size (1:1 pixels), not Screen Relay's default Fit; choosing
+# Fit in its Scaling menu is remembered (per address: regent desktop keeps one per
+# environment). A viewer that has changed keeps Fit, with a note in the build log.
+viewer_js="$(npm root -g)/screen-relay/dist/viewer/viewer.js"
+sed -i '' 's/stored("relay.scale") === "actual" ? "actual" : "fit"/stored("relay.scale") === "fit" ? "fit" : "actual"/' "$viewer_js"
+grep -q 'stored("relay.scale") === "fit" ? "fit" : "actual"' "$viewer_js" || echo "regent: Screen Relay's viewer has changed; it opens at Fit" >&2
 engine=$(ls -d /opt/regent/screen-relay/engine/*/relay-engine | tail -1)
 viewer="$(npm root -g)/screen-relay/dist/viewer"
 req=$(codesign -d -r- "$engine" 2>&1 | sed -n 's/^# designated => //p')
