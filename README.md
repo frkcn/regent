@@ -28,7 +28,9 @@ no bill: nothing leaves your Mac.
 ## Get started
 
 ```sh
-brew install frkcn/tap/regent   # or from source: make build (bin/regent)
+brew tap frkcn/tap
+brew trust --formula frkcn/tap/regent   # Homebrew asks you to trust formulae outside its own
+brew install frkcn/tap/regent           # or from source: make build (bin/regent)
 regent create dev               # Debian with root, reachable over ssh
 regent ssh dev
 regent skill setup              # teach Claude Code, Codex, OpenCode and Pi to use regent

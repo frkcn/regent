@@ -10,8 +10,13 @@ You need an Apple silicon Mac and [Homebrew](https://brew.sh).
 ## 1. Install Regent
 
 ```sh
+brew tap frkcn/tap
+brew trust --formula frkcn/tap/regent
 brew install frkcn/tap/regent
 ```
+
+Homebrew loads formulae from taps other than its own only once you trust them; `brew trust`
+trusts this one formula, not the whole tap. `brew upgrade` updates Regent like anything else.
 
 Or build it from source with Go:
 

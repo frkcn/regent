@@ -68,7 +68,7 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
           <li>
             <h3><span class="step-no">01</span> Install</h3>
             <p>One binary from Homebrew. <code>regent setup</code> gets Apple's container ready.</p>
-            <Command command="brew install frkcn/tap/regent" />
+            <Command command="brew tap frkcn/tap && brew trust --formula frkcn/tap/regent && brew install frkcn/tap/regent" />
           </li>
           <li>
             <h3><span class="step-no">02</span> Make a machine</h3>
