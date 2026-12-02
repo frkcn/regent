@@ -1,18 +1,19 @@
 ---
-/* A one-line shell command with a copy button that shows on hover or focus.
-   The button copies the command without the "$" prompt. */
+/* Shell commands, one per line, with a copy button that shows on hover or focus.
+   The button copies them without the "$" prompts, one per line. */
 import Icon from "@cloudflare/nimbus-docs/components/Icon.astro";
 
 interface Props {
-  command: string;
+  command: string | string[];
 }
 
-const { command } = Astro.props;
+const lines = [Astro.props.command].flat();
+const command = lines.join("\n");
 ---
 
 <div class="cmd">
-  <pre class="install"><span class="p">$</span> {command}</pre>
-  <button type="button" class="copy" data-copy={command} aria-label={`Copy "${command}"`} title="Copy">
+  <pre class="install">{lines.map((line, i) => <>{i > 0 && "\n"}<span class="p">$</span> {line}</>)}</pre>
+  <button type="button" class="copy" data-copy={command} aria-label={lines.length > 1 ? "Copy the commands" : `Copy "${command}"`} title="Copy">
     <Icon name="ph:copy" class="icon-copy h-3.5 w-3.5" />
     <Icon name="ph:check" class="icon-done h-3.5 w-3.5" />
   </button>
