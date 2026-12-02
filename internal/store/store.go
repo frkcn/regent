@@ -14,33 +14,36 @@ import (
 
 // Env is one regent environment.
 type Env struct {
-	Name         string    `json:"name"`
-	Container    string    `json:"container,omitempty"` // backend machine name; default regent-<name>
-	Profile      string    `json:"profile"`
-	Backend      string    `json:"backend"`
-	Image        string    `json:"image"`
-	CPUs         int       `json:"cpus"`
-	Memory       string    `json:"memory"`
-	DNS          string    `json:"dns"`
-	Mounts       []string  `json:"mounts,omitempty"`
-	Volumes      []string  `json:"volumes,omitempty"`     // backend specs for Mounts
-	HomeVolume   string    `json:"home_volume,omitempty"` // persistent /home/regent; empty for environments made before it existed
-	Agents       []string  `json:"agents"`
-	Share        []string  `json:"share,omitempty"` // shared items (internal/share)
-	Tailscale    bool      `json:"tailscale"`
-	TailnetURL   string    `json:"tailnet_url,omitempty"`
-	TailnetName  string    `json:"tailnet_name,omitempty"`  // device FQDN, known once joined
-	Desktop      bool      `json:"desktop,omitempty"`       // the Linux desktop add-on (regent desktop NAME)
-	User         string    `json:"user,omitempty"`          // guest account; empty means regent
-	NodeID       string    `json:"node_id,omitempty"`       // tells a fork's copied home from its own (fresh tailnet identity)
-	Egress       bool      `json:"egress,omitempty"`        // guarded: outbound only through regent's proxy
-	Allow        []string  `json:"allow,omitempty"`         // hosts a guarded environment may reach
-	Secrets      []string  `json:"secrets,omitempty"`       // secrets the proxy injects for it
-	ProxyPort    int       `json:"proxy_port,omitempty"`    // the proxy's loopback port for it
-	IdleStop     string    `json:"idle_stop,omitempty"`     // stop after this long idle (Go duration); empty: never
-	VNCPassword  string    `json:"vnc_password,omitempty"`  // unused since Screen Relay (kept for old records)
-	DesktopToken string    `json:"desktop_token,omitempty"` // macOS: Screen Relay's access token
-	Created      time.Time `json:"created"`
+	Name         string   `json:"name"`
+	Container    string   `json:"container,omitempty"` // backend machine name; default regent-<name>
+	Profile      string   `json:"profile"`
+	Backend      string   `json:"backend"`
+	Image        string   `json:"image"`
+	CPUs         int      `json:"cpus"`
+	Memory       string   `json:"memory"`
+	DNS          string   `json:"dns"`
+	Mounts       []string `json:"mounts,omitempty"`
+	Volumes      []string `json:"volumes,omitempty"`     // backend specs for Mounts
+	HomeVolume   string   `json:"home_volume,omitempty"` // persistent /home/regent; empty for environments made before it existed
+	Agents       []string `json:"agents"`
+	Share        []string `json:"share,omitempty"` // shared items (internal/share)
+	Tailscale    bool     `json:"tailscale"`
+	TailnetURL   string   `json:"tailnet_url,omitempty"`
+	TailnetName  string   `json:"tailnet_name,omitempty"`  // device FQDN, known once joined
+	Desktop      bool     `json:"desktop,omitempty"`       // the Linux desktop add-on (regent desktop NAME)
+	User         string   `json:"user,omitempty"`          // guest account; empty means regent
+	NodeID       string   `json:"node_id,omitempty"`       // tells a fork's copied home from its own (fresh tailnet identity)
+	Egress       bool     `json:"egress,omitempty"`        // guarded: outbound only through regent's proxy
+	Allow        []string `json:"allow,omitempty"`         // hosts a guarded environment may reach
+	Secrets      []string `json:"secrets,omitempty"`       // secrets the proxy injects for it
+	ProxyPort    int      `json:"proxy_port,omitempty"`    // the proxy's loopback port for it
+	IdleStop     string   `json:"idle_stop,omitempty"`     // stop after this long idle (Go duration); empty: never
+	VNCPassword  string   `json:"vnc_password,omitempty"`  // unused since Screen Relay (kept for old records)
+	DesktopToken string   `json:"desktop_token,omitempty"` // macOS: Screen Relay's access token
+	// DesktopPort is the local port regent desktop forwards to: the same one every time, so
+	// the viewer's settings (kept per address, like Fit or Actual size) are remembered.
+	DesktopPort int       `json:"desktop_port,omitempty"`
+	Created     time.Time `json:"created"`
 }
 
 var nameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$`)

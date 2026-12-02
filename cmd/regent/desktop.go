@@ -55,7 +55,11 @@ func (a *app) desktopCmd() *cobra.Command {
 			target := fmt.Sprintf("http://localhost:%d/", desktopPort) + desktopFragment(e) // Screen Relay's viewer
 			viewer := "your browser"
 			fmt.Fprintf(os.Stderr, "%s %s's desktop → %s %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, viewer, t.Dim("(Ctrl-C to stop)"))
-			argv := []string{"rex", "-S", name, "forward", "open", "-s", name}
+			port, err := desktopLocalPort(e)
+			if err != nil {
+				return err
+			}
+			argv := []string{"rex", "-S", name, "forward", "open", "-s", name, "--port", fmt.Sprint(port)}
 			if urlOnly {
 				argv = append(argv, "--url-only")
 			}
@@ -107,4 +111,24 @@ func desktopFromForwards(out []byte, e *store.Env) string {
 		}
 	}
 	return ""
+}
+
+// desktopLocalPort is the environment's own local port for its desktop: chosen once and
+// kept, so the viewer's address (and the settings it keeps for it) stays the same. If
+// something else has taken it, the environment gets a new one.
+func desktopLocalPort(e *store.Env) (int, error) {
+	if e.DesktopPort != 0 {
+		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", e.DesktopPort)); err == nil {
+			l.Close()
+			return e.DesktopPort, nil
+		}
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	e.DesktopPort = port
+	return port, e.Save()
 }

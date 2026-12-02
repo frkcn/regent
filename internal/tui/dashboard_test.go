@@ -99,8 +99,17 @@ func TestDesktopKeyOnlyForDesktops(t *testing.T) {
 		t.Errorf("status = %q", m.status)
 	}
 	m = send(m, tea.KeyMsg{Type: tea.KeyDown})
-	if v := m.View(); !strings.Contains(v, "o desktop") || !strings.Contains(v, "press o to open it") {
+	if v := m.View(); !strings.Contains(v, "o desktop") || !strings.Contains(v, "closed · press o to open it") {
 		t.Errorf("desktop key missing:\n%s", v)
+	}
+	// Open elsewhere (a Rex tab): the next list says so, without the token; closed again: back.
+	m = send(m, desktopsMsg{map[string]string{"b": "http://localhost:4100/#token=secret"}})
+	if v := m.View(); !strings.Contains(v, "● open  http://localhost:4100/") || strings.Contains(v, "secret") || !strings.Contains(v, "o show desktop") {
+		t.Errorf("open desktop not shown (or token shown):\n%s", v)
+	}
+	m = send(m, desktopsMsg{map[string]string{}})
+	if v := m.View(); !strings.Contains(v, "closed · press o to open it") {
+		t.Errorf("closed desktop still shown open:\n%s", v)
 	}
 }
 

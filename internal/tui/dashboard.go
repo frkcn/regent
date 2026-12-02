@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -70,7 +71,10 @@ type dashModel struct {
 	// desktops are the desktop forwards the dashboard opened (outside Rex), by name.
 	desktops map[string]*desktop
 	// opening holds desktops being opened, so a second o doesn't open another.
-	opening     map[string]bool
+	opening map[string]bool
+	// open is the desktops open at the last list, by name (their addresses).
+	openNow     map[string]string
+	checking    bool // a desktop check is under way
 	findDesktop func(context.Context, string) string
 }
 
@@ -85,6 +89,9 @@ type rowsMsg struct {
 	err  error
 	gen  int
 }
+
+// desktopsMsg is which desktops are open (name → address), asked after a list.
+type desktopsMsg struct{ open map[string]string }
 
 // actionMsg reports a background action (rm, stop, start) that has finished.
 type actionMsg struct {
@@ -118,6 +125,40 @@ func (m dashModel) load() tea.Cmd {
 		rows, err := m.list(m.ctx)
 		return rowsMsg{rows, err, gen}
 	}
+}
+
+// checkDesktops asks which desktops are open, after the list is shown (some environments
+// take a moment to answer).
+func (m dashModel) checkDesktops() tea.Cmd {
+	ctx, rows, find := m.ctx, m.rows, m.findDesktop
+	return func() tea.Msg { return desktopsMsg{openDesktops(ctx, rows, find)} }
+}
+
+// openDesktops asks, for each running environment with a desktop, whether its desktop is
+// open (anywhere), all at once.
+func openDesktops(ctx context.Context, rows []env.Row, find func(context.Context, string) string) map[string]string {
+	open := map[string]string{}
+	if find == nil {
+		return open
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, r := range rows {
+		if !r.Desktop || r.State != "running" {
+			continue // a stopped one has none, and asking would wake it
+		}
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			if u := find(ctx, name); u != "" {
+				mu.Lock()
+				open[name] = u
+				mu.Unlock()
+			}
+		}(r.Name)
+	}
+	wg.Wait()
+	return open
 }
 
 func tick() tea.Cmd {
@@ -251,7 +292,13 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				delete(m.settled, name)
 			}
 			m.clampCursor()
+			if !m.checking {
+				m.checking = true
+				return m, m.checkDesktops()
+			}
 		}
+	case desktopsMsg:
+		m.openNow, m.checking = msg.open, false
 	case actionMsg:
 		m.gen++ // lists already under way predate this action
 		m.settled[msg.name] = true
@@ -433,6 +480,17 @@ func (m dashModel) launchDesktop(name string) (tea.Model, tea.Cmd) {
 	return m, startDesktop(name)
 }
 
+// desktopURL is the address of the environment's open desktop, without the macOS token,
+// or "" when it's closed.
+func (m dashModel) desktopURL(name string) string {
+	u := m.openNow[name]
+	if d := m.desktops[name]; d != nil {
+		u = d.url
+	}
+	u, _, _ = strings.Cut(u, "#")
+	return u
+}
+
 func (m *dashModel) clampCursor() {
 	if m.cursor >= len(m.rows) {
 		m.cursor = len(m.rows) - 1
@@ -595,10 +653,12 @@ func (m dashModel) View() string {
 			}
 			kv("Mounts", mounts)
 			if r.Desktop {
-				if d := m.desktops[r.Name]; d != nil {
-					kv("Desktop", d.url)
+				if u := m.desktopURL(r.Name); u != "" {
+					kv("Desktop", t.Paint(ui.Success, "● open")+"  "+t.Dim(u))
+				} else if m.opening[r.Name] {
+					kv("Desktop", t.Paint(ui.Warning, "◌ opening…"))
 				} else {
-					kv("Desktop", t.Dim("press o to open it"))
+					kv("Desktop", t.Dim("closed · press o to open it"))
 				}
 			}
 		}
@@ -640,7 +700,11 @@ func (m dashModel) View() string {
 		key := func(k, label string) string { return t.Paint(ui.Accent, k) + " " + t.Dim(label) }
 		keys := []string{key("enter", "shell"), key("s", "start/stop")}
 		if r := m.selected(); r != nil && r.Desktop {
-			keys = append(keys, key("o", "desktop"))
+			label := "desktop"
+			if m.desktopURL(r.Name) != "" {
+				label = "show desktop"
+			}
+			keys = append(keys, key("o", label))
 		}
 		keys = append(keys, key("r", "reset"), key("n", "new"), key("d", "delete"), key("↑↓", "move"), key("q", "quit"))
 		f.WriteString(strings.Join(keys, "   "))
