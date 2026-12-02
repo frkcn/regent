@@ -747,3 +747,65 @@ func TestSnapshotImagesDontCollide(t *testing.T) {
 		}
 	}
 }
+
+// A create that fails after saving leaves nothing that would make regent rm (and with it a
+// kept home) the only way out: what it made is undone, and a home kept from before stays.
+func TestCreateFailureRollsBack(t *testing.T) {
+	for _, kept := range []bool{false, true} {
+		r := newRig(t)
+		if kept {
+			r.vm.Volumes[HomeVolume("dev")] = true // regent rm dev --keep-home, earlier
+		}
+		r.vm.Fail["run"] = errors.New("boom")
+		if _, err := Create(context.Background(), r.deps, opts("dev"), progress.Nop{}); err == nil {
+			t.Fatal("create succeeded")
+		}
+		if _, err := store.Load("dev"); err == nil {
+			t.Errorf("kept=%v: env.json left behind", kept)
+		}
+		if got := r.vm.Volumes[HomeVolume("dev")]; got != kept {
+			t.Errorf("kept=%v: home volume exists = %v", kept, got)
+		}
+		// And the name can be created again.
+		delete(r.vm.Fail, "run")
+		if _, err := Create(context.Background(), r.deps, opts("dev"), progress.Nop{}); err != nil {
+			t.Errorf("kept=%v: create again: %v", kept, err)
+		}
+	}
+}
+
+// A fork onto a name whose home was kept would overwrite that home with the snapshot's.
+func TestCreateFromSnapshotRefusesKeptHome(t *testing.T) {
+	r := newRig(t)
+	r.vm.Volumes[HomeVolume("dev2")] = true
+	o := opts("dev2")
+	o.HomeFrom = filepath.Join(t.TempDir(), "home.img")
+	if _, err := Create(context.Background(), r.deps, o, progress.Nop{}); err == nil {
+		t.Fatal("fork over a kept home succeeded")
+	}
+	if !r.vm.Volumes[HomeVolume("dev2")] {
+		t.Error("kept home deleted")
+	}
+}
+
+// A macOS environment's Desktop means its own screen, not the Linux desktop add-on: a
+// reset mustn't build that into a macOS image.
+func TestResetMacKeepsLinuxDesktopOut(t *testing.T) {
+	r := newRig(t)
+	r.deps.Mac = r.vm
+	e := &store.Env{Name: "mac", Profile: "macos", Backend: "tart", Image: "regent-macos-000000000000",
+		Desktop: true, Agents: []string{}, User: "admin", CPUs: 4, Memory: "8G"}
+	if err := e.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Reset(context.Background(), r.deps, "mac", ResetOptions{Wipe: true}, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.vm.Builds) != 1 {
+		t.Fatalf("builds = %d, want 1", len(r.vm.Builds))
+	}
+	list, _ := os.ReadFile(filepath.Join(r.vm.Builds[0].Dir, "features.list"))
+	if strings.Contains(string(list), "desktop") {
+		t.Errorf("macOS image built with the Linux desktop: features.list = %q", list)
+	}
+}

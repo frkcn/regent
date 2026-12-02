@@ -44,11 +44,25 @@ func explain(err error) error {
 			Fix:  fmt.Sprintf("check the key is valid, reusable and tagged %s, then: regent start %s", strings.Join(env.Tags, ","), name),
 		}
 	case env.NoHome:
+		if s, err := store.Load(name); err == nil && s.Backend == "tart" {
+			return &ui.Problem{What: fmt.Sprintf("Resetting %s would delete its home", name),
+				Why: "A macOS environment keeps its home inside the machine, so a reset starts over. Copy out what you need first.",
+				Fix: fmt.Sprintf("regent reset %s --wipe", name)}
+		}
 		return &ui.Problem{What: fmt.Sprintf("%s was made before persistent homes", name),
 			Why: "Its home lives inside the machine, so a reset would delete it. Copy out what you need first.",
 			Fix: fmt.Sprintf("regent reset %s --wipe   (it gets a persistent home from then on)", name)}
 	case env.Gone:
-		return &ui.Problem{What: fmt.Sprintf("The machine for %s is gone", name), Fix: fmt.Sprintf("regent rm %s --yes && regent create %s", name, name)}
+		// Not rm: that would delete the home a reset keeps (after a reset that failed half
+		// way, the home is all there is).
+		if s, err := store.Load(name); err == nil && s.HomeVolume != "" {
+			return &ui.Problem{What: fmt.Sprintf("The machine for %s is gone", name),
+				Why: "Its home is kept separately; a reset makes a new machine around it.",
+				Fix: fmt.Sprintf("regent reset %s", name)}
+		}
+		return &ui.Problem{What: fmt.Sprintf("The machine for %s is gone", name),
+			Why: "Its home lived inside the machine.",
+			Fix: fmt.Sprintf("regent reset %s --wipe   (starts it again), or regent rm %s --yes", name, name)}
 	}
 	return &ui.Problem{What: capitalize(e.Op) + " " + name + " failed", Why: errText(e.Err)}
 }

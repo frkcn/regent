@@ -180,9 +180,6 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	if _, err := store.Load(o.Name); err == nil {
 		return fail(Exists, nil)
 	}
-	if _, ok, _ := d.VM.Inspect(ctx, store.ContainerName(o.Name)); ok {
-		return fail(Unmanaged, nil)
-	}
 	prof, err := profiles.Get(o.Profile)
 	if err != nil {
 		return fail(Invalid, err)
@@ -190,6 +187,9 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	d.VM = d.backend(prof.Backend)
 	if d.VM == nil || !d.VM.Ready(ctx) {
 		return fail(BackendDown, nil)
+	}
+	if _, ok, _ := d.VM.Inspect(ctx, store.ContainerName(o.Name)); ok {
+		return fail(Unmanaged, nil)
 	}
 	if prof.Backend == "tart" {
 		o.Desktop = false // macOS has its own screen (set below), not the Linux add-on
@@ -240,26 +240,37 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	if e.Agents == nil {
 		e.Agents = []string{}
 	}
+	if o.HomeFrom != "" && e.HomeVolume != "" && d.VM.VolumeExists(ctx, e.HomeVolume) {
+		return fail(Invalid, fmt.Errorf("a home kept from an earlier %s (%s) exists, and the snapshot's home would replace it: "+
+			"choose another name, or delete that home first (container volume rm %s)", o.Name, e.HomeVolume, e.HomeVolume))
+	}
 	if err := e.Save(); err != nil {
+		return fail(Other, err)
+	}
+	// From here a failure undoes what this create made, so the name is free again and
+	// nothing points people at regent rm, which would also delete a home kept from before.
+	madeHome := false
+	undo := func(err error) (*Result, error) {
+		rollback(ctx, d, e, madeHome)
 		return fail(Other, err)
 	}
 	ph := rep.Phase("Environment", "Environment ready", false)
 	if e.HomeVolume != "" {
-		if err := ensureHome(ctx, d, e, ph); err != nil {
-			return fail(Other, err)
+		if madeHome, err = ensureHome(ctx, d, e, ph); err != nil {
+			return undo(err)
 		}
 		if o.HomeFrom != "" {
 			hs := ph.Step("Home from the snapshot")
 			hs.Start()
 			if err := cloneHomeFrom(ctx, d, e.HomeVolume, o.HomeFrom); err != nil {
 				hs.Fail("")
-				return fail(Other, err)
+				return undo(err)
 			}
 			hs.Done("")
 		}
 	}
 	if err := runMachine(ctx, d, e, ph); err != nil {
-		return fail(Other, err)
+		return undo(err)
 	}
 	if o.FromImage != "" {
 		// A fork: forget the source's tailnet identity, even where the snapshot's system
@@ -271,28 +282,53 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	}
 	res, err := connect(ctx, d, e, keyBytes, key, httpsWait(o.WaitHTTPS), ph, rep, true)
 	if err != nil {
+		if KindOf(err) != Enroll { // only the tailnet failed: the environment works over ssh
+			rollback(ctx, d, e, madeHome)
+		}
 		return res, wrap("create", o.Name, err)
 	}
 	return res, nil
 }
 
+// rollback undoes a failed create: the machine, its registrations and metadata, and the
+// home volume if the create made it (never one kept from before). It runs even after
+// Ctrl-C, with its own time limit.
+func rollback(ctx context.Context, d Deps, e *store.Env, madeHome bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	if _, ok, _ := d.VM.Inspect(ctx, e.ContainerName()); ok {
+		_ = d.VM.Delete(ctx, e.ContainerName())
+	}
+	if madeHome {
+		_ = d.VM.DeleteVolume(ctx, e.HomeVolume)
+	}
+	for _, h := range d.Hosts {
+		_ = h.Remove(ctx, e.Name)
+	}
+	if d.SSH != nil {
+		_ = d.SSH.Remove(e.Name)
+	}
+	_ = store.Remove(e.Name)
+}
+
 // HomeVolume names an environment's persistent home volume.
 func HomeVolume(name string) string { return store.ContainerName(name) + "-home" }
 
-// ensureHome creates the home volume, or reuses one kept by rm --keep-home.
-func ensureHome(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) error {
+// ensureHome creates the home volume, or reuses one kept by rm --keep-home; made says
+// which.
+func ensureHome(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) (made bool, err error) {
 	st := ph.Step("Home volume " + e.HomeVolume)
 	st.Start()
 	if d.VM.VolumeExists(ctx, e.HomeVolume) {
 		st.Done("kept from before")
-		return nil
+		return false, nil
 	}
 	if err := d.VM.CreateVolume(ctx, e.HomeVolume); err != nil {
 		st.Fail("")
-		return err
+		return false, err
 	}
 	st.Done("new")
-	return nil
+	return true, nil
 }
 
 // runMachine creates and starts the environment's machine from e (image, resources,
@@ -431,7 +467,8 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	if err != nil {
 		return fail(Invalid, err)
 	}
-	features, err := profiles.Resolve(addOns(e.Agents, e.Desktop))
+	// A macOS environment's Desktop is its own screen, not the Linux add-on (as in Create).
+	features, err := profiles.Resolve(addOns(e.Agents, e.Desktop && e.Backend != "tart"))
 	if err != nil {
 		return fail(Invalid, err)
 	}
@@ -504,7 +541,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 		return fail(Other, err)
 	}
 	if e.HomeVolume != "" {
-		if err := ensureHome(ctx, d, e, ph); err != nil {
+		if _, err := ensureHome(ctx, d, e, ph); err != nil {
 			return fail(Other, err)
 		}
 		if o.HomeFrom != "" {
