@@ -133,14 +133,10 @@ func (m dashModel) load() tea.Cmd {
 	}
 }
 
-// spinFrames turn a half-filled circle: the same size as ● and ○, so a busy row's
-// state lines up with the others.
-var spinFrames = []string{"◐", "◓", "◑", "◒"}
-
 type spinMsg struct{}
 
 func spinTick() tea.Cmd {
-	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
+	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg { return spinMsg{} })
 }
 
 // spin starts the spinner's tick if something is busy and it isn't running yet.
@@ -152,13 +148,9 @@ func (m *dashModel) spin() tea.Cmd {
 	return spinTick()
 }
 
-// spinner is the current frame.
-func (m dashModel) spinner() string {
-	if m.t.ASCII {
-		return m.t.Spinner(m.frame)
-	}
-	return spinFrames[m.frame%len(spinFrames)]
-}
+// spinner is the current frame: dots turning in a circle, every frame the same size (as
+// regent's progress lines use).
+func (m dashModel) spinner() string { return m.t.Spinner(m.frame) }
 
 // busyColor: deleting is red, starting and stopping yellow.
 func busyColor(what string) ui.Role {

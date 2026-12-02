@@ -154,7 +154,44 @@ rex.action{ name = "regent_new", title = "Regent: New Environment", run = functi
     { id = "yes", title = "Yes", subtitle = "Xfce and Chromium, opened in your browser", icon = "globe" },
   } })
   if not desktop then return end
-  if desktop == "yes" then args[#args + 1] = "--desktop" end
+  args[#args + 1] = desktop == "yes" and "--desktop" or "--desktop=false"
+
+  -- Its size.
+  local cpuItems = {}
+  for _, n in ipairs(c.cpus.options) do
+    cpuItems[#cpuItems + 1] = { id = tostring(n), title = n .. " CPUs", selected = n == c.cpus.default }
+  end
+  local cpus = answer(rex.ui.pick{ title = "CPUs for " .. name, confirm = "Next", items = cpuItems })
+  if not cpus then return end
+  args[#args + 1] = "--cpus=" .. cpus
+  local memItems = {}
+  for _, m in ipairs(c.memory.options) do
+    memItems[#memItems + 1] = { id = m, title = m:gsub("G$", " GB"), selected = m == c.memory.default }
+  end
+  local memory = answer(rex.ui.pick{ title = "Memory for " .. name .. " (this Mac has " .. c.memory.host_gb .. " GB)", confirm = "Next", items = memItems })
+  if not memory then return end
+  args[#args + 1] = "--memory=" .. memory
+
+  -- Internet access (Linux): open, or guarded by regent's proxy.
+  if profile == "linux" then
+    local egress = answer(rex.ui.pick{ title = "Internet access for " .. name, confirm = "Next", items = {
+      { id = "open", title = "Open", subtitle = "Direct" },
+      { id = "guarded", title = "Guarded", subtitle = "Only allowed hosts, through regent's proxy (regent egress)", icon = "lock" },
+    } })
+    if not egress then return end
+    args[#args + 1] = "--egress=" .. egress
+  end
+
+  -- The idle stop, when there's no default.
+  local idle = nil
+  if c.idle.ask then
+    local items = {}
+    for _, o in ipairs(c.idle.options) do items[#items + 1] = { id = o.id, title = o.name } end
+    idle = answer(rex.ui.pick{ title = "Stop " .. name .. " when idle? (connecting starts it again)", confirm = "Next", items = items })
+    if not idle then return end
+    args[#args + 1] = "--idle-stop=" .. idle
+    asked = true
+  end
 
   -- Sharing: the items for the chosen agents, plus the GitHub login.
   local shared = c.share.default
@@ -203,6 +240,7 @@ rex.action{ name = "regent_new", title = "Regent: New Environment", run = functi
       regent("config", "set", "network", network)
       regent("config", "set", "agents", join(agents))
       if askedShare then regent("config", "set", "share", join(shared)) end
+      if idle then regent("config", "set", "idle-stop", idle) end
     end
   elseif askedShare then
     regent("config", "set", "share", join(shared))

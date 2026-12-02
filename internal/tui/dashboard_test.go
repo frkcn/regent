@@ -57,11 +57,11 @@ func TestDeletedEnvironmentLeavesAtOnce(t *testing.T) {
 func TestStopShowsAtOnce(t *testing.T) {
 	m := newDash(env.Row{Name: "a", State: "running"})
 	m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
-	if m.busy["a"] != "stopping" || !strings.Contains(m.View(), "◐ stopping…") {
+	if m.busy["a"] != "stopping" || !strings.Contains(m.View(), "⠋ stopping…") {
 		t.Fatalf("busy = %q:\n%s", m.busy["a"], m.View())
 	}
 	m = send(m, spinMsg{})
-	if !strings.Contains(m.View(), "◓ stopping…") {
+	if !strings.Contains(m.View(), "⠙ stopping…") {
 		t.Error("the spinner doesn't turn")
 	}
 	// Keys that act on it wait.

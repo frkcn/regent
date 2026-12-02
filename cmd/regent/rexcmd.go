@@ -121,6 +121,21 @@ type rexChoices struct {
 		Name   string      `json:"name"`
 		Emails []rexOption `json:"emails"`
 	} `json:"git"`
+	// The machine: CPUs and memory to offer (and the defaults), and the idle stop, asked
+	// when there's no saved default.
+	CPUs struct {
+		Options []int `json:"options"`
+		Default int   `json:"default"`
+	} `json:"cpus"`
+	Memory struct {
+		Options []string `json:"options"`
+		Default string   `json:"default"`
+		Host    int      `json:"host_gb"`
+	} `json:"memory"`
+	Idle struct {
+		Ask     bool        `json:"ask"`
+		Options []rexOption `json:"options"`
+	} `json:"idle"`
 }
 
 type rexOption struct {
@@ -144,22 +159,10 @@ func (a *app) rexChoicesCmd() *cobra.Command {
 				return err
 			}
 			var c rexChoices
-			for _, n := range []string{"linux", "macos", "xcode"} {
-				p, err := profiles.Get(n)
-				if err != nil {
-					continue
-				}
-				o := rexOption{ID: n, Name: p.Summary}
-				if p.Backend == "tart" {
-					switch {
-					case !hasTart():
-						o.Note = "installs Tart first"
-					case !hasImage(ctx, p.Base):
-						o.Note = fmt.Sprintf("downloads about %d GB first", p.BaseGB)
-					}
-				}
-				c.Profiles = append(c.Profiles, o)
-			}
+			c.Profiles = profileOptions(ctx)
+			c.CPUs.Options, c.CPUs.Default = cpuChoices(), 4
+			c.Memory.Options, c.Memory.Default, c.Memory.Host = memoryChoices(), "8G", hostMemoryGB()
+			c.Idle.Ask, c.Idle.Options = cfg.Create.IdleStop == "", idleChoices
 			c.Network.Default = cfg.Create.Network
 			c.Network.Connected = a.tailnetConfigured(ctx)
 			c.Agents.Default = cfg.Create.Agents

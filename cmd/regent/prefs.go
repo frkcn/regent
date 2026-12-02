@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/frkcn/regent/internal/env"
 	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/ui"
@@ -33,14 +34,24 @@ type createChoices struct {
 	agents   []string
 	share    []string
 	remember bool // the user asked to keep the answers as defaults
+
+	// The machine.
+	profile   string
+	desktop   bool
+	cpus      int
+	memory    string
+	egress    string // open or guarded ("": as the flags say)
+	idle      string // off, 15m, ...
+	idleAsked bool
 }
 
 // chooseForCreate settles the network, agents and shared items for a new environment,
 // in order: flags, saved defaults, then one tabbed question screen in a terminal (which
 // can save the answers as defaults). It also asks, once, for what every environment
 // uses: the tailnet credentials when Tailscale is chosen, and the git identity.
-func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, networkFlag, agentsFlag, shareFlag string) (createChoices, error) {
-	var c createChoices
+func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, o *env.CreateOptions, networkFlag, agentsFlag, shareFlag, egressFlag string) (createChoices, error) {
+	name := o.Name
+	c := createChoices{profile: o.Profile, desktop: o.Desktop, cpus: o.CPUs, memory: o.Memory, egress: egressFlag, idle: "off"}
 	cfg, err := store.LoadConfig()
 	if err != nil {
 		return c, err
@@ -48,6 +59,24 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, net
 	connected := a.tailnetConfigured(ctx)
 	netNote, agentNote, shareNote := "", "", ""
 	q := createQuestions{name: name, connected: connected}
+
+	// The machine: what the flags don't say, asked in a terminal every time (it's about
+	// this environment, not a default).
+	if interactive() {
+		flags := cmd.Flags()
+		q.kind = !flags.Changed("profile")
+		q.desktop = !flags.Changed("desktop")
+		q.cpus = !flags.Changed("cpus")
+		q.memory = !flags.Changed("memory")
+		q.egress = egressFlag == ""
+		q.idle = !flags.Changed("idle-stop") && cfg.Create.IdleStop == ""
+		if q.egress {
+			c.egress = "open"
+		}
+		if !q.kind && o.Profile != "linux" { // a desktop and the internet question are Linux's
+			q.desktop, q.egress = false, false
+		}
+	}
 
 	// Network.
 	switch {
@@ -111,6 +140,12 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, net
 			return c, err
 		}
 	}
+	o.Profile, o.CPUs, o.Memory = c.profile, c.cpus, c.memory
+	o.Desktop = c.desktop && c.profile == "linux" // macOS has its own (Screen Relay)
+	c.idleAsked = q.idle
+	if !a.quiet {
+		ui.Header("create "+name, machineMeta(o))
+	}
 	if c.agents == nil {
 		c.agents = []string{}
 	}
@@ -125,6 +160,15 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, name, net
 		a.choiceLine("git", "yours to set in each environment", "")
 	}
 	return c, nil
+}
+
+// machineMeta sums up the machine for create's header.
+func machineMeta(o *env.CreateOptions) string {
+	s := fmt.Sprintf("%s · %d CPU · %s", o.Profile, o.CPUs, o.Memory)
+	if o.Desktop {
+		s += " · desktop"
+	}
+	return s
 }
 
 // relevant keeps the shared items that apply to these agents (plus gh and git).

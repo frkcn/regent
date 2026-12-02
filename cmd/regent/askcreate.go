@@ -26,9 +26,21 @@ type createQuestions struct {
 	agents    bool
 	git       bool // the git identity every environment uses
 	share     bool
+
+	// The machine (asked every time, unless flags say).
+	kind, desktop, cpus, memory, egress, idle bool
 }
 
-func (q *createQuestions) any() bool { return q.net || q.setup || q.agents || q.git || q.share }
+func (q *createQuestions) machine() bool {
+	return q.kind || q.desktop || q.cpus || q.memory || q.egress || q.idle
+}
+
+func (q *createQuestions) any() bool {
+	return q.net || q.setup || q.agents || q.git || q.share || q.machine()
+}
+
+// defaults reports whether some answers can be kept as defaults.
+func (q *createQuestions) defaults() bool { return q.net || q.agents || q.idle }
 
 // otherEmail is the email choice that asks for an address to type.
 const otherEmail = "\x00other"
@@ -48,6 +60,86 @@ type tab struct {
 func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestions, cfg *store.Config) error {
 	var tabs []tab
 	tailnetChosen := func() bool { return c.network == netTailnet }
+
+	// Machine: the kind of environment, a desktop for Linux, its size, and how it may use
+	// the internet and when it stops.
+	if q.machine() {
+		var fields []huh.Field
+		isLinux := func() bool { return c.profile == "linux" }
+		if q.kind {
+			var opts []huh.Option[string]
+			for _, p := range profileOptions(ctx) {
+				label := kindLabel(p.ID)
+				if p.Note != "" {
+					label += "  " + ui.Stderr.Dim("("+p.Note+")")
+				}
+				opts = append(opts, huh.NewOption(label, p.ID))
+			}
+			fields = append(fields, huh.NewSelect[string]().
+				Title("What kind of environment is "+q.name+"?").
+				Options(opts...).Value(&c.profile))
+		}
+		if q.desktop {
+			fields = append(fields, showWhen(huh.NewSelect[bool]().Inline(true).
+				Title("Desktop").
+				DescriptionFunc(func() string {
+					if c.desktop {
+						return "Xfce and Chromium in your browser (o in the dashboard); agents can drive it"
+					}
+					return "terminal only"
+				}, &c.desktop).
+				Options(huh.NewOption("No", false), huh.NewOption("Yes", true)).Value(&c.desktop), isLinux))
+		}
+		if len(fields) > 0 {
+			tabs = append(tabs, tab{"Kind", fields})
+			fields = nil
+		}
+		if q.cpus {
+			var opts []huh.Option[int]
+			for _, n := range cpuChoices() {
+				opts = append(opts, huh.NewOption(fmt.Sprintf("%d CPUs", n), n))
+			}
+			fields = append(fields, huh.NewSelect[int]().Inline(true).
+				Title("CPUs").
+				Description(fmt.Sprintf("this Mac has %d, shared by all environments", hostCPUs())).
+				Options(opts...).Value(&c.cpus))
+		}
+		if q.memory {
+			var opts []huh.Option[string]
+			for _, m := range memoryChoices() {
+				opts = append(opts, huh.NewOption(memLabel(m), m))
+			}
+			fields = append(fields, huh.NewSelect[string]().Inline(true).
+				Title("Memory").
+				Description(fmt.Sprintf("this Mac has %d GB", hostMemoryGB())).
+				Options(opts...).Value(&c.memory))
+		}
+		if q.egress {
+			fields = append(fields, showWhen(huh.NewSelect[string]().Inline(true).
+				Title("Internet").
+				DescriptionFunc(func() string {
+					if c.egress == "guarded" {
+						return "only allowed hosts, through regent's proxy (regent egress)"
+					}
+					return "direct"
+				}, &c.egress).
+				Options(huh.NewOption("Open", "open"), huh.NewOption("Guarded", "guarded")).
+				Value(&c.egress), isLinux))
+		}
+		if q.idle {
+			var opts []huh.Option[string]
+			for _, o := range idleChoices {
+				opts = append(opts, huh.NewOption(o.Name, o.ID))
+			}
+			fields = append(fields, huh.NewSelect[string]().Inline(true).
+				Title("Idle stop").
+				Description("when no agent or terminal is busy; connecting starts it again").
+				Options(opts...).Value(&c.idle))
+		}
+		if len(fields) > 0 {
+			tabs = append(tabs, tab{"Machine", fields})
+		}
+	}
 
 	// Connection, with the one-time tailnet setup under it.
 	var in setupInput
@@ -161,16 +253,20 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 
 	// Review, with the offer to remember the answers, when there are defaults to save.
 	remember := true
-	if q.net || q.agents {
-		tabs = append(tabs, tab{"Review", []huh.Field{
+	if q.defaults() || q.machine() {
+		review := []huh.Field{
 			huh.NewNote().Title(q.name+" will be created with").Height(reviewLines(q)+2).
 				DescriptionFunc(func() string { return reviewText(c, q, &in, gitName, email()) },
-					[]any{&c.network, &c.agents, &c.share, &in.method, &gitName, &gitEmail, &gitOther}),
-			huh.NewConfirm().
+					[]any{&c.network, &c.agents, &c.share, &in.method, &gitName, &gitEmail, &gitOther,
+						&c.profile, &c.desktop, &c.cpus, &c.memory, &c.egress, &c.idle}),
+		}
+		if q.defaults() {
+			review = append(review, huh.NewConfirm().
 				Title("Remember these as your defaults?").
-				Description("regent create won't ask again. Change them any time: regent config").
-				Affirmative("Yes").Negative("No, just this once").Value(&remember),
-		}})
+				Description("regent create won't ask again (the kind, size and internet access are asked each time). Change them any time: regent config").
+				Affirmative("Yes").Negative("No, just this once").Value(&remember))
+		}
+		tabs = append(tabs, tab{"Review", review})
 	}
 
 	// The design's spacing (a blank line, the tab bar, a rule, a blank line) unless the
@@ -192,7 +288,7 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 		return cancelled(err)
 	}
 
-	c.remember = remember && (q.net || q.agents)
+	c.remember = remember && q.defaults()
 	changed := false
 	if q.git {
 		if gitEmail == noGit {
@@ -213,9 +309,12 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 			ids := c.agents
 			cfg.Create.Agents = &ids
 		}
+		if q.idle {
+			cfg.Create.IdleStop = c.idle
+		}
 		changed = true
 	}
-	if q.share && (c.remember || !(q.net || q.agents)) {
+	if q.share && (c.remember || !q.defaults()) {
 		ids := relevant(c.share, c.agents)
 		cfg.Create.Share = &ids
 		changed = true
@@ -275,6 +374,9 @@ func tabBar(tabs []tab, active int) string {
 // them (its text is filled in after the form starts).
 func reviewLines(q *createQuestions) int {
 	n := 2 // network, agents
+	if q.machine() {
+		n += 3 // machine, internet, idle
+	}
 	if q.setup {
 		n++ // tailnet (when Tailscale is chosen)
 	}
@@ -291,6 +393,17 @@ func reviewLines(q *createQuestions) int {
 func reviewText(c *createChoices, q *createQuestions, in *setupInput, gitName, gitEmail string) string {
 	var b strings.Builder
 	line := func(label, value string) { fmt.Fprintf(&b, "%-8s %s\n", label, value) }
+	if q.machine() {
+		m := fmt.Sprintf("%s · %d CPUs · %s", kindLabel(c.profile), c.cpus, memLabel(c.memory))
+		if c.profile == "linux" && c.desktop {
+			m += " · desktop"
+		}
+		line("machine", m)
+		if c.profile == "linux" {
+			line("internet", accessLabel(c.egress))
+		}
+		line("idle", idleLabel(c.idle))
+	}
 	line("network", networkLabel(c.network))
 	if q.setup && c.network == netTailnet {
 		how := "OAuth client"

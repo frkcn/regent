@@ -40,14 +40,8 @@ func (a *app) createCmd() *cobra.Command {
 		Example: "  regent create dev\n  regent create api --agents claude,codex --mount ~/code/api:ro",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if prof, err := profiles.Get(o.Profile); err != nil {
+			if _, err := profiles.Get(o.Profile); err != nil {
 				return &ui.Problem{What: err.Error()}
-			} else if prof.Backend == "tart" {
-				if err := ensureMac(cmd.Context(), prof); err != nil {
-					return err
-				}
-			} else if err := ensureLinux(cmd.Context()); err != nil {
-				return err
 			}
 			o.Name = args[0]
 			if noTailscale {
@@ -57,11 +51,18 @@ func (a *app) createCmd() *cobra.Command {
 			if o.Volumes, err = parseMounts(o.Mounts); err != nil {
 				return err
 			}
-			if !a.quiet {
-				ui.Header("create "+o.Name, fmt.Sprintf("%s · %d CPU · %s", o.Profile, o.CPUs, o.Memory))
-			}
-			c, err := a.chooseForCreate(cmd.Context(), cmd, o.Name, network, agents, shareFlag)
+			c, err := a.chooseForCreate(cmd.Context(), cmd, &o, network, agents, shareFlag, guard.egress)
 			if err != nil {
+				return err
+			}
+			if guard.egress == "" && o.Profile == "linux" {
+				guard.egress = c.egress
+			}
+			if prof, _ := profiles.Get(o.Profile); prof.Backend == "tart" {
+				if err := ensureMac(cmd.Context(), prof); err != nil {
+					return err
+				}
+			} else if err := ensureLinux(cmd.Context()); err != nil {
 				return err
 			}
 			o.Tailscale, o.Agents, o.Share = c.network == netTailnet, c.agents, c.share
@@ -108,7 +109,11 @@ func (a *app) createCmd() *cobra.Command {
 				notice("Creating "+o.Name+" failed", failure(err), "")
 				return err
 			}
-			if err := setIdle(o.Name, idleStop, cmd.Flags().Changed("idle-stop")); err != nil {
+			idle, given := idleStop, cmd.Flags().Changed("idle-stop")
+			if c.idleAsked {
+				idle, given = c.idle, true
+			}
+			if err := setIdle(o.Name, idle, given); err != nil {
 				fmt.Fprintf(os.Stderr, "%s idle stop: %v\n", ui.Stderr.Paint(ui.Warning, ui.Stderr.G(ui.GWarning)), err)
 			}
 			a.finishInBackground(res)
