@@ -5,7 +5,8 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import Logo from "../components/Logo.astro";
 import Term from "../components/home/Term.astro";
 import Iso from "../components/home/Iso.astro";
-import { at, inset } from "../components/home/iso";
+import HeroArt from "../components/home/HeroArt.astro";
+import { inset } from "../components/home/iso";
 import { dashboard } from "../components/home/dashboard";
 import { ThemeToggle } from "../components/ui/theme-toggle";
 import { config } from "virtual:nimbus/config";
@@ -27,18 +28,6 @@ const agentSession = `<span class="p">$</span> regent skill setup
 <span class="ok">⏺</span> <span class="b">Bash</span>(regent screen shot screenshot shot.png)
 <span class="ok">⏺</span> <span class="b">Read</span>(shot.png)
 <span class="ok">⏺</span> Chromium shows example.com. Saved to shot.png.`;
-
-// Hero: this Mac as a slab, and three machines on it.
-const vms = [
-  { name: "dev", kind: "linux", x: 24, y: 34, w: 78, d: 78, h: 64, accent: false, delay: 0 },
-  { name: "api", kind: "linux", x: 138, y: 22, w: 78, d: 78, h: 50, accent: false, delay: 0.5 },
-  { name: "ios", kind: "xcode", x: 196, y: 140, w: 92, d: 82, h: 92, accent: true, delay: 1 },
-].map((v) => {
-  const [lx, ly] = at(v.x + v.w / 2, v.y + v.d / 2, 12 + v.h);
-  // Labels sit above the tallest box, so none hides behind another.
-  return { ...v, lx, ly, top: { dev: -118, ios: -92, api: -66 }[v.name] ?? -100 };
-});
-const [macX, macY] = at(320, 0, 0);
 
 // FIG 0.3: plates, each a little lower than the last.
 const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, i }));
@@ -69,38 +58,25 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
           <p class="links"><a href="#start">Get started</a> <a href={docs}>Read the docs</a></p>
         </div>
 
-        <figure class="hero-art" aria-label="Three machines running on a Mac">
-          <svg viewBox="-235 -150 540 450" role="img">
-            <Iso x={0} y={0} z={0} w={320} d={250} h={12} class="mac" />
-            {vms.map((v) => (
-              <g class="vm" style={`animation-delay:${v.delay}s`}>
-                <Iso x={v.x} y={v.y} z={12} w={v.w} d={v.d} h={v.h} accent={v.accent} />
-                <line x1={v.lx} y1={v.ly} x2={v.lx} y2={v.top} class="leader" />
-                <circle cx={v.lx} cy={v.top - 6} r="3.2" class={v.accent ? "dot dot-acc" : "dot"} />
-                <text x={v.lx + 9} y={v.top - 2} class="label">{v.name}<tspan class="label-dim"> · {v.kind}</tspan></text>
-              </g>
-            ))}
-            <text x={macX} y={macY + 40} text-anchor="end" class="label-dim">[ YOUR MAC ]</text>
-          </svg>
-        </figure>
+        <HeroArt />
       </section>
 
       <!-- Get started -->
       <section class="start" id="start">
         <ol class="steps">
           <li>
-            <span class="step-no">01</span>
-            <h3>Install</h3>
+            <h3><span class="step-no">01</span> Install</h3>
+            <p>One binary from Homebrew. <code>regent setup</code> gets Apple's container ready.</p>
             <pre class="install"><span class="p">$</span> brew install frkcn/tap/regent</pre>
           </li>
           <li>
-            <span class="step-no">02</span>
-            <h3>Make a machine</h3>
+            <h3><span class="step-no">02</span> Make a machine</h3>
+            <p>Debian with root, reachable over ssh. Add <code>--desktop</code> for a screen.</p>
             <pre class="install"><span class="p">$</span> regent create dev</pre>
           </li>
           <li>
-            <span class="step-no">03</span>
-            <h3>Hand it to your agents</h3>
+            <h3><span class="step-no">03</span> Hand it to your agents</h3>
+            <p>Claude Code, Codex, OpenCode and Pi learn to make and use machines.</p>
             <pre class="install"><span class="p">$</span> regent skill setup</pre>
           </li>
         </ol>
@@ -312,26 +288,15 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
   .start { padding: 0 0 4rem; }
   .steps { list-style: none; margin: 0 0 1.5rem; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
   .steps li { background: var(--nb-card); border: 1px solid var(--nb-border); padding: 1.1rem 1.25rem 1.25rem; min-width: 0; }
-  .step-no { display: block; color: var(--rg-accent); font-size: 0.7rem; letter-spacing: 0.08em; margin-bottom: 0.4rem; }
-  .steps h3 { margin-bottom: 0.75rem; }
+  .steps li { display: flex; flex-direction: column; }
+  .step-no { color: var(--rg-accent); font-weight: 500; margin-right: 0.4rem; }
+  .steps h3 { margin-bottom: 0.35rem; }
+  .steps p { font-size: 0.78rem; line-height: 1.4rem; margin: 0 0 1rem; flex: 1; }
+  .steps code { font-family: var(--nb-font-mono); color: var(--nb-foreground); font-size: 0.75rem; }
   .steps .install { margin: 0; background: var(--nb-background); }
 
   /* Hero */
   .hero { display: grid; grid-template-columns: minmax(0, 27rem) minmax(0, 1fr); gap: 3rem; align-items: center; padding: 3rem 0 2.5rem; }
-  .hero-art { margin: 0; }
-  .hero-art svg { width: 100%; height: auto; overflow: visible; }
-  .vm { animation: vm-cycle 12s ease-in-out infinite both; transform-box: view-box; }
-  @keyframes vm-cycle {
-    0% { opacity: 0; transform: translateY(-26px); }
-    6%, 84% { opacity: 1; transform: none; }
-    91%, 100% { opacity: 0; transform: translateY(-14px); }
-  }
-  .leader { stroke: var(--nb-border-strong); stroke-dasharray: 2 3; }
-  .dot { fill: var(--rg-success); animation: pulse 2.4s ease-in-out infinite; }
-  .dot-acc { fill: var(--rg-accent); }
-  @keyframes pulse { 50% { opacity: 0.35; } }
-  .label { font-family: var(--nb-font-mono); font-size: 11px; font-weight: 650; fill: var(--nb-foreground); }
-  .label-dim, .label :global(.label-dim) { font-family: var(--nb-font-mono); font-size: 10.5px; font-weight: 400; fill: var(--nb-muted-foreground); letter-spacing: 0.05em; }
 
   /* Statement */
   .statement { padding: 4rem 0 3rem; border-top: 1px solid var(--nb-border); }
@@ -355,7 +320,7 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
 
   /* Blocks */
   .block { padding: 0 0 5rem; }
-  .block-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3rem; align-items: end; margin-bottom: 2rem; }
+  .block-head { margin-bottom: 2rem; max-width: 40rem; }
   .block-head p { margin: 0; font-size: 0.875rem; line-height: 1.6rem; max-width: 30rem; }
 
   .bento { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
@@ -416,8 +381,10 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
 
   /* Works with */
   .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 2rem; align-items: start; }
-  .with { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--nb-border); }
+  .with { list-style: none; margin: 0; padding: 0; }
   .with li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.1rem; padding: 0.85rem 0; border-bottom: 1px solid var(--nb-border); }
+  .with li:first-child { padding-top: 0; }
+  .with li:last-child { border-bottom: 0; }
   .with b { font-weight: 650; }
   .with span { color: var(--nb-muted-foreground); font-size: 0.78rem; }
 
@@ -429,14 +396,14 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
 
   /* Reduced motion: everything shown, nothing moving. */
   @media (prefers-reduced-motion: reduce) {
-    .vm, .egress li, .hover, .bob, .cursor, .plate :global(polygon) { animation: none !important; opacity: 1; transform: none; }
+    .egress li, .hover, .bob, .cursor, .plate :global(polygon) { animation: none !important; opacity: 1; transform: none; }
     .ripple, .cycle span { animation: none !important; }
     .cycle span:first-child { opacity: 1; }
     .cursor { left: 26%; top: 62%; }
   }
 
   @media (max-width: 960px) {
-    .hero, .block-head, .split { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+    .hero, .split { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
     .figs, .bento, .steps { grid-template-columns: minmax(0, 1fr); }
     .card.wide { grid-column: auto; }
     .fig { border-left: 0; border-top: 1px solid var(--nb-border); padding-left: 0; }

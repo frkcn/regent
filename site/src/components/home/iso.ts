@@ -31,3 +31,14 @@ export function box(x: number, y: number, z: number, w: number, d: number, h: nu
 export function inset(x: number, y: number, z: number, w: number, d: number): string {
   return pts([[x, y, z], [x + w, y, z], [x + w, y + d, z], [x, y + d, z]]);
 }
+
+// Transforms for drawing flat things (text, screens, slots) on a face, with u
+// running to the right and v down as you look at that face.
+function m(a: number, b: number, c: number, d: number, x: number, y: number, z: number): string {
+  const [px, py] = at(x, y, z);
+  return `matrix(${a} ${b} ${c} ${d} ${px.toFixed(2)} ${py.toFixed(2)})`;
+}
+// onLeft: the face toward the bottom left (y fixed); origin at its top left corner.
+export const onLeft = (x: number, y: number, z: number) => m(C, S, 0, 1, x, y, z);
+// onFloor: a top face, text running down and to the right.
+export const onFloor = (x: number, y: number, z: number) => m(C, S, -C, S, x, y, z);
