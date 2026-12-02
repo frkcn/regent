@@ -317,10 +317,16 @@ func saveSetup(in setupInput, inline bool) error {
 }
 
 // runForm shows f on stderr in regent's theme until it's answered or ctx ends. ctx ends
-// when the terminal closes (SIGHUP, see main): without it the form waits for keys that
-// never come, and regent stays behind with no terminal.
+// when regent is stopped or its terminal closes (SIGTERM, SIGHUP; see main). Without it the
+// form waits for keys that never come and regent stays behind with no terminal; and a form
+// that ended for a signal must not count as answered, or create would save and act on
+// whatever was on screen.
 func runForm(ctx context.Context, f *huh.Form) error {
-	return f.WithOutput(os.Stderr).WithTheme(huhTheme()).RunWithContext(ctx)
+	err := f.WithOutput(os.Stderr).WithTheme(huhTheme()).RunWithContext(ctx)
+	if ctx.Err() != nil {
+		return &ui.Problem{What: "Cancelled"}
+	}
+	return err
 }
 
 func cancelled(err error) error {
