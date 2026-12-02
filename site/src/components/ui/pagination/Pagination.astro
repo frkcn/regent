@@ -1,7 +1,7 @@
 ---
 /**
- * Pagination — previous/next page links as one surface. A highlight slides to
- * whichever half you point at, and [ / ] move between pages from the keyboard.
+ * Pagination — previous/next page links, muted until pointed at; [ / ] move
+ * between pages from the keyboard.
  *
  * Pass `prevNext` for the docs default, or compose your own links:
  *
@@ -50,14 +50,8 @@ const next = composed ? undefined : prevNext?.next;
       data-slot="pagination-bar"
       data-keys={keys ? undefined : "false"}
       data-nb-page-nav={!composed && keys ? "" : undefined}
-      class="nb-pagination-bar group/pager relative flex min-h-14 items-stretch rounded-full border border-border p-1"
+      class="nb-pagination-bar group/pager relative flex min-h-14 items-stretch"
     >
-      <span
-        data-slot="pagination-highlight"
-        data-state="hidden"
-        aria-hidden="true"
-        class="nb-pagination-highlight pointer-events-none absolute top-1 bottom-1 rounded-full bg-accent"
-      ></span>
       {composed ? (
         <slot />
       ) : (
@@ -89,27 +83,11 @@ const next = composed ? undefined : prevNext?.next;
     }
   }
 
-  /* The highlight moves between halves; it never jumps or blinks. */
-  .nb-pagination-highlight {
-    opacity: 0;
-    transition:
-      left 280ms cubic-bezier(0.32, 0.72, 0, 1),
-      width 280ms cubic-bezier(0.32, 0.72, 0, 1),
-      opacity 180ms ease-out;
-  }
-  .nb-pagination-highlight[data-state="visible"] {
-    opacity: 1;
-  }
 
   .nb-pagination-bar[data-keys="false"] :global([data-slot="pagination-key"]) {
     display: none;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .nb-pagination-highlight {
-      transition: none;
-    }
-  }
 </style>
 
 <script>

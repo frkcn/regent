@@ -40,13 +40,13 @@ const key = isNext ? shortcuts.nextPage : shortcuts.previousPage;
   {!isNext && key && <PaginationKey data-nb-shortcut-hint={key}>{shortcutLabel(key)}</PaginationKey>}
   <span class="min-w-0">
     <span data-slot="pagination-label" class="block text-[0.6875rem] leading-4 text-muted-foreground">{caption}</span>
-    <span data-slot="pagination-title" class="nb-pagination-title block text-sm leading-5 font-medium text-foreground"><slot /></span>
+    <span data-slot="pagination-title" class="nb-pagination-title block text-sm leading-5 font-medium text-muted-foreground transition-colors"><slot /></span>
   </span>
   {isNext && key && <PaginationKey data-nb-shortcut-hint={key}>{shortcutLabel(key)}</PaginationKey>}
 </a>
 
 <style>
-  /* The rule between the halves; it fades while either half is highlighted. */
+  /* The rule between the halves. */
   .nb-pagination-link + .nb-pagination-link::before {
     content: "";
     position: absolute;
@@ -57,9 +57,10 @@ const key = isNext ? shortcuts.nextPage : shortcuts.previousPage;
     background: var(--nb-border);
     transition: opacity 200ms;
   }
-  :global([data-slot="pagination-bar"]:hover) .nb-pagination-link + .nb-pagination-link::before,
-  :global([data-slot="pagination-bar"]:focus-within) .nb-pagination-link + .nb-pagination-link::before {
-    opacity: 0;
+  /* Muted until pointed at or focused. */
+  .nb-pagination-link:hover .nb-pagination-title,
+  .nb-pagination-link:focus-visible .nb-pagination-title {
+    color: var(--nb-foreground);
   }
 
   /* Long titles get two lines on a phone and an ellipsis on wider screens. */
