@@ -1,7 +1,7 @@
 #!/bin/bash
 # regent's macOS profiles (macos, xcode): provisions the image once, at build, as the
 # image's auto-login user (admin) with passwordless sudo. The build context is in
-# /tmp/regent-build; the Rex app has been copied to /Applications.
+# /tmp/regent-build.
 set -euo pipefail
 B=/tmp/regent-build
 
@@ -9,9 +9,26 @@ B=/tmp/regent-build
 sudo mkdir -p /opt/regent/bin /opt/regent/agents /opt/regent/npm /usr/local/bin /usr/local/libexec /etc/regent
 sudo chown -R "$USER" /opt/regent
 
-# Rex, from the app bundle (a lone binary out of a bundle isn't guaranteed to run).
-sudo xattr -dr com.apple.quarantine "/Applications/Rex Server.app" 2>/dev/null || true
-sudo ln -sf "/Applications/Rex Server.app/Contents/MacOS/rex" /usr/local/bin/rex
+# Rex's server, which carries the built-in Tailscale, as on Linux: the macOS build from
+# Rex's release feed, checked against the feed's SHA-256. It doesn't need Rex on the Mac.
+# (no jq on a fresh macOS: plutil reads the feed's JSON)
+feed=/tmp/rex-release.json
+curl -fsSL "https://blob.superlogical.com/api/releases/rex/${REX_CHANNEL:-preview}" -o "$feed"
+i=0 url="" sum=""
+while name=$(plutil -extract "artifacts.$i.filename" raw -o - "$feed" 2>/dev/null); do
+  if [ "$name" = rex-darwin-arm64.zip ]; then
+    url=$(plutil -extract "artifacts.$i.downloadUrl" raw -o - "$feed")
+    sum=$(plutil -extract "artifacts.$i.sha256" raw -o - "$feed")
+    break
+  fi
+  i=$((i + 1))
+done
+[ -n "$url" ] || { echo "regent: Rex's release feed has no rex-darwin-arm64.zip" >&2; exit 1; }
+curl -fsSL "$url" -o /tmp/rex.zip
+echo "$sum  /tmp/rex.zip" | shasum -a 256 -c - >/dev/null
+sudo unzip -o -q /tmp/rex.zip rex -d /usr/local/bin
+sudo chmod 0755 /usr/local/bin/rex
+rm -f /tmp/rex.zip "$feed"
 /usr/local/bin/rex version | head -1
 
 # The boot script (every start) and the Rex server, kept running by a LaunchAgent in the

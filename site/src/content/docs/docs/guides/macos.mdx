@@ -17,8 +17,8 @@ regent create ios --profile xcode
 The first create downloads the image. Do it ahead of time with `regent setup macos` (or
 `--xcode`); Regent checks there's room on the disk first.
 
-macOS environments need the [Rex](https://www.superlogical.com/rex) app on this Mac: Regent
-copies its server into them.
+Rex on this Mac is optional, as for Linux: the image fetches what the environment needs
+for Tailscale itself. Reach it with ssh, `regent ssh`, herdr or Rex, whichever you use.
 
 ## Use it
 

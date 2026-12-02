@@ -67,7 +67,6 @@ type Deps struct {
 	Guard *Guard     // regent's egress proxy, for guarded environments; nil when not set up
 	// KeepImages stops rm from deleting the environment's image when nothing else uses it.
 	KeepImages bool
-	RexApp     string        // the Rex server app on this Mac, copied into macOS images
 	Hosts      []Integration // the apps on this Mac that list environments (Rex, herdr)
 	SSH        SSH
 	FindKey    func(ctx context.Context) (KeySource, bool)
@@ -219,7 +218,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	}
 	img := o.FromImage
 	if img == "" {
-		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, o.DNS, d.CacheDir, d.imageFiles(prof)); err != nil {
+		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, o.DNS, d.CacheDir); err != nil {
 			return fail(Other, err)
 		}
 	}
@@ -450,7 +449,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	}
 	var img string
 	if o.Image == "" {
-		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, e.DNS, d.CacheDir, d.imageFiles(prof)); err != nil {
+		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, e.DNS, d.CacheDir); err != nil {
 			return fail(Other, err)
 		}
 	}
@@ -1189,14 +1188,6 @@ func (d Deps) backend(name string) vm.Backend {
 func (d Deps) forEnv(e *store.Env) Deps {
 	d.VM = d.backend(e.Backend)
 	return d
-}
-
-// imageFiles are the host files a profile's image needs (macOS: the Rex app).
-func (d Deps) imageFiles(p profiles.Profile) map[string]string {
-	if p.Backend == "tart" && d.RexApp != "" {
-		return map[string]string{"/Applications": d.RexApp}
-	}
-	return nil
 }
 
 // shareRoot is where shared items are mounted in e's guest: tart mounts --dir shares in

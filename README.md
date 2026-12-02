@@ -35,7 +35,7 @@ regent skill setup              # teach Claude Code, Codex, OpenCode and Pi to u
 ```
 
 You need an Apple silicon Mac. `regent setup` installs Apple's `container`, and `regent setup macos`
-adds Tart for macOS machines (which also need the [Rex](https://www.superlogical.com/rex) app).
+adds Tart for macOS machines. [Rex](https://www.superlogical.com/rex) and herdr are optional.
 `regent create` offers to do this the first time.
 
 ## What you get

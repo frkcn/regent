@@ -49,7 +49,6 @@ func (a *app) deps() env.Deps {
 	d := env.Deps{
 		VM:       applecontainer.Backend{R: r},
 		Mac:      tart.Backend{StateDir: filepath.Join(store.StateRoot(), "tart")},
-		RexApp:   rexServerApp(),
 		SSH:      sshconf.Manager{R: r},
 		CacheDir: filepath.Join(cache, "regent", "build"),
 	}

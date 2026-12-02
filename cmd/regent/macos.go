@@ -168,41 +168,13 @@ func downloadTime(gb, mbit int) string {
 	return fmt.Sprintf("%.1f hours", float64(min)/60)
 }
 
-// ensureMac makes sure a macOS profile can run: Tart, its image, and the Rex app to copy
-// into the guest.
+// ensureMac makes sure a macOS profile can run: Tart and its image. Rex on this Mac is
+// optional: the image fetches Rex's server for the guest itself.
 func ensureMac(ctx context.Context, p profiles.Profile) error {
 	if err := ensureTart(ctx); err != nil {
 		return err
 	}
-	if rexServerApp() == "" {
-		return &ui.Problem{What: "macOS environments need the Rex app on this Mac (regent copies its server into them)",
-			Fix: "install Rex from https://www.superlogical.com/rex and open it once"}
-	}
 	return ensureMacImage(ctx, p)
-}
-
-// rexServerApp finds this Mac's "Rex Server.app" (where the rex CLI lives).
-func rexServerApp() string {
-	candidates := []string{}
-	if d := os.Getenv("REX_BIN_DIR"); d != "" {
-		candidates = append(candidates, filepath.Join(d, "rex"))
-	}
-	if p, err := exec.LookPath("rex"); err == nil {
-		candidates = append(candidates, p)
-	}
-	for _, c := range candidates {
-		if real, err := filepath.EvalSymlinks(c); err == nil {
-			c = real
-		}
-		// .../Rex Server.app/Contents/MacOS/rex
-		app := filepath.Dir(filepath.Dir(filepath.Dir(c)))
-		if strings.HasSuffix(app, ".app") {
-			if _, err := os.Stat(app); err == nil {
-				return app
-			}
-		}
-	}
-	return ""
 }
 
 // runShown runs argv with its output on the terminal, after printing it.
