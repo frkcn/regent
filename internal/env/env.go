@@ -177,6 +177,11 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	if err := store.ValidName(o.Name); err != nil {
 		return fail(Invalid, err)
 	}
+	release, err := store.Lock(ctx, o.Name)
+	if err != nil {
+		return fail(Other, err)
+	}
+	defer release()
 	if _, err := store.Load(o.Name); err == nil {
 		return fail(Exists, nil)
 	}
@@ -434,6 +439,11 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	fail := func(k Kind, err error) (*Result, error) {
 		return nil, &Error{Op: "reset", Env: name, Kind: k, Err: err}
 	}
+	release, err := lockExisting(ctx, name)
+	if err != nil {
+		return nil, &Error{Op: "reset", Env: name, Kind: Other, Err: err}
+	}
+	defer release()
 	e, err := load("reset", name)
 	if err != nil {
 		return nil, err
@@ -566,6 +576,16 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 
 // Start starts a stopped environment and makes it reachable again (its IP changes).
 func Start(ctx context.Context, d Deps, name string, waitHTTPS bool, rep progress.Reporter) (*Result, error) {
+	release, err := lockExisting(ctx, name)
+	if err != nil {
+		return nil, &Error{Op: "start", Env: name, Kind: Other, Err: err}
+	}
+	defer release()
+	return start(ctx, d, name, waitHTTPS, rep)
+}
+
+// start is Start for a caller that holds name's lock.
+func start(ctx context.Context, d Deps, name string, waitHTTPS bool, rep progress.Reporter) (*Result, error) {
 	e, err := load("start", name)
 	if err != nil {
 		return nil, err
@@ -925,6 +945,11 @@ func AwaitHTTPS(ctx context.Context, d Deps, name string, timeout time.Duration)
 
 // Stop stops an environment. Its disk, Rex sessions and tailnet node are kept.
 func Stop(ctx context.Context, d Deps, name string, rep progress.Reporter) error {
+	release, err := lockExisting(ctx, name)
+	if err != nil {
+		return &Error{Op: "stop", Env: name, Kind: Other, Err: err}
+	}
+	defer release()
 	e, err := load("stop", name)
 	if err != nil {
 		return err
@@ -1011,6 +1036,11 @@ func Orphans(ctx context.Context, d Deps) ([]tailnet.Device, error) {
 // Remove deletes an environment's machine, home volume (unless keepHome), Rex host, ssh
 // entry, keys and state. A kept home is reused by a later create with the same name.
 func Remove(ctx context.Context, d Deps, name string, keepHome bool, rep progress.Reporter) (*Removed, error) {
+	release, err := lockExisting(ctx, name)
+	if err != nil {
+		return nil, &Error{Op: "rm", Env: name, Kind: Other, Err: err}
+	}
+	defer release()
 	e, err := load("rm", name)
 	if err != nil {
 		return nil, err
@@ -1270,4 +1300,13 @@ type Guard struct {
 	// Sync updates the proxy's rules from regent's state; called before a guarded machine
 	// starts, so its tunnel is up in time (the proxy picks rules up within seconds).
 	Sync func() error
+}
+
+// lockExisting takes name's lock (store.Lock) when name is a valid environment name; an
+// invalid one has no lock and fails later as not found.
+func lockExisting(ctx context.Context, name string) (func(), error) {
+	if store.ValidName(name) != nil {
+		return func() {}, nil
+	}
+	return store.Lock(ctx, name)
 }

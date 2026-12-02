@@ -98,6 +98,13 @@ func LoadSnapshot(env, snap string) (*Snapshot, error) {
 // TakeSnapshot saves environment name as snapshot snap: it stops the environment for a
 // consistent copy (seconds) and starts it again if it was running.
 func TakeSnapshot(ctx context.Context, d Deps, name, snap string, rep progress.Reporter) (*Snapshot, error) {
+	// Held while the machine is stopped and its home copied: an ssh session reconnecting
+	// meanwhile (ssh-proxy starts the machine) waits instead of writing to the home.
+	release, err := lockExisting(ctx, name)
+	if err != nil {
+		return nil, &Error{Op: "snapshot", Env: name, Err: err}
+	}
+	defer release()
 	e, err := load("snapshot", name)
 	if err != nil {
 		return nil, err
@@ -171,7 +178,7 @@ func TakeSnapshot(ctx context.Context, d Deps, name, snap string, rep progress.R
 		return fail(err)
 	}
 	if wasRunning {
-		if _, err := Start(ctx, d, name, false, rep); err != nil {
+		if _, err := start(ctx, d, name, false, rep); err != nil {
 			return s, err
 		}
 	}
