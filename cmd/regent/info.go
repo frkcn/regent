@@ -76,6 +76,16 @@ func (a *app) lsCmd() *cobra.Command {
 				table = append(table, []string{t.Bold(r.Name), ui.StateText(t, r.State), ip, ag, ts, fmt.Sprint(r.CPUs), r.Memory})
 			}
 			ui.Table(os.Stdout, t, []string{"NAME", "STATE", "IP", "AGENTS", "TAILNET", "CPU", "MEM"}, table)
+			var old []string
+			for _, r := range rows {
+				if r.Outdated {
+					old = append(old, r.Name)
+				}
+			}
+			if len(old) > 0 {
+				ui.Callout(ui.Info, fmt.Sprintf("An older regent built the image of %s", strings.Join(old, ", ")),
+					"regent reset NAME moves one to the new image (Linux keeps the home; macOS needs --wipe)")
+			}
 			return nil
 		},
 	}
@@ -143,6 +153,7 @@ func (a *app) doctorCmd() *cobra.Command {
 				add("Integrations", false, false, "regent's skill is from another regent version", "regent skill setup")
 			}
 			add("macOS", false, hasTart(), "Tart installed (macOS environments)", "regent setup macos")
+			a.checkUpdates(ctx, add)
 			if hasTart() {
 				for _, n := range []string{"macos", "xcode"} {
 					if p, err := profiles.Get(n); err == nil && hasImage(ctx, p.Base) {
@@ -259,4 +270,32 @@ func execProcess(argv []string) error {
 		return err
 	}
 	return syscall.Exec(path, argv, os.Environ())
+}
+
+// checkUpdates adds doctor's Updates group: a newer release, and environments on an
+// image an older regent built.
+func (a *app) checkUpdates(ctx context.Context, add func(group string, required, ok bool, label, fix string)) {
+	switch latest, err := latestRelease(ctx); {
+	case version == "dev":
+		add("Updates", false, true, "regent built from source (dev)", "")
+	case os.Getenv("REGENT_NO_UPDATE_CHECK") != "":
+		add("Updates", false, true, "regent "+version+" (update check off: REGENT_NO_UPDATE_CHECK)", "")
+	case err != nil:
+		add("Updates", false, false, "couldn't check for a new regent: "+err.Error(), "try again later")
+	case newer(latest, version):
+		add("Updates", false, false, fmt.Sprintf("regent %s is out (you have %s)", latest, version), "regent update")
+	default:
+		add("Updates", false, true, "regent "+version+" is the newest release", "")
+	}
+	envs, _ := store.List()
+	var old []string
+	for _, e := range envs {
+		if env.ImageOutdated(e) {
+			old = append(old, e.Name)
+		}
+	}
+	if len(old) > 0 {
+		add("Updates", false, false, "an older regent built the image of "+strings.Join(old, ", "),
+			"regent reset NAME (Linux keeps the home; macOS needs --wipe)")
+	}
 }

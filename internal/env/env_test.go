@@ -990,3 +990,26 @@ func TestResetRefresh(t *testing.T) {
 		t.Error("cacheEntry doesn't parse build context names")
 	}
 }
+
+func TestImageOutdated(t *testing.T) {
+	r := newRig(t)
+	if _, err := Create(context.Background(), r.deps, opts("dev"), progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := store.Load("dev")
+	if ImageOutdated(e) {
+		t.Fatalf("a fresh environment (%s) counted outdated", e.Image)
+	}
+	for img, want := range map[string]bool{
+		e.Image + "-r202612021720":  false, // --refresh
+		"regent/linux:000000000000": true,  // an older regent's
+		"docker.io/" + e.Image:      false,
+		"regent/snapshot:web_one":   false, // restored from a snapshot
+		"regent-snap_web_one":       false,
+	} {
+		e.Image = img
+		if got := ImageOutdated(e); got != want {
+			t.Errorf("%s: outdated = %v, want %v", img, got, want)
+		}
+	}
+}

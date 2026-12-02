@@ -1224,6 +1224,9 @@ type Row struct {
 	Created    time.Time `json:"created"`
 	// DesktopPort is the local port its desktop is forwarded to (0: never opened).
 	DesktopPort int `json:"desktop_port,omitempty"`
+	// Outdated: its image isn't the one this regent builds for its setup (an older regent
+	// built it); regent reset moves it to the new one.
+	Outdated bool `json:"outdated"`
 }
 
 // List returns every environment regent knows, with live state.
@@ -1294,6 +1297,7 @@ func saved() ([]Row, []*store.Env, error) {
 		if r.Mounts == nil {
 			r.Mounts = []string{}
 		}
+		r.Outdated = ImageOutdated(e)
 		rows[i] = r
 	}
 	return rows, envs, nil
@@ -1406,4 +1410,27 @@ func refreshTime(refresh bool) time.Time {
 		return time.Now()
 	}
 	return time.Time{}
+}
+
+// ImageOutdated reports whether e runs an image other than the one this regent builds
+// for its profile and add-ons (or a --refresh build of it). An environment restored or
+// forked from a snapshot runs the snapshot's image, and isn't counted.
+func ImageOutdated(e *store.Env) bool {
+	img := normImage(e.Image)
+	if img == "" || strings.HasPrefix(img, "regent/snapshot:") || strings.HasPrefix(img, "regent-snap") {
+		return false
+	}
+	prof, err := profiles.Get(e.Profile)
+	if err != nil {
+		return false
+	}
+	features, err := profiles.Resolve(addOns(e.Agents, e.Desktop && e.Backend != "tart"))
+	if err != nil {
+		return false
+	}
+	want, err := prof.Image(features)
+	if err != nil {
+		return false
+	}
+	return img != want && !strings.HasPrefix(img, want+"-r")
 }

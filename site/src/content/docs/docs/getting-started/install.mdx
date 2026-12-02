@@ -54,6 +54,22 @@ regent doctor
 `doctor` lists what's installed, what's missing and how to fix it. Missing requirements make
 it fail; optional things (Rex, herdr, Tailscale) are warnings.
 
+## Updating
+
+```sh
+regent update                 # brew upgrade frkcn/tap/regent, or plain brew upgrade
+```
+
+Regent looks for a new release once a day when you use it in a terminal, and says when one is
+out; `REGENT_NO_UPDATE_CHECK=1` turns that off. The first run of a new version brings what
+Regent set up on your Mac up to date by itself: ssh entries, its background services, the Rex
+actions and the agents' skill.
+
+Environments keep running the image they were built from. `regent ls` and `regent doctor` say
+which ones an older Regent built; `regent reset NAME` moves one to the new image (on Linux the
+home stays; macOS needs `--wipe`). `regent reset NAME --refresh` also rebuilds the image with the
+latest packages and agents.
+
 ## Shell completion
 
 ```sh

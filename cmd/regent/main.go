@@ -178,12 +178,18 @@ func main() {
 	root.PersistentFlags().BoolVarP(&a.verbose, "verbose", "v", false, "print every command regent runs")
 	root.PersistentFlags().BoolVarP(&a.quiet, "quiet", "q", false, "one live line instead of every step")
 	root.SetVersionTemplate(versionText() + "\n")
+	finishUpdateCheck := func() {}
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		sys = a.runner() // after flags: -v and trace see launchctl and the rest
-		return refuseSandbox(cmd)
+		if err := refuseSandbox(cmd); err != nil {
+			return err
+		}
+		afterUpgrade(cmd)
+		finishUpdateCheck = updateCheck(cmd.Context(), cmd)
+		return nil
 	}
 	root.AddCommand(a.dashboardCmd(), a.versionCmd(), a.rexCmd(), a.skillCmd(), a.screenCmd(), a.idleCmd(), a.sshProxyCmd(), a.pruneCmd(), a.egressCmd(), a.secretCmd(), a.snapshotCmd(), a.forkCmd(), a.setupCmd(), a.desktopCmd(), a.createCmd(), a.startCmd(), a.stopCmd(), a.resetCmd(), a.rmCmd(), a.forwardCmd(), a.lsCmd(), a.sshCmd(),
-		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd(), a.tailnetCmd(), a.configCmd(), a.shareCmd())
+		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd(), a.tailnetCmd(), a.configCmd(), a.shareCmd(), a.updateCmd())
 	root.InitDefaultCompletionCmd()
 	if c, _, err := root.Find([]string{"completion"}); err == nil && c != root {
 		c.AddCommand(a.completionInstallCmd(root))
@@ -192,6 +198,7 @@ func main() {
 	requireSubcommands(root)
 
 	err := root.ExecuteContext(ctx)
+	finishUpdateCheck()
 	if a.trace != nil {
 		saveTrace(a.trace, strings.Join(os.Args[1:], " "))
 	}
