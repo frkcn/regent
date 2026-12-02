@@ -654,7 +654,10 @@ func connect(ctx context.Context, d Deps, e *store.Env, keyBytes []byte, key Key
 	for i, h := range d.Hosts {
 		st := hostSteps[i]
 		st.Start()
-		if err := h.Add(ctx, e, res.Endpoints); err != nil {
+		hctx, cancel := context.WithTimeout(ctx, time.Minute)
+		err := h.Add(hctx, e, res.Endpoints)
+		cancel()
+		if err != nil {
 			st.Fail(oneLine(err.Error()))
 			continue
 		}

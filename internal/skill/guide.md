@@ -15,7 +15,11 @@ The installed binary is the authority: `regent --help` and `regent COMMAND --hel
 - Read state from `regent ls --json`; don't guess names, states or addresses.
 - Delete what you create when the task is done (`regent rm NAME --yes`), unless the user
   wants to keep it. Never delete an environment you didn't create unless asked.
-- Long commands (create, reset) print progress on stderr; add `-q` for one line.
+- Long commands (create, reset) print progress on stderr; add `-q` for one line. The first
+  create with a new combination of profile, agents and desktop builds an image: give it a
+  10-minute timeout. Later ones take seconds.
+- If something fails, read the error and run `regent doctor`; tell the user what it says
+  rather than working around regent (its ssh entry is what wakes stopped environments).
 
 ## See what exists
 
@@ -63,6 +67,7 @@ regent forward NAME 5432:15432      # the environment's 5432 on this Mac's 15432
 ## Screen (desktop environments, macOS)
 
 ```bash
+regent screen NAME run -- chromium https://example.com   # start an app on its desktop
 regent screen NAME screenshot shot.png     # a PNG of its screen, saved on this Mac; then look at it
 regent screen NAME click 0.5 0.25          # coordinates are fractions of the screen, 0 to 1
 regent screen NAME type 'hello'
@@ -72,9 +77,10 @@ regent screen NAME status
 
 `regent screen` runs Screen Relay's commands in the environment; `regent screen NAME help` lists
 them, and `ssh regent-NAME "bash -lc 'screen-relay skills get core'"` is its full guide
-(see, then act, then look again). On Linux, Chromium is the shared browser: open it with
-`ssh regent-NAME "bash -lc 'DISPLAY=:1 setsid chromium https://example.com >/dev/null 2>&1 &'"`.
-To show the desktop to the user: `regent desktop NAME` (opens it in their browser).
+(see, then act, then look again). Pages take a few seconds to load: wait, take a screenshot,
+look at it before acting. On Linux, Chromium is the desktop's one browser (whoever opens it,
+the user sees the same window). To show the desktop to the user: `regent desktop NAME`
+(opens it in their browser).
 
 ## Lifecycle
 

@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
-	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -89,24 +88,22 @@ func (a *app) sshProxyCmd() *cobra.Command {
 			if info.IP == "" {
 				return fmt.Errorf("%s has no address", e.Name)
 			}
-			var conn net.Conn
-			for i := 0; i < 120; i++ {
-				if conn, err = net.DialTimeout("tcp", net.JoinHostPort(info.IP, "22"), 2*time.Second); err == nil {
+			// The connection is Apple's nc's, not regent's own. macOS's Local Network privacy
+			// lets an app reach the VM network only once it's allowed, and the programs an app
+			// starts count as that app: run from an app that hasn't asked (Claude's desktop app,
+			// say), regent's own connection gets "no route to host". Apple's tools are exempt,
+			// which is why ssh itself always worked.
+			addr := []string{info.IP, "22"}
+			for i := 0; ; i++ {
+				if exec.CommandContext(ctx, "/usr/bin/nc", append([]string{"-z", "-G", "2"}, addr...)...).Run() == nil {
 					break
+				}
+				if i == 120 {
+					return fmt.Errorf("%s: nothing answers on %s port 22", e.Name, info.IP)
 				}
 				time.Sleep(500 * time.Millisecond)
 			}
-			if err != nil {
-				return err
-			}
-			go func() {
-				_, _ = io.Copy(conn, os.Stdin)
-				if tc, ok := conn.(*net.TCPConn); ok {
-					_ = tc.CloseWrite()
-				}
-			}()
-			_, err = io.Copy(os.Stdout, conn)
-			return err
+			return syscall.Exec("/usr/bin/nc", append([]string{"nc"}, addr...), os.Environ())
 		},
 	}
 }
