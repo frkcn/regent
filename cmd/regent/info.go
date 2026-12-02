@@ -99,7 +99,7 @@ func (a *app) doctorCmd() *cobra.Command {
 		Long: "Check that everything regent needs is installed and set up.\n\n" +
 			"Missing requirements (container, ssh) make doctor fail. The rest are warnings:\n" +
 			"Rex and herdr are integrations regent uses when they're installed, and environments\n" +
-			"created with --no-tailscale work without Tailscale.",
+			"created with --network ssh work without Tailscale.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

@@ -36,7 +36,7 @@ func (a *app) traceCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "trace",
 		Short:   "Show where the time went in the last traced run (REGENT_TRACE=1)",
-		Example: "  REGENT_TRACE=1 regent create dev --agents none --no-tailscale\n  regent trace",
+		Example: "  REGENT_TRACE=1 regent create dev --agents none --network ssh --share none\n  regent trace",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			b, err := os.ReadFile(tracePath())
