@@ -1057,6 +1057,8 @@ type Row struct {
 	Mounts     []string  `json:"mounts"`
 	Desktop    bool      `json:"desktop"`
 	Created    time.Time `json:"created"`
+	// DesktopPort is the local port its desktop is forwarded to (0: never opened).
+	DesktopPort int `json:"desktop_port,omitempty"`
 }
 
 // List returns every environment regent knows, with live state.
@@ -1068,7 +1070,7 @@ func List(ctx context.Context, d Deps) ([]Row, error) {
 	rows := []Row{}
 	for _, e := range envs {
 		r := Row{Name: e.Name, State: "missing", Profile: e.Profile, Agents: e.Agents, Tailscale: e.Tailscale,
-			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Desktop: e.Desktop, Created: e.Created}
+			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Desktop: e.Desktop, Created: e.Created, DesktopPort: e.DesktopPort}
 		if r.Agents == nil {
 			r.Agents = []string{}
 		}

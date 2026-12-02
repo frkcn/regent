@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"strings"
 	"testing"
 
@@ -134,6 +136,7 @@ func TestDesktopOpensOnce(t *testing.T) {
 func TestDesktopStatusGoesWhenItCloses(t *testing.T) {
 	m := newDash(env.Row{Name: "b", State: "running", Desktop: true})
 	m.desktopStatus("b", "Opened b's desktop in a Rex tab, open until you close the tab")
+	m.opening["b"] = true // just opened in a Rex tab
 	m = send(m, desktopsMsg{map[string]string{"b": "http://localhost:4100/"}})
 	if m.status == "" {
 		t.Fatal("status cleared while the desktop is open")
@@ -157,5 +160,73 @@ func TestEndpoints(t *testing.T) {
 	}
 	if hostAddress(&m.rows[0]) != "https://regent-a.example.ts.net" || hostAddress(&m.rows[1]) != "ssh://regent-b" {
 		t.Error("wrong address to copy")
+	}
+}
+
+func manyRows(n int) []env.Row {
+	var rows []env.Row
+	for i := 0; i < n; i++ {
+		rows = append(rows, env.Row{Name: fmt.Sprintf("env%02d", i), State: "running", Agents: []string{"claude-code", "codex"},
+			Tailscale: true, TailnetURL: fmt.Sprintf("https://regent-env%02d.tailbaec8.ts.net", i), CPUs: 4, Memory: "8G", Desktop: true,
+			Image: "regent/linux:cbe2c70bb3a5", Profile: "linux"})
+	}
+	return rows
+}
+
+func TestViewFitsTheTerminal(t *testing.T) {
+	for _, size := range [][2]int{{140, 40}, {100, 30}, {80, 24}, {60, 20}, {40, 12}, {30, 8}} {
+		m := newDash(manyRows(12)...)
+		m.width, m.height = size[0], size[1]
+		m.status, m.statusOK = "Copied https://regent-env00.tailbaec8.ts.net · in Rex.app: Add Remote Host…", true
+		for _, cur := range []int{0, 11} {
+			m.cursor = cur
+			v := m.View()
+			lines := strings.Split(v, "\n")
+			if len(lines) > size[1] {
+				t.Errorf("%dx%d: %d lines", size[0], size[1], len(lines))
+			}
+			for _, l := range lines {
+				if ui.Width(l) > size[0] {
+					t.Errorf("%dx%d: line %d wide: %q", size[0], size[1], ui.Width(l), l)
+				}
+			}
+			if want := fmt.Sprintf("env%02d", cur); !strings.Contains(v, "› "+want) {
+				t.Errorf("%dx%d: the selected row %s isn't shown:\n%s", size[0], size[1], want, v)
+			}
+			if !strings.Contains(v, "quit") {
+				t.Errorf("%dx%d: keys cut off:\n%s", size[0], size[1], v)
+			}
+		}
+	}
+}
+
+func TestColumnsDropAsItNarrows(t *testing.T) {
+	m := newDash(manyRows(2)...)
+	m.width = 140
+	if v := m.View(); !strings.Contains(v, "MEM") || !strings.Contains(v, "regent-env00.tailbaec8.ts.net") {
+		t.Errorf("wide: all columns expected:\n%s", v)
+	}
+	m.width = 50
+	v := m.View()
+	if strings.Contains(v, "MEM") || strings.Contains(v, "AGENTS") || !strings.Contains(v, "TAILNET") {
+		t.Errorf("narrow: want NAME STATE TAILNET:\n%s", v)
+	}
+}
+
+func TestDesktopOpenWhileItsPortListens(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	m := newDash(env.Row{Name: "b", State: "running", Desktop: true, DesktopPort: port})
+	m = send(m, m.checkDesktops()())
+	if m.desktopURL("b") != fmt.Sprintf("http://localhost:%d/", port) {
+		t.Errorf("open desktop not seen: %q", m.desktopURL("b"))
+	}
+	l.Close()
+	m = send(m, m.checkDesktops()())
+	if m.desktopURL("b") != "" {
+		t.Error("closed desktop still open")
 	}
 }

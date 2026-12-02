@@ -5,11 +5,11 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -129,45 +129,44 @@ func (m dashModel) load() tea.Cmd {
 	}
 }
 
-// checkDesktops asks which desktops are open, after the list is shown (some environments
-// take a moment to answer).
-func (m dashModel) checkDesktops() tea.Cmd {
-	ctx, rows, find := m.ctx, m.rows, m.findDesktop
-	return func() tea.Msg { return desktopsMsg{openDesktops(ctx, rows, find)} }
+// desktopTick checks the desktops often: it only looks at ports on this Mac.
+func desktopTick() tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return desktopTickMsg{} })
 }
 
-// openDesktops asks, for each running environment with a desktop, whether its desktop is
-// open (anywhere), all at once.
-func openDesktops(ctx context.Context, rows []env.Row, find func(context.Context, string) string) map[string]string {
-	open := map[string]string{}
-	if find == nil {
-		return open
-	}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, r := range rows {
-		if !r.Desktop || r.State != "running" {
-			continue // a stopped one has none, and asking would wake it
-		}
-		wg.Add(1)
-		go func(name string) {
-			defer wg.Done()
-			if u := find(ctx, name); u != "" {
-				mu.Lock()
-				open[name] = u
-				mu.Unlock()
+type desktopTickMsg struct{}
+
+// checkDesktops says which desktops are open: regent desktop forwards each to its own
+// local port, so one is open while something listens there. Nothing goes to the
+// environment, so it's instant and wakes nothing.
+func (m dashModel) checkDesktops() tea.Cmd {
+	rows := m.rows
+	return func() tea.Msg {
+		open := map[string]string{}
+		for _, r := range rows {
+			if r.Desktop && r.DesktopPort != 0 && listening(r.DesktopPort) {
+				open[r.Name] = fmt.Sprintf("http://localhost:%d/", r.DesktopPort)
 			}
-		}(r.Name)
+		}
+		return desktopsMsg{open}
 	}
-	wg.Wait()
-	return open
+}
+
+// listening reports whether something listens on 127.0.0.1:port (it can't be bound).
+func listening(port int) bool {
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return true
+	}
+	l.Close()
+	return false
 }
 
 func tick() tea.Cmd {
 	return tea.Tick(3*time.Second, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-func (m dashModel) Init() tea.Cmd { return tea.Batch(m.load(), tick()) }
+func (m dashModel) Init() tea.Cmd { return tea.Batch(m.load(), tick(), desktopTick()) }
 
 func (m dashModel) selected() *env.Row {
 	if m.cursor >= 0 && m.cursor < len(m.rows) {
@@ -294,12 +293,17 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				delete(m.settled, name)
 			}
 			m.clampCursor()
-			if !m.checking {
-				m.checking = true
-				return m, m.checkDesktops()
-			}
 		}
+	case desktopTickMsg:
+		if m.checking {
+			return m, desktopTick()
+		}
+		m.checking = true
+		return m, tea.Batch(m.checkDesktops(), desktopTick())
 	case desktopsMsg:
+		for name := range msg.open {
+			delete(m.opening, name) // it's up: from now on, closing it shows at once
+		}
 		for name := range m.openNow {
 			if msg.open[name] == "" && m.desktops[name] == nil && !m.opening[name] {
 				m.desktopClosed(name)
@@ -602,144 +606,81 @@ func (m dashModel) startDelete(name, imageFlag string) (tea.Model, tea.Cmd) {
 	return m, runQuiet(name, "Delete", "rm", name, "--yes", imageFlag)
 }
 
+// fit shortens plain text to n columns, ending in … when it cuts.
+func fit(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	if n == 1 {
+		return "…"
+	}
+	return string(r[:n-1]) + "…"
+}
+
+// wrapItems lays items out in lines no wider than w, sep between items on a line.
+func wrapItems(items []string, sep string, w int) []string {
+	var lines []string
+	cur := ""
+	for _, it := range items {
+		switch {
+		case cur == "":
+			cur = it
+		case ui.Width(cur)+ui.Width(sep)+ui.Width(it) <= w:
+			cur += sep + it
+		default:
+			lines = append(lines, cur)
+			cur = it
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return lines
+}
+
+// View draws the dashboard to fit the terminal: columns drop as it narrows (CPU and
+// memory first, then agents, then the tailnet), long values are cut with …, the keys
+// wrap, the details give way when it's short, and the list scrolls with the cursor.
 func (m dashModel) View() string {
 	t := m.t
-	w := m.width
+	w, h := m.width, m.height
 	if w <= 0 {
 		w = 100
 	}
+	if h <= 0 {
+		h = 30
+	}
 	rule := t.Dim(strings.Repeat(t.G(ui.GBarEmpty), w))
-	var b strings.Builder
 
-	running := 0
-	for _, r := range m.rows {
-		if r.State == "running" {
-			running++
-		}
-	}
-	left := t.Paint(ui.Accent, t.Bold(t.G(ui.GBrand)+" regent")) + "   " + t.Dim(fmt.Sprintf("%d environments · %d running", len(m.rows), running))
-	b.WriteString(left + "\n" + rule + "\n")
-
-	if !m.loaded {
-		b.WriteString("  " + t.Dim("Loading…") + "\n")
-	} else if len(m.rows) == 0 {
-		b.WriteString("\n  No environments yet. Press " + t.Paint(ui.Accent, "n") + " to create one.\n")
-	} else {
-		cols := []string{"NAME", "STATE", "AGENTS", "TAILNET", "CPU", "MEM"}
-		cells := [][]string{}
-		for _, r := range m.rows {
-			ag := strings.Join(r.Agents, " ")
-			if ag == "" {
-				ag = "–"
-			}
-			ts := strings.TrimPrefix(r.TailnetURL, "https://")
-			if !r.Tailscale {
-				ts = "off"
-			} else if ts == "" {
-				ts = "pending"
-			}
-			state := ui.StateText(t, r.State)
-			if b := m.busy[r.Name]; b != "" {
-				state = t.Paint(ui.Warning, "◌ "+b+"…")
-			}
-			cells = append(cells, []string{r.Name, state, ag, ts, fmt.Sprint(r.CPUs), r.Memory})
-		}
-		widths := make([]int, len(cols))
-		for i, c := range cols {
-			widths[i] = ui.Width(c)
-		}
-		for _, row := range cells {
-			for i, c := range row {
-				if ui.Width(c) > widths[i] {
-					widths[i] = ui.Width(c)
-				}
-			}
-		}
-		line := func(cells []string) string {
-			var s strings.Builder
-			for i, c := range cells {
-				s.WriteString(ui.Pad(c, widths[i]+3))
-			}
-			return strings.TrimRight(s.String(), " ")
-		}
-		b.WriteString("  " + t.Dim(line(cols)) + "\n")
-		for i, row := range cells {
-			if i == m.cursor {
-				row[0] = t.Paint(ui.Accent, t.Bold(row[0]))
-				b.WriteString(t.Paint(ui.Accent, t.G(ui.GFocus)) + " " + line(row) + "\n")
-			} else {
-				row[0] = t.Bold(row[0])
-				b.WriteString("  " + line(row) + "\n")
-			}
-		}
-		b.WriteString(rule + "\n")
-		if r := m.selected(); r != nil {
-			kv := func(k, v string) { b.WriteString("  " + t.Dim(ui.Pad(k, 10)) + v + "\n") }
-			b.WriteString("  " + t.Bold(r.Name) + "  " + t.Dim(r.Profile+" · created "+r.Created.Local().Format("2 Jan 15:04")) + "\n")
-			kv("Image", r.Image)
-			kv("SSH", "ssh://"+store.ContainerName(r.Name)+t.Dim("  this Mac only"))
-			switch {
-			case r.TailnetURL != "":
-				kv("Tailnet", r.TailnetURL)
-			case r.Tailscale:
-				kv("Tailnet", t.Dim("joining…"))
-			default:
-				kv("Tailnet", t.Dim("off"))
-			}
-			if r.IP != "" {
-				kv("IP", r.IP)
-			}
-			mounts := strings.Join(r.Mounts, ", ")
-			if mounts == "" {
-				mounts = t.Dim("none")
-			}
-			kv("Mounts", mounts)
-			if r.Desktop {
-				if u := m.desktopURL(r.Name); u != "" {
-					kv("Desktop", t.Paint(ui.Success, "● open")+"  "+t.Dim(u))
-				} else if m.opening[r.Name] {
-					kv("Desktop", t.Paint(ui.Warning, "◌ opening…"))
-				} else {
-					kv("Desktop", t.Dim("closed"))
-				}
-			}
-		}
-	}
-
-	// Push the footer to the bottom of the screen.
-	body := b.String()
-	lines := strings.Count(body, "\n")
-	footerLines := 2
+	// The footer first: its height decides how much room the rest has.
+	var foot []string
 	if m.status != "" {
-		footerLines++
-	}
-	for i := lines; i < m.height-footerLines; i++ {
-		body += "\n"
-	}
-	var f strings.Builder
-	if m.status != "" {
-		col := ui.Error
-		g := t.G(ui.GFailed)
+		col, g := ui.Error, t.G(ui.GFailed)
 		if m.statusOK {
 			col, g = ui.Success, t.G(ui.GDone)
 		}
-		f.WriteString(t.Paint(col, g) + " " + m.status + "\n")
+		foot = append(foot, t.Paint(col, g)+" "+fit(m.status, w-2))
 	}
-	f.WriteString(rule + "\n")
+	foot = append(foot, rule)
+	key := func(k, label string) string { return t.Paint(ui.Accent, k) + " " + t.Dim(label) }
 	switch m.mode {
 	case modeNew:
-		f.WriteString("New environment name: " + t.Paint(ui.Accent, m.input+"█") + "  " + t.Dim("enter create · esc cancel"))
+		foot = append(foot, "New environment name: "+t.Paint(ui.Accent, m.input+"█"), t.Dim("enter create · esc cancel"))
 	case modeDelete:
-		f.WriteString(t.Paint(ui.Warning, t.Bold(t.G(ui.GWarning))) + " Type " + t.Bold(m.selected().Name) + " to delete it: " + t.Paint(ui.Accent, m.input+"█") + "  " + t.Dim("esc cancel"))
+		foot = append(foot, t.Paint(ui.Warning, t.Bold(t.G(ui.GWarning)))+" Type "+t.Bold(m.selected().Name)+" to delete it: "+t.Paint(ui.Accent, m.input+"█"), t.Dim("esc cancel"))
 	case modeDeleteImage:
 		img := ""
 		if r := m.selected(); r != nil {
 			img = r.Image
 		}
-		f.WriteString("Also delete its image " + t.Bold(img) + "? " + t.Dim("Nothing else uses it; keeping it makes the next create with the same setup faster.") + "  " +
-			t.Paint(ui.Accent, "y") + " " + t.Dim("delete") + "   " + t.Paint(ui.Accent, "n") + " " + t.Dim("keep") + "   " + t.Paint(ui.Accent, "esc") + " " + t.Dim("cancel"))
+		foot = append(foot, "Also delete its image "+t.Bold(fit(img, w-30))+"?",
+			t.Dim(fit("Nothing else uses it; keeping it makes the next create with the same setup faster.", w)))
+		foot = append(foot, wrapItems([]string{key("y", "delete"), key("n", "keep"), key("esc", "cancel")}, "   ", w)...)
 	default:
-		key := func(k, label string) string { return t.Paint(ui.Accent, k) + " " + t.Dim(label) }
 		keys := []string{key("enter", "shell"), key("s", "start/stop")}
 		if r := m.selected(); r != nil && r.Desktop {
 			label := "desktop"
@@ -749,11 +690,244 @@ func (m dashModel) View() string {
 			keys = append(keys, key("o", label))
 		}
 		keys = append(keys, key("c", "copy address"), key("r", "reset"), key("n", "new"), key("d", "delete"), key("q", "quit"))
-		sep := "   "
-		if ui.Width(strings.Join(keys, sep)) > w {
-			sep = "  " // a narrow terminal: closer together, so all of them fit
-		}
-		f.WriteString(strings.Join(keys, sep))
+		foot = append(foot, wrapItems(keys, "   ", w)...)
 	}
-	return body + f.String()
+
+	running := 0
+	for _, r := range m.rows {
+		if r.State == "running" {
+			running++
+		}
+	}
+	head := []string{
+		t.Paint(ui.Accent, t.Bold(t.G(ui.GBrand)+" regent")) + "   " + t.Dim(fit(fmt.Sprintf("%d environments · %d running", len(m.rows), running), w-11)),
+		rule,
+	}
+	var body []string
+	switch {
+	case !m.loaded:
+		body = append(body, "  "+t.Dim("Loading…"))
+	case len(m.rows) == 0:
+		body = append(body, "", "  No environments yet. Press "+t.Paint(ui.Accent, "n")+" to create one.")
+	default:
+		table := m.table(w)
+		details := m.details(w)
+		room := h - len(head) - len(foot)
+		if room < 2 { // a tiny terminal: the title goes, then key lines (the last one, with quit, stays)
+			room += len(head)
+			head = nil
+		}
+		if room < 2 && len(foot) > 2 {
+			cut := len(foot) - 2
+			if cut > 2-room {
+				cut = 2 - room
+			}
+			foot = append(foot[:len(foot)-cut-1], foot[len(foot)-1])
+			room += cut
+		}
+		// The details need the table's header, a row and the rule above them too.
+		if 3+len(details) > room {
+			details = nil // too short for them: the list only
+		}
+		rowsRoom := room - 1 // the table's header
+		if details != nil {
+			rowsRoom -= 1 + len(details)
+		}
+		body = append(body, table[0])
+		rows := table[1:]
+		if rowsRoom < 1 {
+			rowsRoom = 1
+		}
+		if len(rows) > rowsRoom {
+			// Scroll: keep the cursor in view.
+			start := m.cursor - rowsRoom + 1
+			if start < 0 {
+				start = 0
+			}
+			rows = rows[start : start+rowsRoom]
+		}
+		body = append(body, rows...)
+		if details != nil {
+			body = append(body, rule)
+			body = append(body, details...)
+		}
+	}
+
+	lines := append(head, body...)
+	for len(lines)+len(foot) < h {
+		lines = append(lines, "")
+	}
+	return strings.Join(append(lines, foot...), "\n")
+}
+
+// table returns the list's header and one line per environment, with as many columns as
+// fit in w.
+func (m dashModel) table(w int) []string {
+	t := m.t
+	type col struct {
+		name  string
+		cells []string // plain text
+		paint func(i int, s string) string
+	}
+	n := len(m.rows)
+	names, states, agents, tailnets, tailShort, cpus, mems := make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+	for i, r := range m.rows {
+		names[i] = r.Name
+		states[i] = "● " + r.State
+		if r.State != "running" {
+			states[i] = "○ " + r.State
+		}
+		if r.State == "missing" {
+			states[i] = t.G(ui.GFailed) + " missing"
+		}
+		if b := m.busy[r.Name]; b != "" {
+			states[i] = "◌ " + b + "…"
+		}
+		agents[i] = strings.Join(r.Agents, " ")
+		if agents[i] == "" {
+			agents[i] = "–"
+		}
+		switch {
+		case !r.Tailscale:
+			tailnets[i], tailShort[i] = "off", "off"
+		case r.TailnetURL == "":
+			tailnets[i], tailShort[i] = "pending", "pending"
+		default:
+			tailnets[i], tailShort[i] = strings.TrimPrefix(r.TailnetURL, "https://"), "on"
+		}
+		cpus[i], mems[i] = fmt.Sprint(r.CPUs), r.Memory
+	}
+	paintState := func(i int, s string) string {
+		r := m.rows[i]
+		switch {
+		case m.busy[r.Name] != "":
+			return t.Paint(ui.Warning, s)
+		case r.State == "running":
+			return t.Paint(ui.Success, s)
+		case r.State == "missing":
+			return t.Paint(ui.Error, s)
+		}
+		return t.Dim(s)
+	}
+	plain := func(i int, s string) string { return s }
+	all := []col{{"NAME", names, plain}, {"STATE", states, paintState}, {"AGENTS", agents, plain}, {"TAILNET", tailnets, plain}, {"CPU", cpus, plain}, {"MEM", mems, plain}}
+	widthOf := func(c col) int {
+		x := ui.Width(c.name)
+		for _, s := range c.cells {
+			if ui.Width(s) > x {
+				x = ui.Width(s)
+			}
+		}
+		return x
+	}
+	total := func(cs []col, gap int) int {
+		sum := 2 // the cursor column
+		for i, c := range cs {
+			sum += widthOf(c)
+			if i > 0 {
+				sum += gap
+			}
+		}
+		return sum
+	}
+	cols, gap := all, 3
+	// Narrower: closer columns, then drop CPU and MEM, agents, the tailnet's full name.
+	for _, step := range []func(){
+		func() { gap = 2 },
+		func() { cols = []col{all[0], all[1], all[2], all[3]} },
+		func() { cols = []col{all[0], all[1], all[3]} },
+		func() { cols = []col{all[0], all[1], {"TAILNET", tailShort, plain}} },
+		func() { cols = []col{all[0], all[1]} },
+	} {
+		if total(cols, gap) <= w {
+			break
+		}
+		step()
+	}
+	widths := make([]int, len(cols))
+	for i, c := range cols {
+		widths[i] = widthOf(c)
+	}
+	if over := total(cols, gap) - w; over > 0 { // still too wide: cut the last column
+		widths[len(widths)-1] -= over
+	}
+	line := func(cells []string) string {
+		var s strings.Builder
+		for i, c := range cells {
+			if i < len(cells)-1 {
+				s.WriteString(ui.Pad(c, widths[i]+gap))
+			} else {
+				s.WriteString(c)
+			}
+		}
+		return s.String()
+	}
+	var hdr []string
+	for _, c := range cols {
+		hdr = append(hdr, c.name)
+	}
+	out := []string{"  " + t.Dim(line(hdr))}
+	for i := range m.rows {
+		cells := make([]string, len(cols))
+		for j, c := range cols {
+			cells[j] = c.paint(i, fit(c.cells[i], widths[j]))
+		}
+		if i == m.cursor {
+			cells[0] = t.Paint(ui.Accent, t.Bold(cells[0]))
+			out = append(out, t.Paint(ui.Accent, t.G(ui.GFocus))+" "+line(cells))
+		} else {
+			cells[0] = t.Bold(cells[0])
+			out = append(out, "  "+line(cells))
+		}
+	}
+	return out
+}
+
+// details describes the selected environment, each line cut to w.
+func (m dashModel) details(w int) []string {
+	t := m.t
+	r := m.selected()
+	if r == nil {
+		return nil
+	}
+	var out []string
+	vw := w - 12 // "  " + the 10-column label
+	kv := func(k, v, note string) {
+		v = fit(v, vw)
+		if note != "" && ui.Width(v)+2+ui.Width(note) <= vw {
+			v += "  " + t.Dim(note)
+		}
+		out = append(out, "  "+t.Dim(ui.Pad(k, 10))+v)
+	}
+	kvDim := func(k, v string) { out = append(out, "  "+t.Dim(ui.Pad(k, 10)+fit(v, vw))) }
+	out = append(out, "  "+t.Bold(fit(r.Name, w-4))+"  "+t.Dim(fit(r.Profile+" · created "+r.Created.Local().Format("2 Jan 15:04"), w-6-ui.Width(r.Name))))
+	kv("Image", r.Image, "")
+	kv("SSH", "ssh://"+store.ContainerName(r.Name), "this Mac only")
+	switch {
+	case r.TailnetURL != "":
+		kv("Tailnet", r.TailnetURL, "")
+	case r.Tailscale:
+		kvDim("Tailnet", "joining…")
+	default:
+		kvDim("Tailnet", "off")
+	}
+	if r.IP != "" {
+		kv("IP", r.IP, "")
+	}
+	if len(r.Mounts) > 0 {
+		kv("Mounts", strings.Join(r.Mounts, ", "), "")
+	} else {
+		kvDim("Mounts", "none")
+	}
+	if r.Desktop {
+		switch u := m.desktopURL(r.Name); {
+		case u != "":
+			out = append(out, "  "+t.Dim(ui.Pad("Desktop", 10))+t.Paint(ui.Success, "● open")+"  "+t.Dim(fit(u, vw-8)))
+		case m.opening[r.Name]:
+			out = append(out, "  "+t.Dim(ui.Pad("Desktop", 10))+t.Paint(ui.Warning, "◌ opening…"))
+		default:
+			kvDim("Desktop", "closed")
+		}
+	}
+	return out
 }
