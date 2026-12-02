@@ -73,9 +73,11 @@ type dashModel struct {
 	// opening holds desktops being opened, so a second o doesn't open another.
 	opening map[string]bool
 	// open is the desktops open at the last list, by name (their addresses).
-	openNow     map[string]string
-	checking    bool // a desktop check is under way
-	findDesktop func(context.Context, string) string
+	openNow  map[string]string
+	checking bool // a desktop check is under way
+	// statusDesktop is the desktop the status line is about, while it still says so.
+	statusDesktop, statusDesktopText string
+	findDesktop                      func(context.Context, string) string
 }
 
 // desktop is a running regent desktop: its forward lasts as long as the process.
@@ -298,6 +300,11 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case desktopsMsg:
+		for name := range m.openNow {
+			if msg.open[name] == "" && m.desktops[name] == nil && !m.opening[name] {
+				m.desktopClosed(name)
+			}
+		}
 		m.openNow, m.checking = msg.open, false
 	case actionMsg:
 		m.gen++ // lists already under way predate this action
@@ -330,10 +337,13 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.desktops[msg.name] = msg.d
-		m.status, m.statusOK = "Opened "+msg.name+"'s desktop in your browser (open while the dashboard is)", true
+		m.desktopStatus(msg.name, "Opened "+msg.name+"'s desktop in your browser, open while the dashboard is")
 		return m, waitDesktop(msg.name, msg.d.proc)
 	case desktopExitMsg:
 		delete(m.desktops, msg.name)
+		if m.openNow[msg.name] == "" {
+			m.desktopClosed(msg.name)
+		}
 		delete(m.opening, msg.name)
 	case desktopSettledMsg:
 		delete(m.opening, msg.name)
@@ -341,7 +351,7 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.url != "" {
 			delete(m.opening, msg.name)
 			_ = exec.Command("open", msg.url).Run()
-			m.status, m.statusOK = msg.name+"'s desktop is already open; showed it again", true
+			m.desktopStatus(msg.name, msg.name+"'s desktop is already open; showed it again")
 			return m, nil
 		}
 		return m.launchDesktop(msg.name)
@@ -401,6 +411,17 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if r := m.selected(); r != nil {
 				return m.openDesktop(r)
 			}
+		case "c":
+			if r := m.selected(); r != nil {
+				addr := hostAddress(r)
+				c := exec.Command("pbcopy")
+				c.Stdin = strings.NewReader(addr)
+				if err := c.Run(); err != nil {
+					m.status, m.statusOK = "Couldn't copy: "+err.Error(), false
+				} else {
+					m.status, m.statusOK = "Copied "+addr+" · in Rex.app: Add Remote Host…", true
+				}
+			}
 		case "enter":
 			if r := m.selected(); r != nil {
 				return m.open(r)
@@ -447,7 +468,7 @@ func (m dashModel) openDesktop(r *env.Row) (tea.Model, tea.Cmd) {
 	}
 	if d := m.desktops[r.Name]; d != nil {
 		_ = exec.Command("open", d.url).Run()
-		m.status, m.statusOK = r.Name+"'s desktop is already open; showed it again", true
+		m.desktopStatus(r.Name, r.Name+"'s desktop is already open; showed it again")
 		return m, nil
 	}
 	m.opening[r.Name] = true
@@ -473,11 +494,33 @@ func (m dashModel) launchDesktop(name string) (tea.Model, tea.Cmd) {
 			m.status, m.statusOK = "Couldn't open a Rex tab: "+err.Error(), false
 			return m, nil
 		}
-		m.status, m.statusOK = "Opened "+name+"'s desktop; its Rex tab keeps it open", true
+		m.desktopStatus(name, "Opened "+name+"'s desktop in a Rex tab, open until you close the tab")
 		// Its forward takes a moment to be listed; until then, o waits instead of opening another.
 		return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return desktopSettledMsg{name} })
 	}
 	return m, startDesktop(name)
+}
+
+// hostAddress is the address to add the environment by in Rex.app: its tailnet URL, which
+// works from anywhere, or else its ssh endpoint, which works on this Mac.
+func hostAddress(r *env.Row) string {
+	if r.TailnetURL != "" {
+		return r.TailnetURL
+	}
+	return "ssh://" + store.ContainerName(r.Name)
+}
+
+// desktopStatus shows a status line about a desktop, which goes away when it closes.
+func (m *dashModel) desktopStatus(name, text string) {
+	m.status, m.statusOK = text, true
+	m.statusDesktop, m.statusDesktopText = name, text
+}
+
+// desktopClosed drops the status line about a desktop that has closed.
+func (m *dashModel) desktopClosed(name string) {
+	if m.statusDesktop == name && m.status == m.statusDesktopText {
+		m.status = ""
+	}
 }
 
 // desktopURL is the address of the environment's open desktop, without the macOS token,
@@ -634,16 +677,15 @@ func (m dashModel) View() string {
 			kv := func(k, v string) { b.WriteString("  " + t.Dim(ui.Pad(k, 10)) + v + "\n") }
 			b.WriteString("  " + t.Bold(r.Name) + "  " + t.Dim(r.Profile+" · created "+r.Created.Local().Format("2 Jan 15:04")) + "\n")
 			kv("Image", r.Image)
-			ep := "ssh://" + store.ContainerName(r.Name)
-			if r.TailnetURL != "" {
-				ep = r.TailnetURL + "  " + t.Dim(t.G(ui.GArrow)) + "  " + ep
+			kv("SSH", "ssh://"+store.ContainerName(r.Name)+t.Dim("  this Mac only"))
+			switch {
+			case r.TailnetURL != "":
+				kv("Tailnet", r.TailnetURL)
+			case r.Tailscale:
+				kv("Tailnet", t.Dim("joining…"))
+			default:
+				kv("Tailnet", t.Dim("off"))
 			}
-			kv("Endpoints", ep)
-			add := "ssh://" + store.ContainerName(r.Name) + t.Dim("  (this Mac only)")
-			if r.TailnetURL != "" {
-				add = r.TailnetURL
-			}
-			kv("Rex.app", "Add Remote Host… "+add)
 			if r.IP != "" {
 				kv("IP", r.IP)
 			}
@@ -658,7 +700,7 @@ func (m dashModel) View() string {
 				} else if m.opening[r.Name] {
 					kv("Desktop", t.Paint(ui.Warning, "◌ opening…"))
 				} else {
-					kv("Desktop", t.Dim("closed · press o to open it"))
+					kv("Desktop", t.Dim("closed"))
 				}
 			}
 		}
@@ -706,8 +748,12 @@ func (m dashModel) View() string {
 			}
 			keys = append(keys, key("o", label))
 		}
-		keys = append(keys, key("r", "reset"), key("n", "new"), key("d", "delete"), key("↑↓", "move"), key("q", "quit"))
-		f.WriteString(strings.Join(keys, "   "))
+		keys = append(keys, key("c", "copy address"), key("r", "reset"), key("n", "new"), key("d", "delete"), key("q", "quit"))
+		sep := "   "
+		if ui.Width(strings.Join(keys, sep)) > w {
+			sep = "  " // a narrow terminal: closer together, so all of them fit
+		}
+		f.WriteString(strings.Join(keys, sep))
 	}
 	return body + f.String()
 }

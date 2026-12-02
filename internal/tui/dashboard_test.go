@@ -99,7 +99,7 @@ func TestDesktopKeyOnlyForDesktops(t *testing.T) {
 		t.Errorf("status = %q", m.status)
 	}
 	m = send(m, tea.KeyMsg{Type: tea.KeyDown})
-	if v := m.View(); !strings.Contains(v, "o desktop") || !strings.Contains(v, "closed · press o to open it") {
+	if v := m.View(); !strings.Contains(v, "o desktop") || !strings.Contains(v, "Desktop   closed") {
 		t.Errorf("desktop key missing:\n%s", v)
 	}
 	// Open elsewhere (a Rex tab): the next list says so, without the token; closed again: back.
@@ -108,7 +108,7 @@ func TestDesktopKeyOnlyForDesktops(t *testing.T) {
 		t.Errorf("open desktop not shown (or token shown):\n%s", v)
 	}
 	m = send(m, desktopsMsg{map[string]string{}})
-	if v := m.View(); !strings.Contains(v, "closed · press o to open it") {
+	if v := m.View(); !strings.Contains(v, "Desktop   closed") {
 		t.Errorf("closed desktop still shown open:\n%s", v)
 	}
 }
@@ -128,5 +128,34 @@ func TestDesktopOpensOnce(t *testing.T) {
 	}
 	if msg := cmd(); msg.(desktopOpenMsg).name != "b" || asked != 1 {
 		t.Errorf("msg %+v, asked %d", msg, asked)
+	}
+}
+
+func TestDesktopStatusGoesWhenItCloses(t *testing.T) {
+	m := newDash(env.Row{Name: "b", State: "running", Desktop: true})
+	m.desktopStatus("b", "Opened b's desktop in a Rex tab, open until you close the tab")
+	m = send(m, desktopsMsg{map[string]string{"b": "http://localhost:4100/"}})
+	if m.status == "" {
+		t.Fatal("status cleared while the desktop is open")
+	}
+	m = send(m, desktopsMsg{map[string]string{}})
+	if m.status != "" {
+		t.Errorf("status still %q after the desktop closed", m.status)
+	}
+}
+
+func TestEndpoints(t *testing.T) {
+	m := newDash(env.Row{Name: "a", State: "running", Tailscale: true, TailnetURL: "https://regent-a.example.ts.net"}, env.Row{Name: "b", State: "running"})
+	v := m.View()
+	for _, want := range []string{"SSH       ssh://regent-a", "Tailnet   https://regent-a.example.ts.net", "c copy address"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("missing %q:\n%s", want, v)
+		}
+	}
+	if strings.Contains(v, "Rex.app") {
+		t.Error("old Rex.app line still shown")
+	}
+	if hostAddress(&m.rows[0]) != "https://regent-a.example.ts.net" || hostAddress(&m.rows[1]) != "ssh://regent-b" {
+		t.Error("wrong address to copy")
 	}
 }
