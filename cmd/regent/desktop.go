@@ -8,6 +8,9 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -63,7 +66,7 @@ func (a *app) desktopCmd() *cobra.Command {
 			}
 			if !useRex() {
 				url := fmt.Sprintf("http://localhost:%d/", port) + desktopFragment(e)
-				return forwardSSH(cmd.Context(), e.ContainerName(), port, desktopPort, func() {
+				return forwardSSHRecorded(cmd.Context(), e.ContainerName(), port, desktopPort, desktopForwardFile(e), func() {
 					if urlOnly {
 						fmt.Println(url)
 						return
@@ -95,8 +98,9 @@ func desktopFragment(e *store.Env) string {
 // environment (Rex lists the forwards in its session), or "".
 func existingDesktop(ctx context.Context, e *store.Env) string {
 	if !useRex() {
-		// Without Rex, a desktop is open when its forward holds the environment's port.
-		if e.DesktopPort != 0 && !portFree(e.DesktopPort) {
+		// Without Rex, a desktop is open when regent's own ssh forward holds the
+		// environment's port. Anything else there must not get the address (and token).
+		if e.DesktopPort != 0 && ownForward(ctx, desktopForwardFile(e), e.ContainerName(), e.DesktopPort, desktopPort) {
 			return fmt.Sprintf("http://localhost:%d/", e.DesktopPort) + desktopFragment(e)
 		}
 		return ""
@@ -152,25 +156,64 @@ func desktopLocalPort(e *store.Env) (int, error) {
 	return port, e.Save()
 }
 
-// portFree reports whether nothing listens on 127.0.0.1:port.
-func portFree(port int) bool {
-	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+// desktopForwardFile holds the pid of the ssh forward regent desktop started for e, so a
+// later regent desktop can tell that forward from another program on the same port.
+func desktopForwardFile(e *store.Env) string {
+	return filepath.Join(store.Dir(e.Name), "desktop-forward.pid")
+}
+
+// ownForward reports whether the process recorded in pidFile is regent's ssh forward of
+// local to remote on alias. With ExitOnForwardFailure, a live one holds the port.
+func ownForward(ctx context.Context, pidFile, alias string, local, remote int) bool {
+	b, err := os.ReadFile(pidFile)
 	if err != nil {
 		return false
 	}
-	l.Close()
-	return true
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	out, err := exec.CommandContext(ctx, "ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return false
+	}
+	return isSSHForward(string(out), alias, local, remote)
+}
+
+// isSSHForward reports whether command (as ps shows it) is the ssh forward regent starts.
+func isSSHForward(command, alias string, local, remote int) bool {
+	return strings.TrimSpace(command) == "ssh "+strings.Join(sshForwardArgs(alias, local, remote), " ")
+}
+
+func sshForwardArgs(alias string, local, remote int) []string {
+	return []string{"-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
+		"-L", fmt.Sprintf("127.0.0.1:%d:localhost:%d", local, remote), alias}
 }
 
 // forwardSSH forwards 127.0.0.1:local on this Mac to the environment's localhost:remote over
 // ssh (regent's host entry alias), for when Rex isn't here. ready runs once the port
 // answers; then it runs until ssh ends or Ctrl-C.
 func forwardSSH(ctx context.Context, alias string, local, remote int, ready func()) error {
-	c := exec.CommandContext(ctx, "ssh", "-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
-		"-L", fmt.Sprintf("127.0.0.1:%d:localhost:%d", local, remote), alias)
+	return forwardSSHRecorded(ctx, alias, local, remote, "", ready)
+}
+
+// forwardSSHRecorded is forwardSSH that, while ssh runs, keeps its pid in pidFile (if set).
+func forwardSSHRecorded(ctx context.Context, alias string, local, remote int, pidFile string, ready func()) error {
+	c := exec.CommandContext(ctx, "ssh", sshForwardArgs(alias, local, remote)...)
 	c.Stdout, c.Stderr = os.Stderr, os.Stderr
 	if err := c.Start(); err != nil {
 		return err
+	}
+	if pidFile != "" {
+		pid := []byte(strconv.Itoa(c.Process.Pid))
+		if err := os.WriteFile(pidFile, pid, 0o600); err == nil {
+			defer func() {
+				// Only our own record: another regent desktop may have written its own since.
+				if b, _ := os.ReadFile(pidFile); string(b) == string(pid) {
+					os.Remove(pidFile)
+				}
+			}()
+		}
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
