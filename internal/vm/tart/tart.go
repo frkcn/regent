@@ -499,8 +499,15 @@ func (b Backend) RegentImages(ctx context.Context) ([]string, error) {
 		if v.Source == "local" && !v.Running && imageName.MatchString(v.Name) {
 			out = append(out, v.Name)
 		}
+		// A build that was killed (terminal closed, crash) leaves its VM, often running:
+		// env.Prune deletes it once no build of that image holds its lock.
+		if v.Source == "local" && buildingName.MatchString(v.Name) {
+			out = append(out, v.Name)
+		}
 	}
 	return out, nil
 }
+
+var buildingName = regexp.MustCompile(`^regent-(linux|macos|xcode)-[0-9a-f]{12}-building$`)
 
 var imageName = regexp.MustCompile(`^regent-(linux|macos|xcode)-[0-9a-f]{12}$|^regent-snap[-_]`)

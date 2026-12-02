@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"sync"
 
@@ -171,4 +172,41 @@ func (b *Backend) DeleteVolume(_ context.Context, name string) error {
 	}
 	delete(b.Volumes, name)
 	return nil
+}
+
+// Commit saves a machine as image ref.
+func (b *Backend) Commit(_ context.Context, machine, ref string) error {
+	if err := b.fail("commit"); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.Machines[machine]; !ok {
+		return fmt.Errorf("fake: no machine %s", machine)
+	}
+	b.Images[ref] = true
+	return nil
+}
+
+// DeleteImage removes an image.
+func (b *Backend) DeleteImage(_ context.Context, ref string) error {
+	if err := b.fail("deleteimage"); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.Images, ref)
+	return nil
+}
+
+// RegentImages lists the images, sorted.
+func (b *Backend) RegentImages(context.Context) ([]string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []string
+	for ref := range b.Images {
+		out = append(out, ref)
+	}
+	sort.Strings(out)
+	return out, nil
 }

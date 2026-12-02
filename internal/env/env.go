@@ -223,6 +223,18 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	}
 	img := o.FromImage
 	if img == "" {
+		if img, err = prof.Image(features); err != nil {
+			return fail(Invalid, err)
+		}
+	}
+	// Held from the build (or finding the image) until env.json names it: rm and prune
+	// leave it alone meanwhile, and a second build of it waits for this one.
+	releaseImage, err := store.LockImage(ctx, img)
+	if err != nil {
+		return fail(Other, err)
+	}
+	defer releaseImage()
+	if o.FromImage == "" {
 		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, o.DNS, d.CacheDir); err != nil {
 			return fail(Other, err)
 		}
@@ -494,7 +506,17 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 			return fail(NeedsAuthKey, err)
 		}
 	}
-	var img string
+	img := o.Image // restore: the snapshot's system
+	if img == "" {
+		if img, err = prof.Image(features); err != nil {
+			return fail(Invalid, err)
+		}
+	}
+	releaseImage, err := store.LockImage(ctx, img) // as in Create
+	if err != nil {
+		return fail(Other, err)
+	}
+	defer releaseImage()
 	if o.Image == "" {
 		if img, err = image.Ensure(ctx, d.VM, rep, prof, features, e.DNS, d.CacheDir); err != nil {
 			return fail(Other, err)
@@ -543,9 +565,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 			e.HomeVolume = HomeVolume(name)
 		}
 	}
-	if o.Image != "" { // restore: the snapshot's system
-		img = o.Image
-	}
+	oldImage := e.Image
 	e.Image = img
 	if err := e.Save(); err != nil {
 		return fail(Other, err)
@@ -567,11 +587,46 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	if err := runMachine(ctx, d, e, ph); err != nil {
 		return fail(Other, err)
 	}
+	if oldImage != "" && oldImage != img && !d.KeepImages {
+		deleteUnusedImage(ctx, d, oldImage, ph.Step("Delete the old image "+oldImage))
+	}
 	res, err := connect(ctx, d, e, keyBytes, key, httpsWait(o.WaitHTTPS), ph, rep, true)
 	if err != nil {
 		return res, wrap("reset", name, err)
 	}
 	return res, nil
+}
+
+// deleteUnusedImage deletes image when no environment or snapshot uses it and no create
+// holds it, reporting on st. A failure doesn't fail the caller: regent prune tries again.
+func deleteUnusedImage(ctx context.Context, d Deps, image string, st progress.Step) {
+	deleteUnusedImageExcept(ctx, d, image, "", st)
+}
+
+// deleteUnusedImageExcept is deleteUnusedImage, not counting environment except (one
+// being removed).
+func deleteUnusedImageExcept(ctx context.Context, d Deps, image, except string, st progress.Step) {
+	sn, ok := d.VM.(Snapshotter)
+	if !ok {
+		return
+	}
+	st.Start()
+	release, free := store.TryLockImage(image)
+	if !free {
+		st.Skip("a create is using it")
+		return
+	}
+	defer release()
+	switch {
+	case ImageInUse(image, except):
+		st.Skip("still in use")
+	default:
+		if err := sn.DeleteImage(ctx, image); err != nil {
+			st.Fail(err.Error())
+			return
+		}
+		st.Done("nothing uses it now")
+	}
 }
 
 // Start starts a stopped environment and makes it reachable again (its IP changes).
@@ -1096,15 +1151,9 @@ func Remove(ctx context.Context, d Deps, name string, keepHome bool, rep progres
 		hs.Done("")
 	}
 	if !d.KeepImages && e.Image != "" && !ImageInUse(e.Image, name) {
-		if sn, ok := d.VM.(Snapshotter); ok {
-			is := rep.Step("Delete image " + e.Image)
-			is.Start()
-			if err := sn.DeleteImage(ctx, e.Image); err != nil {
-				is.Fail(err.Error()) // not worth failing rm over: regent prune tries again
-			} else {
-				is.Done("no other environment uses it")
-			}
-		}
+		// Once its metadata is gone below, ImageInUse would no longer see this environment;
+		// deleteUnusedImage checks for every other user, and leaves an image a create holds.
+		deleteUnusedImageExcept(ctx, d, e.Image, name, rep.Step("Delete image "+e.Image))
 	}
 	var nouns []string
 	for _, h := range d.Hosts {

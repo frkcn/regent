@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -46,4 +47,23 @@ func Lock(ctx context.Context, name string) (release func(), err error) {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+}
+
+// LockImage takes the lock on image (a build, or a create between finding an image and
+// saving the environment that uses it), so rm and prune don't delete it meanwhile and two
+// builds of it don't clobber each other.
+func LockImage(ctx context.Context, image string) (func(), error) {
+	return Lock(ctx, imageLockName(image))
+}
+
+// TryLockImage takes image's lock only if nobody holds it.
+func TryLockImage(image string) (release func(), ok bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	release, err := Lock(ctx, imageLockName(image))
+	return release, err == nil
+}
+
+func imageLockName(image string) string {
+	return "_image_" + strings.NewReplacer("/", "_", ":", "_").Replace(strings.TrimPrefix(image, "docker.io/"))
 }

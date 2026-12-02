@@ -80,21 +80,52 @@ func Prune(ctx context.Context, d Deps) (*Pruned, error) {
 			continue
 		}
 		for _, img := range images {
-			if ImageInUse(img, "") {
-				continue
+			// A leftover regent-<profile>-<hash>-building (a macOS build that was killed):
+			// gone once no build of that image is running.
+			name := strings.TrimSuffix(img, "-building")
+			building := name != img
+			release, free := store.TryLockImage(name)
+			if !free {
+				continue // being built, or a create is about to use it
 			}
-			if err := sn.DeleteImage(ctx, img); err != nil {
-				out.Failed[img] = err
-			} else {
-				out.Images = append(out.Images, img)
+			if building || !ImageInUse(img, "") {
+				if err := sn.DeleteImage(ctx, img); err != nil {
+					out.Failed[img] = err
+				} else {
+					out.Images = append(out.Images, img)
+				}
 			}
+			release()
 		}
 	}
 	if d.CacheDir != "" {
+		// Build contexts (<profile>-<hash>), except one a build is reading now.
 		entries, _ := os.ReadDir(d.CacheDir)
 		for _, e := range entries {
+			if cacheInUse(e.Name()) {
+				continue
+			}
 			_ = os.RemoveAll(d.CacheDir + "/" + e.Name())
 		}
 	}
 	return out, nil
+}
+
+// cacheInUse reports whether a build cache entry (<profile>-<hash>, or its .log) belongs
+// to an image whose lock is held.
+func cacheInUse(entry string) bool {
+	entry = strings.TrimSuffix(entry, ".log")
+	i := strings.LastIndex(entry, "-")
+	if i < 0 {
+		return false
+	}
+	prof, hash := entry[:i], entry[i+1:]
+	for _, img := range []string{"regent/" + prof + ":" + hash, "regent-" + prof + "-" + hash} {
+		release, free := store.TryLockImage(img)
+		if !free {
+			return true
+		}
+		release()
+	}
+	return false
 }

@@ -32,3 +32,20 @@ func TestLock(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestImageLock(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	release, err := LockImage(context.Background(), "regent/linux:0123456789ab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := TryLockImage("docker.io/regent/linux:0123456789ab"); ok {
+		t.Error("TryLockImage took a held lock (same image, docker.io/ form)")
+	}
+	release()
+	r2, ok := TryLockImage("regent/linux:0123456789ab")
+	if !ok {
+		t.Fatal("TryLockImage failed on a free lock")
+	}
+	r2()
+}

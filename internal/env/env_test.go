@@ -823,3 +823,54 @@ func TestUnreadableRecordKeepsImages(t *testing.T) {
 		t.Error("prune ran with an unreadable record")
 	}
 }
+
+// An image a create holds (building it, or about to save the environment that uses it)
+// is left alone by prune; once released, an unused image goes.
+func TestPruneSkipsLockedImages(t *testing.T) {
+	r := newRig(t)
+	const img = "regent/linux:aaaaaaaaaaaa"
+	r.vm.Images[img] = true
+	release, err := store.LockImage(context.Background(), img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Prune(context.Background(), r.deps); err != nil {
+		t.Fatal(err)
+	}
+	if !r.vm.Images[img] {
+		t.Fatal("prune deleted an image a create holds")
+	}
+	release()
+	if _, err := Prune(context.Background(), r.deps); err != nil {
+		t.Fatal(err)
+	}
+	if r.vm.Images[img] {
+		t.Error("prune kept an unused, free image")
+	}
+}
+
+// A reset onto a new image deletes the old one once nothing uses it (macOS images are
+// 30-70 GB), and keeps it while another environment does.
+func TestResetDeletesOldImage(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		r := newRig(t)
+		const old = "regent/linux:000000000000"
+		r.vm.Images[old] = true
+		for _, n := range []string{"dev", "other"} {
+			if n == "other" && !shared {
+				continue
+			}
+			e := &store.Env{Name: n, Profile: "linux", Backend: "container", Image: old, Agents: []string{},
+				HomeVolume: HomeVolume(n), CPUs: 2, Memory: "4G"}
+			if err := e.Save(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := Reset(context.Background(), r.deps, "dev", ResetOptions{}, progress.Nop{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.vm.Images[old]; got != shared {
+			t.Errorf("shared=%v: old image kept = %v", shared, got)
+		}
+	}
+}
