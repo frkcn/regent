@@ -93,7 +93,9 @@ the user sees the same window). To show the desktop to the user: `regent desktop
 regent stop NAME / regent start NAME
 regent reset NAME --yes           # fresh system from the image; Linux keeps the home
 regent snapshot save NAME LABEL   # also: snapshot ls, snapshot restore, fork NEW --from NAME
-regent rm NAME --yes              # deletes the machine and its home
+regent rm NAME --yes --keep-image # deletes the machine and its home; keeping the image makes
+                                  # the next create of the same kind take seconds (regent prune
+                                  # deletes images nothing uses)
 regent doctor                     # what's installed and what's missing
 ```
 

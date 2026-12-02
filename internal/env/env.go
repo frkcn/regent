@@ -1101,6 +1101,28 @@ func List(ctx context.Context, d Deps) ([]Row, error) {
 		}
 	}
 	wg.Wait()
+	// "missing" is only true if the backend answered: a machine looks missing too when its
+	// backend can't be reached (container's services stopped, a sandbox), and then it's
+	// unknown.
+	ready := map[vm.Backend]bool{}
+	for i, e := range envs {
+		if rows[i].State != "missing" {
+			continue
+		}
+		b := d.backend(e.Backend)
+		r, ok := b.(interface{ Ready(context.Context) bool })
+		if !ok {
+			continue
+		}
+		up, asked := ready[b]
+		if !asked {
+			up = r.Ready(ctx)
+			ready[b] = up
+		}
+		if !up {
+			rows[i].State = "unknown"
+		}
+	}
 	return rows, nil
 }
 

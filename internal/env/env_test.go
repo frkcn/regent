@@ -16,6 +16,7 @@ import (
 	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/tailnet"
+	"github.com/frkcn/regent/internal/vm"
 	"github.com/frkcn/regent/internal/vm/fake"
 )
 
@@ -687,5 +688,26 @@ func TestIntegrationsAreOptional(t *testing.T) {
 	}
 	if !reflect.DeepEqual(bad.removed, []string{"dev"}) {
 		t.Errorf("removed from integrations = %v", bad.removed)
+	}
+}
+
+// downBackend is a backend whose service can't be reached: every machine looks missing.
+type downBackend struct{ *fake.Backend }
+
+func (downBackend) Ready(context.Context) bool { return false }
+func (downBackend) Inspect(context.Context, string) (vm.Info, bool, error) {
+	return vm.Info{}, false, nil
+}
+
+func TestListSaysUnknownWhenTheBackendIsDown(t *testing.T) {
+	r := newRig(t)
+	if _, err := Create(context.Background(), r.deps, opts("dev"), &progress.Recorder{}); err != nil {
+		t.Fatal(err)
+	}
+	d := r.deps
+	d.VM = downBackend{r.vm}
+	rows, err := List(context.Background(), d)
+	if err != nil || len(rows) != 1 || rows[0].State != "unknown" {
+		t.Fatalf("rows = %+v, err = %v; want one unknown", rows, err)
 	}
 }

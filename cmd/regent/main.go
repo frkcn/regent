@@ -78,6 +78,27 @@ func (a *app) deps() env.Deps {
 	return d
 }
 
+// refuseSandbox stops a command that needs the machines when it runs in Codex's command
+// sandbox (CODEX_SANDBOX), which blocks Apple container, Tart and the VM network: regent
+// would see every environment as missing and every service as stopped, and an agent would
+// act on that. Help, version and the skill work anywhere.
+func refuseSandbox(cmd *cobra.Command) error {
+	if os.Getenv("CODEX_SANDBOX") == "" {
+		return nil
+	}
+	for c := cmd; c != nil; c = c.Parent() {
+		switch c.Name() {
+		case "version", "help", "skill", "completion", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+			return nil
+		}
+	}
+	return &ui.Problem{
+		What: "regent can't run inside Codex's sandbox",
+		Why:  "it starts and reaches VMs (Apple container, Tart, ssh), which the sandbox blocks",
+		Fix:  "run this command again with escalated permissions (outside the sandbox)",
+	}
+}
+
 // useRex and useHerdr say whether regent lists environments in Rex and herdr: when
 // they're installed on this Mac, unless REGENT_INTEGRATIONS names the ones to use
 // ("rex,herdr", "herdr", "none").
@@ -154,6 +175,7 @@ func main() {
 	root.PersistentFlags().BoolVarP(&a.verbose, "verbose", "v", false, "print every command regent runs")
 	root.PersistentFlags().BoolVarP(&a.quiet, "quiet", "q", false, "one live line instead of every step")
 	root.SetVersionTemplate(versionText() + "\n")
+	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error { return refuseSandbox(cmd) }
 	root.AddCommand(a.dashboardCmd(), a.versionCmd(), a.rexCmd(), a.skillCmd(), a.screenCmd(), a.idleCmd(), a.sshProxyCmd(), a.pruneCmd(), a.egressCmd(), a.secretCmd(), a.snapshotCmd(), a.forkCmd(), a.setupCmd(), a.desktopCmd(), a.createCmd(), a.startCmd(), a.stopCmd(), a.resetCmd(), a.rmCmd(), a.forwardCmd(), a.lsCmd(), a.sshCmd(),
 		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd(), a.tailnetCmd(), a.configCmd(), a.shareCmd())
 	root.InitDefaultCompletionCmd()
