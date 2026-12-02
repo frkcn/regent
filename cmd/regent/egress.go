@@ -393,10 +393,12 @@ func (a *app) secretCmd() *cobra.Command {
 					WithOutput(os.Stderr).WithTheme(huhTheme()).Run(); err != nil {
 					return cancelled(err)
 				}
-				if out, err := exec.Command("security", "add-generic-password", "-U", "-s", "regent-secret", "-a", name, "-w", strings.TrimSpace(v)).CombinedOutput(); err != nil {
-					return &ui.Problem{What: "Couldn't save it in the Keychain", Why: string(out)}
+				// On stdin, never as an argument: ps would show the key to any process.
+				r, err := tailnet.SaveKeychain(cmd.Context(), "regent-secret", name, []byte(v))
+				if err != nil {
+					return &ui.Problem{What: "Couldn't save it in the Keychain", Why: err.Error()}
 				}
-				ref = "keychain:regent-secret/" + name
+				ref = r
 			}
 			cfg, err := store.LoadConfig()
 			if err != nil {
