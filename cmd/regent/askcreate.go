@@ -150,7 +150,7 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 			c.network = netTailnet
 			desc := "Tailscale lets you open it from any of your devices; ssh works from this Mac only."
 			fields = append(fields, huh.NewSelect[string]().
-				Title("How should Rex reach "+q.name+"?").
+				Title("How should you reach "+q.name+"?").
 				Description(desc).
 				Options(
 					huh.NewOption("Tailscale, with ssh as backup (recommended)", netTailnet),

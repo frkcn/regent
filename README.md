@@ -1,12 +1,15 @@
 # regent
 
-Disposable Linux environments on your Mac, each one a [Rex](https://www.superlogical.com/rex) host.
+Disposable Linux and macOS environments on your Mac, for you and your coding agents.
 Let agents install and run anything inside them, and keep your Mac clean.
 
 - **Apple `container`:** each environment is a lightweight Linux VM (Debian), and boots in under a second.
-- **Rex built in:** Regent registers every environment as a Rex host.
-- **Tailscale first:** Rex's built-in Tailscale makes the environment reachable from any of your devices.
-  ssh is the backup on this Mac and the way Regent provisions the guest.
+- **For agents too:** `regent skill setup` teaches Claude Code, Codex, OpenCode and Pi to create
+  environments, run commands in them, and see and control their screens (`regent screen`).
+- **Rex and herdr, when you have them:** every environment is a [Rex](https://www.superlogical.com/rex)
+  host and a saved [herdr](https://herdr.dev) machine. Neither is required: without them it's ssh.
+- **Tailscale first:** Rex's built-in Tailscale (in the environment) makes it reachable from any of
+  your devices. ssh is the backup on this Mac and the way Regent provisions the guest.
 - **Isolated by default:** no host folders mounted, no ssh agent forwarded, one ssh key per environment.
 - **Log in once:** environments can opt in to share agent logins and settings and the GitHub CLI login.
   Log in inside any one of them and the others are logged in too. The git identity is set once and every
@@ -17,7 +20,8 @@ Let agents install and run anything inside them, and keep your Mac clean.
 ## Requirements
 
 - An Apple silicon Mac, with `brew install container` then `container system start`
-- [Rex](https://www.superlogical.com/rex)
+- Optional: [Rex](https://www.superlogical.com/rex) (macOS environments need it: regent copies its server
+  into them) and [herdr](https://herdr.dev)
 - A Tailscale tailnet with MagicDNS and HTTPS certificates, Tailscale on the Mac, and either an
   OAuth client (recommended: one-time keys per environment, devices deleted on `rm`) or a reusable
   auth key, tagged `tag:regent`. Credentials are stored as references (1Password, Keychain, file)
@@ -40,7 +44,9 @@ go build -o bin/regent ./cmd/regent
 ./bin/regent tailnet setup                 # connect to your tailnet (create runs this when needed)
 ./bin/regent rex install                   # regent's commands in Rex's command palette (New, Open, Reset, Remove…)
 ./bin/regent create web --desktop          # with a Linux desktop (Xfce, Chromium); DISPLAY=:1 for agents and Playwright
-./bin/regent desktop web                   # open that desktop in your browser, through Rex (Screen Relay)
+./bin/regent desktop web                   # open that desktop in your browser (Screen Relay; through Rex, else ssh)
+./bin/regent screen web screenshot s.png    # see and use its screen from scripts and agents: click, type, key
+./bin/regent skill setup                   # teach agents (Claude Code, Codex, OpenCode, Pi) to use regent
 ./bin/regent ls
 ./bin/regent ssh dev                       # or: rex -S dev ls, or add the tailnet URL in Rex.app
 ./bin/regent stop dev && ./bin/regent start dev

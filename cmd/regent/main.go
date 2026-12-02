@@ -1,5 +1,6 @@
-// Command regent creates isolated Linux environments on Apple container and registers
-// each one as a Rex host, reachable over Tailscale (default) with ssh as the backup.
+// Command regent creates isolated Linux (Apple container) and macOS (Tart) environments,
+// reachable over ssh and optionally Tailscale, for people and coding agents. When Rex or
+// herdr is installed, each environment is listed there too.
 //
 // This package only reads flags, calls internal/env and prints results; see
 // docs/adr/0001-package-structure.md.
@@ -17,6 +18,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/frkcn/regent/internal/env"
+	"github.com/frkcn/regent/internal/herdrhost"
 	"github.com/frkcn/regent/internal/progress"
 	"github.com/frkcn/regent/internal/rexhost"
 	"github.com/frkcn/regent/internal/run"
@@ -50,9 +52,14 @@ func (a *app) deps() env.Deps {
 		VM:       applecontainer.Backend{R: r},
 		Mac:      tart.Backend{StateDir: filepath.Join(store.StateRoot(), "tart")},
 		RexApp:   rexServerApp(),
-		Rex:      rexhost.CLI{R: r},
 		SSH:      sshconf.Manager{R: r},
 		CacheDir: filepath.Join(cache, "regent", "build"),
+	}
+	if useRex() {
+		d.Hosts = append(d.Hosts, rexhost.Integration{CLI: rexhost.CLI{R: r}})
+	}
+	if useHerdr() {
+		d.Hosts = append(d.Hosts, herdrhost.Integration{R: r, CacheDir: filepath.Join(cache, "regent")})
 	}
 	ts := a.tailscaleConfig()
 	if ts.OAuthClientID != "" && ts.OAuthClientSecret != "" {
@@ -70,6 +77,24 @@ func (a *app) deps() env.Deps {
 		}
 	}
 	return d
+}
+
+// useRex and useHerdr say whether regent lists environments in Rex and herdr: when
+// they're installed on this Mac, unless REGENT_INTEGRATIONS names the ones to use
+// ("rex,herdr", "herdr", "none").
+func useRex() bool   { return useIntegration("rex") }
+func useHerdr() bool { return useIntegration("herdr") }
+
+func useIntegration(name string) bool {
+	if v, ok := os.LookupEnv("REGENT_INTEGRATIONS"); ok {
+		for _, s := range strings.Split(v, ",") {
+			if strings.TrimSpace(s) == name {
+				return run.Has(name)
+			}
+		}
+		return false
+	}
+	return run.Has(name)
 }
 
 // tailscaleConfig is the [tailscale] section of config.toml, overridden by
@@ -117,9 +142,11 @@ func main() {
 	}
 	root := &cobra.Command{
 		Use:   "regent",
-		Short: "Disposable Linux environments on your Mac, each one a Rex host",
-		Long: "Disposable Linux environments on your Mac, each one a Rex host.\n\n" +
-			"Run regent with no arguments in a terminal to open the dashboard.",
+		Short: "Disposable Linux and macOS environments on your Mac, for you and your agents",
+		Long: "Disposable Linux and macOS environments on your Mac, for you and your agents.\n\n" +
+			"Run regent with no arguments in a terminal to open the dashboard. With Rex or herdr\n" +
+			"installed, every environment is listed there too. Agents learn regent from its skill:\n" +
+			"regent skill setup.",
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -141,7 +168,7 @@ func main() {
 	}
 	root.PersistentFlags().BoolVarP(&a.verbose, "verbose", "v", false, "print every command regent runs")
 	root.PersistentFlags().BoolVarP(&a.quiet, "quiet", "q", false, "one live line instead of every step")
-	root.AddCommand(a.rexCmd(), a.idleCmd(), a.sshProxyCmd(), a.pruneCmd(), a.egressCmd(), a.secretCmd(), a.snapshotCmd(), a.forkCmd(), a.setupCmd(), a.desktopCmd(), a.createCmd(), a.startCmd(), a.stopCmd(), a.resetCmd(), a.rmCmd(), a.forwardCmd(), a.lsCmd(), a.sshCmd(),
+	root.AddCommand(a.rexCmd(), a.skillCmd(), a.screenCmd(), a.idleCmd(), a.sshProxyCmd(), a.pruneCmd(), a.egressCmd(), a.secretCmd(), a.snapshotCmd(), a.forkCmd(), a.setupCmd(), a.desktopCmd(), a.createCmd(), a.startCmd(), a.stopCmd(), a.resetCmd(), a.rmCmd(), a.forwardCmd(), a.lsCmd(), a.sshCmd(),
 		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd(), a.tailnetCmd(), a.configCmd(), a.shareCmd())
 	root.InitDefaultCompletionCmd()
 	if c, _, err := root.Find([]string{"completion"}); err == nil && c != root {

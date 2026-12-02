@@ -93,8 +93,9 @@ func (a *app) doctorCmd() *cobra.Command {
 		Use:   "doctor",
 		Short: "Check that everything regent needs is installed and set up",
 		Long: "Check that everything regent needs is installed and set up.\n\n" +
-			"Missing requirements (container, rex, ssh) make doctor fail. Tailscale checks are\n" +
-			"warnings, because environments created with --no-tailscale work without them.",
+			"Missing requirements (container, ssh) make doctor fail. The rest are warnings:\n" +
+			"Rex and herdr are integrations regent uses when they're installed, and environments\n" +
+			"created with --no-tailscale work without Tailscale.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -106,7 +107,6 @@ func (a *app) doctorCmd() *cobra.Command {
 			}
 			add("Required", true, run.Has("container"), "Apple container CLI installed", "brew install container")
 			add("Required", true, vmb.Ready(ctx), "container services running", "container system start")
-			add("Required", true, run.Has("rex"), "rex CLI installed", "install Rex from https://www.superlogical.com/rex")
 			add("Required", true, run.Has("ssh") && run.Has("ssh-keygen"), "ssh and ssh-keygen available", "install OpenSSH")
 			add("Required", false, sshconf.Files{}.HasInclude(), "~/.ssh/config includes regent's host entries", "added automatically by the first regent create")
 			d := a.deps()
@@ -132,6 +132,9 @@ func (a *app) doctorCmd() *cobra.Command {
 				add("Tailscale", false, false, "not connected to your tailnet", "regent tailnet setup (or create environments with --no-tailscale)")
 			}
 			add("Tailscale", false, tailscaleRunning(ctx, r), "Tailscale running on this Mac", "open Tailscale.app; until then Rex here uses the ssh endpoint")
+			add("Integrations", false, useRex(), "Rex: environments are Rex hosts", "optional: install Rex from https://www.superlogical.com/rex")
+			add("Integrations", false, useHerdr(), "herdr: environments are saved herdr machines", "optional: install herdr from https://herdr.dev")
+			add("Integrations", false, skillInstalled(), "regent's skill installed for agents", "regent skill setup")
 			add("macOS", false, hasTart(), "Tart installed (macOS environments)", "regent setup macos")
 			if hasTart() {
 				for _, n := range []string{"macos", "xcode"} {

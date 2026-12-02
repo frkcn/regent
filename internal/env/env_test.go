@@ -41,7 +41,7 @@ func newRig(t *testing.T) *rig {
 	r := &rig{vm: fake.New(), rex: &fakeRex{}, ssh: &fakeSSH{}, enrolled: map[string]bool{}}
 	r.vm.ExecFunc = r.exec
 	r.deps = Deps{
-		VM: r.vm, Rex: r.rex, SSH: r.ssh, CacheDir: filepath.Join(dir, "cache"),
+		VM: r.vm, Hosts: []Integration{r.rex}, SSH: r.ssh, CacheDir: filepath.Join(dir, "cache"),
 		FindKey: func(context.Context) (KeySource, bool) { return r.key, r.key != nil },
 	}
 	return r
@@ -92,26 +92,24 @@ type fakeRex struct {
 	removed []string
 }
 
-func (f *fakeRex) AddHost(_ context.Context, label string, eps ...string) error {
+func (f *fakeRex) Noun() string { return "Rex host" }
+
+func (f *fakeRex) Add(_ context.Context, e *store.Env, eps []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.hosts == nil {
 		f.hosts = map[string][]string{}
 	}
-	f.hosts[label] = eps
+	f.hosts[e.Name] = eps
 	return nil
 }
 
-func (f *fakeRex) RemoveHost(_ context.Context, label string) error {
+func (f *fakeRex) Remove(_ context.Context, label string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.hosts, label)
 	f.removed = append(f.removed, label)
 	return nil
-}
-
-func (f *fakeRex) EnsureSession(context.Context, string, string) (string, error) {
-	return "session:1", nil
 }
 
 type fakeSSH struct {
@@ -162,7 +160,7 @@ func opts(name string) CreateOptions {
 func TestCreateWithoutTailscale(t *testing.T) {
 	r := newRig(t)
 	rec := &progress.Recorder{}
-	res, err := Create(context.Background(), r.deps, opts("dev"), rec)
+	_, err := Create(context.Background(), r.deps, opts("dev"), rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,9 +175,6 @@ func TestCreateWithoutTailscale(t *testing.T) {
 	}
 	if _, err := store.Load("dev"); err != nil {
 		t.Errorf("not saved: %v", err)
-	}
-	if res.SessionID != "session:1" {
-		t.Errorf("session = %q", res.SessionID)
 	}
 	for _, want := range []string{"done Start regent-dev", "done Connect over ssh", "done Register Rex host: dev"} {
 		if !strings.Contains(rec.String(), want) {
@@ -649,5 +644,48 @@ func TestSharedItemsAreMountedOnlyWhereChosen(t *testing.T) {
 	}
 	if env := r.vm.Machines["regent-dev"].Spec.Env["REGENT_SHARE_ENV"]; env != "GIT_CONFIG_GLOBAL=/regent-shared/git/config" {
 		t.Errorf("after reset --share none: %q, want only the git identity", env)
+	}
+}
+
+type failingHosts struct{ removed []string }
+
+func (f *failingHosts) Noun() string { return "herdr machine" }
+func (f *failingHosts) Add(context.Context, *store.Env, []string) error {
+	return errors.New("herdr: no route\nmore detail")
+}
+func (f *failingHosts) Remove(_ context.Context, name string) error {
+	f.removed = append(f.removed, name)
+	return nil
+}
+
+func TestIntegrationsAreOptional(t *testing.T) {
+	r := newRig(t)
+	r.deps.Hosts = nil // neither Rex nor herdr on this Mac
+	rec := &progress.Recorder{}
+	if _, err := Create(context.Background(), r.deps, opts("bare"), rec); err != nil {
+		t.Fatalf("create without integrations: %v", err)
+	}
+	if _, err := Remove(context.Background(), r.deps, "bare", false, &progress.Recorder{}); err != nil {
+		t.Fatalf("rm without integrations: %v", err)
+	}
+
+	// One that fails is reported and the environment is still created (and the others run).
+	bad := &failingHosts{}
+	r.deps.Hosts = []Integration{bad, r.rex}
+	rec = &progress.Recorder{}
+	if _, err := Create(context.Background(), r.deps, opts("dev"), rec); err != nil {
+		t.Fatalf("a failing integration failed create: %v", err)
+	}
+	if r.rex.hosts["dev"] == nil {
+		t.Error("the integration after the failing one didn't run")
+	}
+	if !strings.Contains(rec.String(), "fail Register herdr machine: herdr: no route") {
+		t.Errorf("failure not reported:\n%s", rec.String())
+	}
+	if _, err := Remove(context.Background(), r.deps, "dev", false, &progress.Recorder{}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(bad.removed, []string{"dev"}) {
+		t.Errorf("removed from integrations = %v", bad.removed)
 	}
 }

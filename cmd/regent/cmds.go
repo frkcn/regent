@@ -36,7 +36,7 @@ func (a *app) createCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:     "create NAME",
-		Short:   "Create an environment, enroll it in the tailnet and register it as a Rex host",
+		Short:   "Create an environment: reachable over ssh (and Tailscale), listed in Rex and herdr when installed",
 		Example: "  regent create dev\n  regent create api --agents claude,codex --mount ~/code/api:ro",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -138,7 +138,7 @@ func (a *app) createCmd() *cobra.Command {
 	f.StringVar(&o.Memory, "memory", "8G", "memory, e.g. 8G")
 	f.StringVar(&o.DNS, "dns", "1.1.1.1", "DNS server for the guest and image builds")
 	f.StringArrayVar(&o.Mounts, "mount", nil, "share a host directory: PATH[:GUEST_PATH][:ro] (agents can change a writable mount's files)")
-	f.StringVar(&network, "network", "", "how Rex reaches it: tailnet (Tailscale, ssh as backup) or ssh (this Mac only); default: your saved default, else ask")
+	f.StringVar(&network, "network", "", "how you reach it: tailnet (Tailscale, ssh as backup) or ssh (this Mac only); default: your saved default, else ask")
 	f.BoolVar(&noTailscale, "no-tailscale", false, "same as --network ssh")
 	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate (up to 5 minutes) instead of finishing it in the background")
 	f.StringVar(&agents, "agents", "", "agents to install: IDs separated by commas, \"detected\" (those on this Mac) or \"none\"; default: your saved default, else ask (see regent agents ls)")
@@ -149,7 +149,7 @@ func (a *app) startCmd() *cobra.Command {
 	var wait bool
 	cmd := &cobra.Command{
 		Use:   "start NAME",
-		Short: "Start a stopped environment and refresh its ssh and Rex host entries",
+		Short: "Start a stopped environment and refresh its ssh, Rex and herdr entries",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := ensureFor(cmd.Context(), args[0]); err != nil {
@@ -350,10 +350,10 @@ func (a *app) forwardCmd() *cobra.Command {
 	var open bool
 	cmd := &cobra.Command{
 		Use:   "forward NAME PORT[:LOCAL_PORT]",
-		Short: "Open a port of an environment on this Mac (through Rex), until Ctrl-C",
-		Long: "Forward a port the environment listens on (also on its localhost) to this Mac,\n" +
-			"through Rex, so it works over the tailnet or ssh. The forward shows in Rex while it\n" +
-			"runs. --open also opens it in your browser.",
+		Short: "Open a port of an environment on this Mac, until Ctrl-C",
+		Long: "Forward a port the environment listens on (also on its localhost) to this Mac's\n" +
+			"localhost. Through Rex when it's installed (the forward shows in Rex while it runs),\n" +
+			"otherwise over ssh. --open also opens it in your browser.",
 		Example: "  regent forward dev 3000\n  regent forward dev 5432:15432\n  regent forward dev 8080 --open",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -371,6 +371,17 @@ func (a *app) forwardCmd() *cobra.Command {
 				}
 			}
 			t := ui.Stderr
+			if !useRex() {
+				r, _ := strconv.Atoi(remote)
+				l, _ := strconv.Atoi(local)
+				url := "http://localhost:" + local
+				fmt.Fprintf(os.Stderr, "%s %s:%s → %s %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, remote, t.Bold(url), t.Dim("(over ssh; Ctrl-C to stop)"))
+				return forwardSSH(cmd.Context(), "regent-"+name, l, r, func() {
+					if open {
+						_ = exec.Command("open", url).Run()
+					}
+				})
+			}
 			if open {
 				fmt.Fprintf(os.Stderr, "%s %s:%s → this Mac, opening in your browser %s\n", t.Paint(ui.Accent, t.G(ui.GArrow)), name, remote, t.Dim("(Ctrl-C to stop)"))
 				return execProcess([]string{"rex", "-S", name, "forward", "open", "-s", name, "localhost:" + remote})
@@ -388,7 +399,7 @@ func (a *app) rmCmd() *cobra.Command {
 	var yes, keepHome, keepImage, deleteImage bool
 	cmd := &cobra.Command{
 		Use:   "rm NAME",
-		Short: "Delete an environment, its tailnet node, Rex host, ssh config and keys",
+		Short: "Delete an environment, its tailnet node, ssh config, keys and Rex/herdr entries",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
@@ -436,8 +447,10 @@ func (a *app) rmCmd() *cobra.Command {
 				ui.Callout(ui.Warning, msg, fix)
 			}
 			a.rexAppRemoved(out.Env)
-			status("done", name+" removed · if you added it in Rex.app, remove the host there")
-			notice(name+" removed", "If you added it in Rex.app, remove the host there: Remove Host…", "")
+			if useRex() {
+				status("done", name+" removed · if you added it in Rex.app, remove the host there")
+				notice(name+" removed", "If you added it in Rex.app, remove the host there: Remove Host…", "")
+			}
 			return nil
 		},
 	}
@@ -536,15 +549,30 @@ func (a *app) printResult(r *env.Result, took time.Duration) {
 	if note != "" {
 		note = "  " + t.Dim("("+note+")")
 	}
+	rex := useRex()
+	if !rex {
+		addr, note = "ssh "+e.ContainerName(), ""
+	}
 	if a.quiet {
 		fmt.Printf("%s %s ready %s %s %s%s\n", t.Paint(ui.Success, t.G(ui.GDone)), t.Bold(e.Name), t.Dim("("+took.Round(100*time.Millisecond).String()+")"), t.Dim("·"), addr, note)
-		fmt.Printf("  %s   %s\n", t.Paint(ui.Accent, "regent ssh "+e.Name), t.Dim("rex -S "+e.Name+" ls"))
+		if rex {
+			fmt.Printf("  %s   %s\n", t.Paint(ui.Accent, "regent ssh "+e.Name), t.Dim("rex -S "+e.Name+" ls"))
+		} else {
+			fmt.Printf("  %s\n", t.Paint(ui.Accent, "regent ssh "+e.Name))
+		}
 		return
 	}
-	fmt.Printf("\n%s  %s is a Rex host\n", t.Paint(ui.Success, t.Bold("Ready")), t.Bold(e.Name))
-	fmt.Printf("  %s  Add Remote Host… %s%s\n", t.Dim("Rex.app"), t.Bold(addr), note)
-	fmt.Printf("  %s  %s\n", t.Dim("CLI    "), t.Paint(ui.Accent, "rex -S "+e.Name+" ls"))
-	fmt.Printf("  %s  regent ssh %s\n", t.Dim("Shell  "), e.Name)
+	if rex {
+		fmt.Printf("\n%s  %s is a Rex host\n", t.Paint(ui.Success, t.Bold("Ready")), t.Bold(e.Name))
+		fmt.Printf("  %s  Add Remote Host… %s%s\n", t.Dim("Rex.app"), t.Bold(addr), note)
+		fmt.Printf("  %s  %s\n", t.Dim("CLI    "), t.Paint(ui.Accent, "rex -S "+e.Name+" ls"))
+	} else {
+		fmt.Printf("\n%s  %s\n", t.Paint(ui.Success, t.Bold("Ready")), t.Bold(e.Name))
+	}
+	if useHerdr() {
+		fmt.Printf("  %s  %s\n", t.Dim("herdr  "), "a saved machine: "+e.Name)
+	}
+	fmt.Printf("  %s  regent ssh %s  %s\n", t.Dim("Shell  "), e.Name, t.Dim("(or ssh "+e.ContainerName()+")"))
 	if len(e.Share) > 0 {
 		fmt.Printf("  %s  %s\n", t.Dim("Shared "), shareNames(e.Share))
 		var todo []string

@@ -1,0 +1,93 @@
+# regent
+
+regent makes disposable machines on this Mac: Linux (Debian, on Apple container) and macOS
+(Tart; with Xcode and the simulators if you want). Each one is a full machine you reach over
+ssh: install anything, run builds, tests, servers and browsers, open its desktop. Use one
+when the work needs a clean or isolated machine, a different OS, root, or a screen.
+
+The installed binary is the authority: `regent --help` and `regent COMMAND --help`.
+
+## Rules
+
+- Never run bare `regent`: it opens the dashboard (a full-screen TUI). Never run a command
+  that asks a question: pass every choice as a flag (below). Without a terminal regent
+  doesn't ask; a missing choice fails with the flag to add.
+- Read state from `regent ls --json`; don't guess names, states or addresses.
+- Delete what you create when the task is done (`regent rm NAME --yes`), unless the user
+  wants to keep it. Never delete an environment you didn't create unless asked.
+- Long commands (create, reset) print progress on stderr; add `-q` for one line.
+
+## See what exists
+
+```bash
+regent ls --json      # name, state (running/stopped), profile, ip, agents, tailnet_url, cpus, memory, desktop
+```
+
+## Create
+
+```bash
+regent create NAME --profile linux --agents none --network ssh --share none --idle-stop off -q
+```
+
+- `--profile`: `linux` (default; about a minute, seconds once its image is built), `macos`,
+  or `xcode` (macOS with Xcode and the simulators; the first one downloads tens of GB).
+- `--desktop` (Linux): adds a desktop (Xfce, Chromium) you can see and control (Screen, below).
+  macOS always has one.
+- `--agents`: coding agents to install inside (`claude-code`, `codex`, ... see `regent agents ls`), or `none`.
+- `--share`: the user's logins and settings to share with it (`regent share ls`), or `none`.
+- `--network ssh` (this Mac only) or `tailnet` (also from the user's other devices).
+- `--cpus 4 --memory 8G`, `--egress guarded` (internet only through regent's allowlist proxy),
+  `--mount ~/code/app:/home/regent/app` (share a host folder; add `:ro` for read-only).
+
+NAME: lowercase letters, digits and dashes. The ssh host is `regent-NAME`.
+
+## Run commands and move files
+
+```bash
+ssh regent-NAME 'cd ~/app && make test'        # or: regent ssh NAME -- COMMAND
+scp ./file regent-NAME:~/                       # rsync -az -e ssh ./dir/ regent-NAME:~/dir/
+ssh regent-NAME 'sudo apt-get install -y jq'    # Linux: user regent, passwordless sudo
+```
+
+The user is `regent` on Linux (home /home/regent, kept by `regent reset`) and `admin` on
+macOS; both have passwordless sudo. Non-interactive ssh commands don't read login files:
+for tools installed by regent (node, npm globals, screen-relay) use `bash -lc '...'`.
+
+## Ports
+
+```bash
+regent forward NAME 3000            # http://localhost:3000 on this Mac until stopped; run it in the background
+regent forward NAME 5432:15432      # the environment's 5432 on this Mac's 15432
+```
+
+## Screen (desktop environments, macOS)
+
+```bash
+regent screen NAME screenshot shot.png     # a PNG of its screen, saved on this Mac; then look at it
+regent screen NAME click 0.5 0.25          # coordinates are fractions of the screen, 0 to 1
+regent screen NAME type 'hello'
+regent screen NAME key ctrl+l
+regent screen NAME status
+```
+
+`regent screen` runs Screen Relay's commands in the environment; `regent screen NAME help` lists
+them, and `ssh regent-NAME "bash -lc 'screen-relay skills get core'"` is its full guide
+(see, then act, then look again). On Linux, Chromium is the shared browser: open it with
+`ssh regent-NAME "bash -lc 'DISPLAY=:1 setsid chromium https://example.com >/dev/null 2>&1 &'"`.
+To show the desktop to the user: `regent desktop NAME` (opens it in their browser).
+
+## Lifecycle
+
+```bash
+regent stop NAME / regent start NAME
+regent reset NAME --yes           # fresh system from the image; Linux keeps the home
+regent snapshot save NAME LABEL   # also: snapshot ls, snapshot restore, fork NEW --from NAME
+regent rm NAME --yes              # deletes the machine and its home
+regent doctor                     # what's installed and what's missing
+```
+
+## Where environments also show
+
+When Rex is installed each environment is a Rex host (`rex -S NAME ...`); when herdr is
+installed it's a saved herdr machine. Both are for the user to watch and take over; use
+them only when the user asks.

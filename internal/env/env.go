@@ -27,11 +27,14 @@ import (
 // Tags every environment's tailnet node carries. Lock them down in the tailnet policy.
 var Tags = []string{"tag:regent"}
 
-// Registry is what env needs from Rex on this Mac.
-type Registry interface {
-	AddHost(ctx context.Context, label string, endpoints ...string) error
-	RemoveHost(ctx context.Context, label string) error
-	EnsureSession(ctx context.Context, host, label string) (string, error)
+// Integration is an app on this Mac that keeps a list of machines to open: Rex (its
+// hosts), herdr (its saved SSH machines). Each one is optional; regent uses the ones
+// installed. Add runs on create and start, and again when the tailnet address arrives, so
+// it must be safe to repeat.
+type Integration interface {
+	Noun() string // "Rex host", "herdr machine"
+	Add(ctx context.Context, e *store.Env, endpoints []string) error
+	Remove(ctx context.Context, name string) error
 }
 
 // SSH is what env needs for the ssh endpoint.
@@ -64,8 +67,8 @@ type Deps struct {
 	Guard *Guard     // regent's egress proxy, for guarded environments; nil when not set up
 	// KeepImages stops rm from deleting the environment's image when nothing else uses it.
 	KeepImages bool
-	RexApp     string // the Rex server app on this Mac, copied into macOS images
-	Rex        Registry
+	RexApp     string        // the Rex server app on this Mac, copied into macOS images
+	Hosts      []Integration // the apps on this Mac that list environments (Rex, herdr)
 	SSH        SSH
 	FindKey    func(ctx context.Context) (KeySource, bool)
 	Devices    Devices // nil without an OAuth client: devices can't be deleted
@@ -144,7 +147,6 @@ type CreateOptions struct {
 // Result is a reachable environment.
 type Result struct {
 	Env       *store.Env
-	SessionID string
 	Endpoints []string
 	Versions  []AgentVersion
 	// HTTPSPending means the tailnet certificate isn't issued yet: Rex only has the ssh
@@ -591,8 +593,8 @@ func wrap(op, name string, err error) error {
 }
 
 // connect makes a running environment reachable: ssh entry for its current IP, tailnet
-// enrollment if needed, the Rex host and session. The ssh, tailnet and agent steps run
-// concurrently; the Rex host is registered once they're done.
+// enrollment if needed, then its entry in each integration (Rex, herdr). The ssh, tailnet
+// and agent steps run concurrently; the integrations come once they're done.
 // keyBytes is the auth key when already read; otherwise key is read only if the guest
 // hasn't joined yet.
 func connect(ctx context.Context, d Deps, e *store.Env, keyBytes []byte, key KeySource, httpsTimeout time.Duration, envPhase progress.Phase, rep progress.Reporter, checkAgents bool) (*Result, error) {
@@ -602,12 +604,17 @@ func connect(ctx context.Context, d Deps, e *store.Env, keyBytes []byte, key Key
 	// Declare every step up front so displays keep a stable order.
 	sshStep := envPhase.Step("Connect over ssh")
 	var joinStep, httpsStep progress.Step
-	net := rep.Phase("Network", "Reachable from Rex", false)
-	if e.Tailscale {
-		joinStep = net.Step("Join tailnet")
-		httpsStep = net.Step("Tailnet HTTPS certificate")
+	hostSteps := make([]progress.Step, len(d.Hosts))
+	if e.Tailscale || len(d.Hosts) > 0 {
+		net := rep.Phase("Network", "Reachable", false)
+		if e.Tailscale {
+			joinStep = net.Step("Join tailnet")
+			httpsStep = net.Step("Tailnet HTTPS certificate")
+		}
+		for i, h := range d.Hosts {
+			hostSteps[i] = net.Step("Register " + h.Noun())
+		}
 	}
-	rexStep := net.Step("Register Rex host")
 	var agentStep progress.Step
 	if checkAgents && len(e.Agents) > 0 {
 		agentStep = rep.Step("Check agents")
@@ -642,18 +649,17 @@ func connect(ctx context.Context, d Deps, e *store.Env, keyBytes []byte, key Key
 		res.Endpoints = append(res.Endpoints, e.TailnetURL)
 	}
 	res.Endpoints = append(res.Endpoints, "ssh://"+e.ContainerName())
-	rexStep.Start()
-	if err := d.Rex.AddHost(ctx, e.Name, res.Endpoints...); err != nil {
-		rexStep.Fail("")
-		return nil, err
+	// The integrations are conveniences: one that fails leaves the environment usable (over
+	// ssh, and from the others), so it's reported, not fatal.
+	for i, h := range d.Hosts {
+		st := hostSteps[i]
+		st.Start()
+		if err := h.Add(ctx, e, res.Endpoints); err != nil {
+			st.Fail(oneLine(err.Error()))
+			continue
+		}
+		st.Done(e.Name)
 	}
-	sid, err := d.Rex.EnsureSession(ctx, e.Name, e.Name)
-	if err != nil {
-		rexStep.Fail("")
-		return nil, err
-	}
-	rexStep.Done(e.Name)
-	res.SessionID = sid
 	if netErr != nil {
 		return res, netErr
 	}
@@ -871,7 +877,11 @@ func AwaitHTTPS(ctx context.Context, d Deps, name string, timeout time.Duration)
 	if err := e.Save(); err != nil {
 		return &Error{Op: "tailnet", Env: name, Err: err}
 	}
-	return d.Rex.AddHost(ctx, e.Name, e.TailnetURL, "ssh://"+e.ContainerName())
+	var errs []error
+	for _, h := range d.Hosts {
+		errs = append(errs, h.Add(ctx, e, []string{e.TailnetURL, "ssh://" + e.ContainerName()}))
+	}
+	return errors.Join(errs...)
 }
 
 // Stop stops an environment. Its disk, Rex sessions and tailnet node are kept.
@@ -1027,9 +1037,15 @@ func Remove(ctx context.Context, d Deps, name string, keepHome bool, rep progres
 			}
 		}
 	}
-	st = rep.Step("Remove Rex host, ssh config and keys")
+	var nouns []string
+	for _, h := range d.Hosts {
+		nouns = append(nouns, h.Noun())
+	}
+	st = rep.Step("Remove " + strings.Join(append(nouns, "ssh config and keys"), ", "))
 	st.Start()
-	_ = d.Rex.RemoveHost(ctx, name)
+	for _, h := range d.Hosts {
+		_ = h.Remove(ctx, name)
+	}
 	if err := d.SSH.Remove(name); err != nil {
 		st.Fail("")
 		return nil, &Error{Op: "rm", Env: name, Err: err}
@@ -1110,6 +1126,12 @@ func saved() ([]Row, []*store.Env, error) {
 		rows[i] = r
 	}
 	return rows, envs, nil
+}
+
+// oneLine is the first line of s, for a step's failure detail.
+func oneLine(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	return s
 }
 
 // FindKey adapts tailnet.Find to Deps.FindKey.

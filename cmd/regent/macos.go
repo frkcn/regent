@@ -279,11 +279,9 @@ func onPath(bin string) func() bool {
 }
 
 // ensureLinux makes sure Linux environments can run: the container CLI, its services
-// (the first start downloads a Linux kernel), and the rex CLI.
+// (the first start downloads a Linux kernel). Rex is optional.
 func ensureLinux(ctx context.Context) error {
 	reqs := []requirement{
-		{Name: "Rex", Why: "regent needs the rex CLI, which comes with the Rex app", Have: onPath("rex"),
-			Fix: "install Rex from https://www.superlogical.com/rex and open it once"},
 		{Name: "Apple container", Why: "Linux environments need Apple's container CLI", Have: onPath("container"),
 			Install: [][]string{{"brew", "install", "container"}}},
 		{Name: "container services", Why: "Apple container's services aren't running", Verb: "Start",

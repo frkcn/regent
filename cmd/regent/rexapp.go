@@ -21,7 +21,7 @@ import (
 // remove. "regent config set rex-app off" stops the clipboard copy.
 
 func (a *app) rexClipboard() bool {
-	if !interactive() || a.quiet {
+	if !interactive() || a.quiet || !useRex() {
 		return false
 	}
 	cfg, err := store.LoadConfig()
@@ -60,6 +60,9 @@ func statusSeq(state, msg string) string {
 
 // rexAppRemoved tells the user which host to remove from Rex.app.
 func (a *app) rexAppRemoved(e *store.Env) {
+	if !useRex() {
+		return
+	}
 	addr := "ssh://" + e.ContainerName()
 	if e.TailnetURL != "" {
 		addr = e.TailnetURL

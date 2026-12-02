@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -59,6 +60,16 @@ func (a *app) desktopCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if !useRex() {
+				url := fmt.Sprintf("http://localhost:%d/", port) + desktopFragment(e)
+				return forwardSSH(cmd.Context(), e.ContainerName(), port, desktopPort, func() {
+					if urlOnly {
+						fmt.Println(url)
+						return
+					}
+					_ = exec.Command("open", url).Run()
+				})
+			}
 			argv := []string{"rex", "-S", name, "forward", "open", "-s", name, "--port", fmt.Sprint(port)}
 			if urlOnly {
 				argv = append(argv, "--url-only")
@@ -82,6 +93,13 @@ func desktopFragment(e *store.Env) string {
 // existingDesktop returns the address of a desktop forward already open for the
 // environment (Rex lists the forwards in its session), or "".
 func existingDesktop(ctx context.Context, e *store.Env) string {
+	if !useRex() {
+		// Without Rex, a desktop is open when its forward holds the environment's port.
+		if e.DesktopPort != 0 && !portFree(e.DesktopPort) {
+			return fmt.Sprintf("http://localhost:%d/", e.DesktopPort) + desktopFragment(e)
+		}
+		return ""
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "rex", "-S", e.Name, "forward", "ls", "-s", e.Name, "--json").Output()
@@ -131,4 +149,52 @@ func desktopLocalPort(e *store.Env) (int, error) {
 	l.Close()
 	e.DesktopPort = port
 	return port, e.Save()
+}
+
+// portFree reports whether nothing listens on 127.0.0.1:port.
+func portFree(port int) bool {
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	l.Close()
+	return true
+}
+
+// forwardSSH forwards 127.0.0.1:local on this Mac to the environment's localhost:remote over
+// ssh (regent's host entry alias), for when Rex isn't here. ready runs once the port
+// answers; then it runs until ssh ends or Ctrl-C.
+func forwardSSH(ctx context.Context, alias string, local, remote int, ready func()) error {
+	c := exec.CommandContext(ctx, "ssh", "-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
+		"-L", fmt.Sprintf("127.0.0.1:%d:localhost:%d", local, remote), alias)
+	c.Stdout, c.Stderr = os.Stderr, os.Stderr
+	if err := c.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			if err == nil {
+				err = errors.New("ssh ended")
+			}
+			return fmt.Errorf("forward over ssh to %s: %w", alias, err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		if conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", local), 200*time.Millisecond); err == nil {
+			conn.Close()
+			ready()
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = c.Process.Kill()
+			return fmt.Errorf("forward over ssh to %s: port %d didn't open", alias, local)
+		}
+	}
+	if err := <-done; err != nil && ctx.Err() == nil {
+		return fmt.Errorf("forward over ssh to %s: %w", alias, err)
+	}
+	return nil
 }

@@ -7,7 +7,26 @@ import (
 	"fmt"
 
 	"github.com/frkcn/regent/internal/run"
+	"github.com/frkcn/regent/internal/store"
 )
+
+// Integration lists environments in Rex: a host for each (tailnet first, then ssh) with a
+// session named after it.
+type Integration struct{ CLI }
+
+func (Integration) Noun() string { return "Rex host" }
+
+// Add implements env.Integration.
+func (r Integration) Add(ctx context.Context, e *store.Env, endpoints []string) error {
+	if err := r.AddHost(ctx, e.Name, endpoints...); err != nil {
+		return err
+	}
+	_, err := r.EnsureSession(ctx, e.Name, e.Name)
+	return err
+}
+
+// Remove implements env.Integration.
+func (r Integration) Remove(ctx context.Context, name string) error { return r.RemoveHost(ctx, name) }
 
 // CLI talks to Rex through its command-line tool.
 type CLI struct {
