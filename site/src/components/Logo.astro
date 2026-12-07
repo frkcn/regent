@@ -1,10 +1,11 @@
 ---
-/* The site's logo, inline so it takes the text colour in light and dark. The
-   drawing lives in logo.ts, which the social cards read too. */
-import { logo } from "./logo";
-
+/* The site's logo: regent's icon (public/icon.svg, drawn by scripts/icon-art.mjs).
+   An image rather than inline SVG, since the drawing's gradient and clip ids
+   would clash when a page shows it twice (the header and the docs drawer).
+   The social cards keep the flat mark from logo.ts. */
 interface Props { class?: string }
 // Callers give it a whole-pixel box and the drawing centres inside.
-const { class: cls = "h-5 w-8" } = Astro.props;
+const { class: cls = "h-6 w-6" } = Astro.props;
+const src = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/icon.svg`;
 ---
-<svg xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${logo.width} ${logo.height}`} class={cls} aria-hidden="true">{logo.paths.map((d) => <path d={d} fill="currentColor" />)}</svg>
+<img src={src} alt="" aria-hidden="true" class:list={[cls, "object-contain"]} />

@@ -67,7 +67,7 @@ const resolveSectionHref = (href: string): string =>
       <slot name="brand">
         {/* The mark alone; the site title stays as the link's accessible name. */}
         <a href={homeHref} class="rg-brand flex shrink-0 items-center gap-2 text-foreground no-underline transition-opacity hover:opacity-70">
-          <Logo class="h-3.5 w-3.5 shrink-0" />
+          <Logo class="h-6 w-6 shrink-0" />
           <span>{config.title}</span>
         </a>
         <span class="rg-brand text-muted-foreground"><span aria-hidden="true">&gt; </span><a href={withBase("/docs/", import.meta.env.BASE_URL)} class="text-muted-foreground no-underline hover:text-foreground">Docs</a></span>

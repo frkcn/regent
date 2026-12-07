@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/logo.svg" width="44" height="44" alt="">
+  <img src=".github/assets/logo.svg" width="96" height="96" alt="">
 </p>
 
 <h1 align="center">Regent</h1>

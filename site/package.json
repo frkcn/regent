@@ -11,7 +11,8 @@
     "lint:docs": "nimbus-docs lint",
     "lint:docs:fix": "nimbus-docs lint --fix",
     "readme-art": "node scripts/readme-art.mjs",
-    "og-art": "node scripts/og-art.mjs"
+    "og-art": "node scripts/og-art.mjs",
+    "icon-art": "node scripts/icon-art.mjs"
   },
   "dependencies": {
     "@cloudflare/nimbus-docs": "^0.20.1",
