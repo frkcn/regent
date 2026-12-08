@@ -56,6 +56,11 @@ func (a *app) createCmd() *cobra.Command {
 				return &ui.Problem{What: err.Error()}
 			}
 			o.Name = args[0]
+			if cmd.Flags().Changed("idle-stop") {
+				if _, err := parseIdle(idleStop); err != nil {
+					return err
+				}
+			}
 			if noTailscale {
 				network = netSSH
 			}

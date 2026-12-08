@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/frkcn/regent/internal/store"
 )
 
 // FileName is the project file regent looks for.
@@ -37,11 +39,11 @@ type File struct {
 	Desktop  *bool     // nil: not set
 	CPUs     int       // 0: not set
 	Memory   string
-	Network  string // tailnet or ssh
+	Network  string // ssh (tailnet is the user's to choose)
 	IdleStop string
-	Egress   string   // guarded or open
+	Egress   string   // guarded (open is the user's to choose)
 	Allow    []string // hosts a guarded environment may reach besides the defaults
-	Ports    string   // auto or off
+	Ports    string   // off (auto is the user's to choose)
 	// Mounts are PATH[:GUEST_PATH][:ro] with PATH made absolute; each is inside Dir.
 	Mounts []string
 
@@ -113,6 +115,29 @@ func Load(path string) (*File, error) {
 	return f, nil
 }
 
+// LoadSteps reads only a project file's commands, for a reset: the rest of the file (a
+// mount that's gone, say) doesn't matter to it.
+func LoadSteps(path string) (*File, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var r raw
+	if _, err := toml.Decode(string(b), &r); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	f := &File{Path: path, Provision: nonEmpty(r.Provision), Boot: nonEmpty(r.Boot),
+		Ready: strings.TrimSpace(r.Ready), ReadyTimeout: DefaultReadyTimeout}
+	if r.ReadyTimeout != "" {
+		d, err := time.ParseDuration(r.ReadyTimeout)
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("%s: ready_timeout %q: use a duration such as 90s or 5m", path, r.ReadyTimeout)
+		}
+		f.ReadyTimeout = d
+	}
+	return f, nil
+}
+
 // Parse reads a project file's text; dir is its folder.
 func Parse(text, dir string) (*File, error) {
 	var r raw
@@ -179,9 +204,26 @@ func (f *File) check() error {
 	if f.Ports == "auto" {
 		return errors.New(`ports = "auto" isn't allowed: it would let the project take ports on this Mac; pass --ports auto yourself`)
 	}
+	if f.Egress == "open" {
+		return errors.New(`egress = "open" isn't allowed: it would undo your saved guarded default; pass --egress open yourself`)
+	}
+	if f.Name != "" {
+		if err := store.ValidName(f.Name); err != nil {
+			return fmt.Errorf("name: %w", err)
+		}
+	}
+	if f.IdleStop != "" {
+		switch f.IdleStop {
+		case "off", "never", "0":
+		default:
+			if d, err := time.ParseDuration(f.IdleStop); err != nil || d < time.Minute {
+				return fmt.Errorf("idle_stop %q: use a duration of a minute or more, such as 30m, or off", f.IdleStop)
+			}
+		}
+	}
 	for _, err := range []error{
 		oneOf("network", f.Network, "ssh"),
-		oneOf("egress", f.Egress, "guarded", "open"),
+		oneOf("egress", f.Egress, "guarded"),
 		oneOf("ports", f.Ports, "off"),
 	} {
 		if err != nil {

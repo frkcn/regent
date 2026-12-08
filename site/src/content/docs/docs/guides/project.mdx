@@ -33,10 +33,13 @@ ready_timeout = "2m"
 ```sh
 regent up              # create it, or start it if it exists
 regent up api-2        # another one from the same file
+regent up --network tailnet --share gh   # what the file can't turn on, given by you
 regent create api --file ../api/regent.toml --cpus 8   # flags win over the file
 ```
 
-`regent up` looks for `regent.toml` in the current folder, then in each folder above it.
+`regent up` looks for `regent.toml` in the current folder, then in each folder above it. If
+an environment with the file's name exists but wasn't made from this file, `regent up` stops
+rather than start it: give it another name, or name that environment to start it.
 
 ## Keys
 
@@ -46,7 +49,7 @@ regent create api --file ../api/regent.toml --cpus 8   # flags win over the file
 | `profile`, `agents`, `desktop`, `cpus`, `memory`, `idle_stop` | As the [create flags](/docs/guides/linux/#options). `agents = []` means none |
 | `network` | `ssh` only: the tailnet is yours to give (`--network tailnet`) |
 | `ports` | `off` only: forwarding to this Mac is yours to give (`--ports auto`, see [Forward ports automatically](/docs/guides/network/#forward-ports-automatically)) |
-| `egress`, `allow` | `egress = "guarded"` and extra allowed hosts. See [Guarded egress](/docs/guides/egress/) |
+| `egress`, `allow` | `guarded` only, and extra allowed hosts; `regent create` lists them. See [Guarded egress](/docs/guides/egress/) |
 | `mounts` | Folders of the project, `PATH[:GUEST_PATH][:ro]`, relative to the file |
 | `provision` | Commands run once per new system: on create and `reset` |
 | `boot` | Commands run on every start, after `provision` |
@@ -65,7 +68,8 @@ in a login shell, from the home folder. Their output goes to
 - **Provision** runs on `create` and `reset`. A fork or a snapshot restore doesn't run it again:
   their system already did.
 - **Boot** runs whenever the environment starts: on create, reset, `regent start`, and when an
-  ssh connection wakes it after an [idle stop](/docs/guides/idle-stop/). It must finish, so
+  ssh connection wakes it after an [idle stop](/docs/guides/idle-stop/) (then a failing boot
+  command is printed and the connection goes on, and `ready` doesn't run). It must finish, so
   start a long-running server in the background (`setsid -f npm run dev >~/dev.log 2>&1`).
   Starting an environment that's already running doesn't run it again.
 - **Ready** runs after them until it passes or `ready_timeout` ends.
@@ -73,8 +77,9 @@ in a login shell, from the home folder. Their output goes to
 Write them so they can run again: `reset` runs `provision` on a fresh system with the same home.
 
 When one fails, the environment stays running so you can look inside (`regent ssh NAME`).
-Fix `regent.toml` and `regent reset NAME`: reset reads the file's commands again. Your home is
-kept.
+Fix `regent.toml` and `regent reset NAME`: reset reads the file's commands again. On Linux your
+home is kept; a macOS environment keeps its home inside the machine, so it needs
+`regent reset NAME --wipe`, which starts the home over too.
 
 ## What a project file can't do
 
@@ -85,7 +90,11 @@ machine:
   `--secret` yourself if you want them.
 - It can't put the environment on your tailnet or forward its ports to this Mac: it can say
   `network = "ssh"` and `ports = "off"`, and you add `--network tailnet` or `--ports auto`.
-  Your saved defaults (`regent config`) still apply where the file says nothing.
+- It can't loosen egress: it can say `egress = "guarded"`, not `open`.
+- Your saved defaults for shared logins, the network and ports (`regent config`) don't apply
+  to an environment made from a project file: it gets no shared logins, ssh only and no
+  forwarded ports unless you pass `--share`, `--network` or `--ports` to `regent up` or
+  `regent create`.
 - It can only mount folders inside its own folder: no `..`, no `~`, no symlinks out.
 
 Its commands do run inside the environment, so read a project's `regent.toml` before you

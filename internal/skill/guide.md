@@ -60,6 +60,8 @@ When the project has a `regent.toml`, use it instead of flags: `regent up` (in t
 reset), its `boot` commands (every start) and waits for its `ready` check. If one fails, the
 environment stays up: read the error, look inside with `regent ssh`, fix `regent.toml`, then
 `regent reset NAME`. `regent create NAME --file PATH` works too; flags win over the file.
+An environment from a project file gets no shared logins, ssh only and no forwarded ports
+unless the user asks: then pass `--share`, `--network tailnet` or `--ports auto` to `regent up`.
 
 ## Run commands and move files
 

@@ -76,6 +76,11 @@ func TestParseRefuses(t *testing.T) {
 		{`ports = "all"`, "ports"},
 		{`ports = "auto"`, "--ports auto"},
 		{`network = "tailnet"`, "--network tailnet"},
+		{`egress = "open"`, "--egress open"},
+		{`name = "../x"`, "name"},
+		{`name = "Bad_Name"`, "name"},
+		{`idle_stop = "30s"`, "idle_stop"},
+		{`idle_stop = "1hr"`, "idle_stop"},
 		{`allow = ["x.com"]`, "guarded"},
 		{`cpus = -1`, "cpus"},
 		{`ready_timeout = "soon"`, "ready_timeout"},
@@ -90,6 +95,25 @@ func TestParseRefuses(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("Parse(%q) error = %v, want one mentioning %q", tt.text, err, tt.want)
 		}
+	}
+}
+
+func TestLoadStepsIgnoresTheRest(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, FileName)
+	text := "mounts = [\"gone:/home/regent/gone\"]\nprovision = [\"make\"]\nboot = [\"b\"]\nready = \"r\"\nready_timeout = \"10s\"\n"
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Fatal("Load: want an error for a mount that's gone")
+	}
+	f, err := LoadSteps(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Provision) != 1 || len(f.Boot) != 1 || f.Ready != "r" || f.ReadyTimeout != 10*time.Second {
+		t.Errorf("LoadSteps = %+v", f)
 	}
 }
 

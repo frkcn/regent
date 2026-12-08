@@ -57,9 +57,25 @@ func applyProject(cmd *cobra.Command, f *project.File, o *env.CreateOptions) err
 		vals = append(vals, struct{ flag, value string }{"agents", ag})
 	}
 	for _, v := range vals {
+		if v.flag == "allow" && flags.Lookup("egress").Value.String() != "guarded" {
+			continue // --egress open given: the file's hosts don't apply
+		}
 		if err := set(v.flag, v.value); err != nil {
 			return &ui.Problem{What: fmt.Sprintf("%s in %s: %v", v.flag, f.Path, err)}
 		}
+	}
+	// The file may come from anyone, so what reaches beyond the machine (shared logins,
+	// the tailnet, this Mac's ports) is only what's given here, not the saved defaults.
+	for _, v := range []struct{ flag, value string }{{"share", "none"}, {"network", netSSH}, {"ports", "off"}} {
+		if v.flag == "network" && flags.Changed("no-tailscale") {
+			continue
+		}
+		if err := set(v.flag, v.value); err != nil {
+			return err
+		}
+	}
+	if len(f.Allow) > 0 && flags.Lookup("egress").Value.String() == "guarded" {
+		ui.Callout(ui.Info, "regent.toml lets it reach "+strings.Join(f.Allow, ", "), "besides the hosts guarded environments always reach")
 	}
 	if !flags.Changed("mount") {
 		for _, m := range f.Mounts {
@@ -87,9 +103,9 @@ func projectSteps(e *store.Env) (*env.Steps, error) {
 		ui.Callout(ui.Info, e.Project+" is gone", "running the commands kept from when "+e.Name+" was made")
 		return nil, nil
 	}
-	f, err := loadProject(e.Project)
+	f, err := project.LoadSteps(e.Project)
 	if err != nil {
-		return nil, err
+		return nil, &ui.Problem{What: "Can't use " + e.Project, Why: err.Error(), Fix: "fix the file, then reset again"}
 	}
 	s := stepsFrom(f)
 	return &s, nil
@@ -97,6 +113,7 @@ func projectSteps(e *store.Env) (*env.Steps, error) {
 
 func (a *app) upCmd() *cobra.Command {
 	var path string
+	passed := []string{"share", "network", "ports", "egress", "protect"}
 	cmd := &cobra.Command{
 		Use:   "up [NAME]",
 		Short: "Create or start this project's environment, from its regent.toml",
@@ -124,8 +141,18 @@ func (a *app) upCmd() *cobra.Command {
 				name = args[0]
 			}
 			if e, err := store.Load(name); err == nil {
-				if e.Project != "" && e.Project != f.Path {
-					ui.Callout(ui.Warning, name+" was made from "+e.Project, "starting it as it is; pass a NAME to make another")
+				if e.Project != f.Path {
+					from := "without a project file"
+					if e.Project != "" {
+						from = "from " + e.Project
+					}
+					if len(args) == 0 {
+						// The name came from the file: don't hand it an environment it didn't make.
+						return &ui.Problem{What: "An environment named " + name + " already exists",
+							Why: "it was made " + from + ", not from " + f.Path,
+							Fix: "regent up NEW-NAME to make this project's environment, or regent up " + name + " to start that one"}
+					}
+					ui.Callout(ui.Warning, name+" was made "+from, "starting it as it is")
 				}
 				if liveState(e) == "running" {
 					t := ui.Stdout
@@ -141,9 +168,22 @@ func (a *app) upCmd() *cobra.Command {
 			if err := create.Flags().Set("file", f.Path); err != nil {
 				return err
 			}
+			for _, name := range passed {
+				if fl := cmd.Flags().Lookup(name); fl.Changed {
+					if err := create.Flags().Set(name, fl.Value.String()); err != nil {
+						return err
+					}
+				}
+			}
 			return create.RunE(create, []string{name})
 		},
 	}
 	cmd.Flags().StringVarP(&path, "file", "f", "", "the project file (default: regent.toml here or in a folder above)")
+	// What a project file can't turn on, given here for a new environment (as create takes them).
+	cmd.Flags().String("share", "", "logins and settings to share, as regent create --share (default: none)")
+	cmd.Flags().String("network", "", "tailnet or ssh, as regent create --network (default: ssh)")
+	cmd.Flags().String("ports", "", "auto or off, as regent create --ports (default: off)")
+	cmd.Flags().String("egress", "", "guarded or open, as regent create --egress")
+	cmd.Flags().Bool("protect", false, "protect it, as regent create --protect")
 	return cmd
 }
