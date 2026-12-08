@@ -12,7 +12,10 @@ home=/home/regent
 if [ ! -e "$home/.regent-home" ]; then
   cp -a /etc/skel/. "$home/" 2>/dev/null || true
   touch "$home/.regent-home"
-  chown -R regent:regent "$home"
+  # Only what was just copied, not chown -R: a host folder mounted inside the home
+  # (--mount, perhaps read-only) isn't the volume's to own.
+  (cd /etc/skel && find . -mindepth 1) | while IFS= read -r f; do chown -h regent:regent "$home/${f#./}"; done
+  chown regent:regent "$home/.regent-home"
 fi
 chown regent:regent "$home"
 chmod 0755 "$home"
