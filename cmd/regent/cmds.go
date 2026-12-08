@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -759,6 +760,11 @@ func parseMounts(specs []string) ([]string, error) {
 		if len(parts) == 2 {
 			guest = parts[1]
 		}
+		if kept := coversRegent(guest); kept != "" {
+			return nil, &ui.Problem{What: fmt.Sprintf("--mount %q would cover %s", s, kept),
+				Why: "regent keeps the environment's ssh key and state there, so it couldn't start",
+				Fix: "mount it somewhere else, such as /home/regent/" + filepath.Base(host)}
+		}
 		spec := host + ":" + guest
 		if ro {
 			spec += ":ro"
@@ -768,6 +774,18 @@ func parseMounts(specs []string) ([]string, error) {
 		out = append(out, spec)
 	}
 	return out, nil
+}
+
+// coversRegent returns the folder of regent's own files in a Linux guest that a mount at
+// guest would cover (it or a folder above it), or "".
+func coversRegent(guest string) string {
+	g := path.Clean("/" + guest)
+	for _, kept := range []string{"/home/regent/.ssh", "/home/regent/.config/regent"} {
+		if g == kept || strings.HasPrefix(kept, strings.TrimSuffix(g, "/")+"/") {
+			return kept
+		}
+	}
+	return ""
 }
 
 func expandHome(p string) string {

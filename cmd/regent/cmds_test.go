@@ -23,3 +23,20 @@ func TestRmNoticeSaysSharedLoginsStay(t *testing.T) {
 		t.Errorf("without shared items:\n%s", got)
 	}
 }
+
+func TestCoversRegent(t *testing.T) {
+	for _, tt := range []struct{ guest, want string }{
+		{"/home/regent/app", ""},
+		{"/home/regent/.config/nvim", ""},
+		{"/home/regent/.bashrc", ""},
+		{"/home/regent/.config", "/home/regent/.config/regent"},
+		{"/home/regent/.config/regent", "/home/regent/.config/regent"},
+		{"/home/regent", "/home/regent/.ssh"},
+		{"/home/regent/.ssh/", "/home/regent/.ssh"},
+		{"/", "/home/regent/.ssh"},
+	} {
+		if got := coversRegent(tt.guest); got != tt.want {
+			t.Errorf("coversRegent(%q) = %q, want %q", tt.guest, got, tt.want)
+		}
+	}
+}

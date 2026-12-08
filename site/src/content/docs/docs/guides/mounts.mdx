@@ -16,3 +16,7 @@ regent create app --mount ~/code/app:ro               # read-only
 Repeat `--mount` for more folders. Anything in the environment, agents included, can change a
 writable mount's files on your Mac. For an agent you don't want touching your checkout, mount
 it read-only or copy it in with `rsync`.
+
+A mount can't cover `~/.ssh` or `~/.config/regent` (so not the home itself or `~/.config`
+either): regent keeps the environment's ssh key and state there. Mount inside them instead,
+such as `~/.config/nvim`.
