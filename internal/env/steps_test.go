@@ -80,6 +80,13 @@ func TestStepsRunWhenTheyShould(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("start while running (boot ran already)")
+	if err := Stop(ctx, r.deps, "dev", progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Wake(ctx, r.deps, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	want("wake (no ready check: a connection is waiting)", "b1")
 	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{}, progress.Nop{}); err != nil {
 		t.Fatal(err)
 	}
@@ -157,6 +164,29 @@ func TestFailingStepKeepsTheEnvironment(t *testing.T) {
 				t.Errorf("log %s lacks the output: %q", se.Log, b)
 			}
 		})
+	}
+}
+
+func TestWakeWithAFailingBootStillRuns(t *testing.T) {
+	r := newRig(t)
+	g := &guestSteps{}
+	g.attach(r)
+	ctx := context.Background()
+	o := opts("dev")
+	o.Steps = Steps{Boot: []string{"b1"}}
+	if _, err := Create(ctx, r.deps, o, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Stop(ctx, r.deps, "dev", progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	g.fail = map[string]error{"b1": errors.New("exit status 1")}
+	_, err := Wake(ctx, r.deps, "dev")
+	if KindOf(err) != Project {
+		t.Fatalf("err = %v, want kind Project", err)
+	}
+	if m := r.vm.Machines["regent-dev"]; m == nil || m.State != "running" {
+		t.Fatal("the machine isn't running after a failed boot command")
 	}
 }
 

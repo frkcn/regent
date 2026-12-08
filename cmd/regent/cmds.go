@@ -198,12 +198,13 @@ func (a *app) startCmd() *cobra.Command {
 			p, rep := a.progress()
 			res, err := env.Start(cmd.Context(), a.deps(), args[0], wait, rep)
 			p.Stop()
-			if err != nil {
+			if err != nil && (env.KindOf(err) != env.Project || res == nil) {
 				return err
 			}
+			// A failing project command leaves it running: report that, then the failure.
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
-			return nil
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the tailnet HTTPS certificate (up to 5 minutes)")
@@ -352,15 +353,20 @@ func (a *app) resetCmd() *cobra.Command {
 				_ = syncPolicy(cfg)
 			}
 			p.Stop()
-			if err != nil {
+			if err != nil && (env.KindOf(err) != env.Project || res == nil) {
 				status("error", "Resetting "+name+" failed: "+failure(err))
 				notice("Resetting "+name+" failed", failure(err), "")
 				return err
 			}
-			status("done", name+" is reset: rebuilt from a fresh image")
-			notice(name+" is reset", "Rebuilt from a fresh image; the home is kept", name)
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
+			if err != nil { // a project command failed; the environment runs
+				status("error", name+" is reset, but "+failure(err))
+				notice(name+" is reset, but a project command failed", failure(err), name)
+				return err
+			}
+			status("done", name+" is reset: rebuilt from a fresh image")
+			notice(name+" is reset", "Rebuilt from a fresh image; the home is kept", name)
 			return nil
 		},
 	}

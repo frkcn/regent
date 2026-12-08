@@ -41,6 +41,7 @@ regent create dev --protect     # protected from the start
 regent unprotect dev            # asks you to type the name
 ```
 
-`unprotect` has no flag to skip its question and fails without a terminal, so an agent can't
-turn protection off. `regent ls` marks protected environments, and `ls --json` has
+`unprotect` has no flag to skip its question and fails without a terminal, so an agent
+working through a shell can't turn protection off by mistake. It guards against mistakes,
+not against someone set on deleting the environment. `regent ls` marks protected environments, and `ls --json` has
 `"protected": true`.

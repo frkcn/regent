@@ -67,5 +67,5 @@ Run `regent` on its own for help. Global flags: `-q` (one live line instead of e
 - `regent ls --json` and `regent doctor --json` have stable schemas.
 - Without a terminal Regent never asks: a missing choice fails with the flag to add, and
   `rm` needs `--yes`.
-- `regent unprotect` always asks a person to type the name, so an agent can't undo `protect`.
+- `regent unprotect` always asks a person to type the name, and fails without a terminal.
 - Output follows `NO_COLOR`, `TERM=dumb` and `REGENT_ASCII=1`.

@@ -84,8 +84,6 @@ func stepProblem(name string, se *env.StepError) *ui.Problem {
 	switch se.Stage {
 	case "ready":
 		what = fmt.Sprintf("%s didn't pass its ready check %q", name, firstLine(se.Command))
-	case "boot":
-		fix = fmt.Sprintf("fix regent.toml, then regent stop %s && regent start %s", name, name)
 	}
 	return &ui.Problem{What: what,
 		Why: se.Output + "\n\n" + name + " is running, so you can look inside: regent ssh " + name + "\nFull output: " + se.Log,

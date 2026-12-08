@@ -20,7 +20,7 @@ The installed binary is the authority: `regent --help` and `regent COMMAND --hel
   wants to keep it. Never delete an environment you didn't create unless asked.
 - A protected environment (`"protected": true` in `ls --json`) refuses `rm`, `reset --wipe` and
   `snapshot restore`. That's the user's choice: don't work around it, and don't ask to unprotect
-  it unless the user wants it gone. Only they can run `regent unprotect`.
+  it unless the user wants it gone. `regent unprotect` is for the user to run (it asks them).
 - Long commands (create, reset) print progress on stderr; add `-q` for one line. The first
   create with a new combination of profile, agents and desktop builds an image: give it a
   10-minute timeout. Later ones take seconds.

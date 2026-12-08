@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"os"
@@ -168,12 +170,19 @@ func (a *app) servePorts(ctx context.Context) error {
 	}
 }
 
+// portsSocket is the control socket for environment name: a short name, since ssh binds
+// a temporary name about 17 characters longer and macOS limits socket paths to 104 bytes.
+func portsSocket(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return filepath.Join(portsDir(), hex.EncodeToString(sum[:6])+".sock")
+}
+
 // startSession opens the control connection to e, or returns nil when it isn't up within
 // a few seconds (the watcher tries again on its next look).
 func startSession(ctx context.Context, e *store.Env, ip string) *portSession {
 	sctx, cancel := context.WithCancel(ctx)
 	s := &portSession{
-		ssh:    portfwd.SSH{R: sys, Alias: e.ContainerName(), Socket: filepath.Join(store.Dir(e.Name), "ports.sock")},
+		ssh:    portfwd.SSH{R: sys, Alias: e.ContainerName(), Socket: portsSocket(e.Name)},
 		ip:     ip,
 		cancel: cancel,
 		done:   make(chan struct{}),

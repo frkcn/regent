@@ -210,6 +210,7 @@ func syncInstalled() {
 	agents := filepath.Join(home, "Library", "LaunchAgents")
 	if _, err := os.Stat(filepath.Join(agents, "dev.regent.idle.plist")); err == nil {
 		_ = ensureIdleService() // also rewrites the ssh entries
+		_ = ensurePortsService()
 	} else {
 		refreshSSH(envs)
 	}

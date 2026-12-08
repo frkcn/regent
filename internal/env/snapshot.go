@@ -156,7 +156,7 @@ func TakeSnapshot(ctx context.Context, d Deps, name, snap string, rep progress.R
 		}
 		if wasRunning {
 			// start, not Start: this call holds the lock.
-			_, _ = start(context.WithoutCancel(ctx), d, name, false, progress.Nop{})
+			_, _ = start(context.WithoutCancel(ctx), d, name, false, true, progress.Nop{})
 		}
 		return nil, &Error{Op: "snapshot", Env: name, Err: err}
 	}
@@ -195,7 +195,7 @@ func TakeSnapshot(ctx context.Context, d Deps, name, snap string, rep progress.R
 		return fail(err)
 	}
 	if wasRunning {
-		if _, err := start(ctx, d, name, false, rep); err != nil {
+		if _, err := start(ctx, d, name, false, true, rep); err != nil {
 			return s, err
 		}
 	}

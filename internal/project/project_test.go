@@ -30,12 +30,12 @@ provision = ["sudo apt-get install -y postgresql", "  ", "cd ~/app && npm ci"]
 boot = ["sudo service postgresql start"]
 ready = "pg_isready"
 ready_timeout = "90s"
-ports = "auto"
+ports = "off"
 `, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Name != "api" || f.Ports != "auto" || f.CPUs != 8 || f.Memory != "16G" || !*f.Desktop || len(*f.Agents) != 1 {
+	if f.Name != "api" || f.Ports != "off" || f.CPUs != 8 || f.Memory != "16G" || !*f.Desktop || len(*f.Agents) != 1 {
 		t.Errorf("fields: %+v", f)
 	}
 	wantMounts := []string{dir + ":/home/regent/app", filepath.Join(dir, "src") + ":ro"}
@@ -74,6 +74,8 @@ func TestParseRefuses(t *testing.T) {
 		{`network = "wifi"`, "network"},
 		{`egress = "closed"`, "egress"},
 		{`ports = "all"`, "ports"},
+		{`ports = "auto"`, "--ports auto"},
+		{`network = "tailnet"`, "--network tailnet"},
 		{`allow = ["x.com"]`, "guarded"},
 		{`cpus = -1`, "cpus"},
 		{`ready_timeout = "soon"`, "ready_timeout"},

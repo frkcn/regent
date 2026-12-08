@@ -3,8 +3,8 @@
 // guest (provision, boot, ready).
 //
 // The file usually comes with a repository someone cloned, so it can only shape the
-// disposable machine: it can't share the user's logins or secrets, and it can't mount
-// anything outside its own folder.
+// disposable machine: it can't share the user's logins or secrets, put the machine on
+// their tailnet, forward its ports to this Mac, or mount anything outside its own folder.
 package project
 
 import (
@@ -171,10 +171,18 @@ func (f *File) check() error {
 		}
 		return fmt.Errorf("%s %q: use %s", key, v, strings.Join(ok, " or "))
 	}
+	// A project can narrow what create does, never widen it past this Mac's VM: being on
+	// the user's tailnet and holding ports on the Mac are theirs to give, with a flag.
+	if f.Network == "tailnet" {
+		return errors.New(`network = "tailnet" isn't allowed: it would put the project's commands on your tailnet; pass --network tailnet yourself`)
+	}
+	if f.Ports == "auto" {
+		return errors.New(`ports = "auto" isn't allowed: it would let the project take ports on this Mac; pass --ports auto yourself`)
+	}
 	for _, err := range []error{
-		oneOf("network", f.Network, "tailnet", "ssh"),
+		oneOf("network", f.Network, "ssh"),
 		oneOf("egress", f.Egress, "guarded", "open"),
-		oneOf("ports", f.Ports, "auto", "off"),
+		oneOf("ports", f.Ports, "off"),
 	} {
 		if err != nil {
 			return err

@@ -322,7 +322,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		err = wrap("create", o.Name, err)
 	}
 	// A fork's system already ran the provision commands.
-	return withSteps(ctx, "create", d, e, o.FromImage == "", rep, res, err)
+	return withSteps(ctx, "create", d, e, o.FromImage == "", true, rep, res, err)
 }
 
 // rollback undoes a failed create: the machine, its registrations and metadata, and the
@@ -638,7 +638,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 		err = wrap("reset", name, err)
 	}
 	// A snapshot's system already ran the provision commands.
-	return withSteps(ctx, "reset", d, e, o.Image == "", rep, res, err)
+	return withSteps(ctx, "reset", d, e, o.Image == "", true, rep, res, err)
 }
 
 // deleteUnusedImage deletes image when no environment or snapshot uses it and no create
@@ -680,11 +680,24 @@ func Start(ctx context.Context, d Deps, name string, waitHTTPS bool, rep progres
 		return nil, &Error{Op: "start", Env: name, Kind: Other, Err: err}
 	}
 	defer release()
-	return start(ctx, d, name, waitHTTPS, rep)
+	return start(ctx, d, name, waitHTTPS, true, rep)
 }
 
-// start is Start for a caller that holds name's lock.
-func start(ctx context.Context, d Deps, name string, waitHTTPS bool, rep progress.Reporter) (*Result, error) {
+// Wake is Start for a connection that's waiting (regent ssh-proxy): the project's boot
+// commands run, as on any start, but not its ready check, which could take longer than
+// the connection waits. A failing boot command is a Project error; the machine runs.
+func Wake(ctx context.Context, d Deps, name string) (*Result, error) {
+	release, err := lockExisting(ctx, name)
+	if err != nil {
+		return nil, &Error{Op: "start", Env: name, Kind: Other, Err: err}
+	}
+	defer release()
+	return start(ctx, d, name, false, false, progress.Nop{})
+}
+
+// start is Start for a caller that holds name's lock; ready runs the project's ready
+// check.
+func start(ctx context.Context, d Deps, name string, waitHTTPS, ready bool, rep progress.Reporter) (*Result, error) {
 	e, err := load("start", name)
 	if err != nil {
 		return nil, err
@@ -724,7 +737,7 @@ func start(ctx context.Context, d Deps, name string, waitHTTPS bool, rep progres
 	if info.State == "running" {
 		return res, err // already booted: its boot commands ran then
 	}
-	return withSteps(ctx, "start", d, e, false, rep, res, err)
+	return withSteps(ctx, "start", d, e, false, ready, rep, res, err)
 }
 
 func httpsWait(wait bool) time.Duration {

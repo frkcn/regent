@@ -16,7 +16,6 @@ agents = ["claude-code"]
 cpus = 4
 memory = "8G"
 network = "ssh"
-ports = "auto"                     # servers in it appear at http://localhost:PORT
 mounts = [".:/home/regent/app"]    # this folder, at ~/app inside
 
 # Once per new system: on create and on reset.
@@ -44,8 +43,9 @@ regent create api --file ../api/regent.toml --cpus 8   # flags win over the file
 | Key | What it does |
 | --- | --- |
 | `name` | The environment `regent up` makes. Default: the folder's name |
-| `profile`, `agents`, `desktop`, `cpus`, `memory`, `network`, `idle_stop` | As the [create flags](/docs/guides/linux/#options). `agents = []` means none |
-| `ports` | `auto` forwards its ports to this Mac as they open. See [Forward ports automatically](/docs/guides/network/#forward-ports-automatically) |
+| `profile`, `agents`, `desktop`, `cpus`, `memory`, `idle_stop` | As the [create flags](/docs/guides/linux/#options). `agents = []` means none |
+| `network` | `ssh` only: the tailnet is yours to give (`--network tailnet`) |
+| `ports` | `off` only: forwarding to this Mac is yours to give (`--ports auto`, see [Forward ports automatically](/docs/guides/network/#forward-ports-automatically)) |
 | `egress`, `allow` | `egress = "guarded"` and extra allowed hosts. See [Guarded egress](/docs/guides/egress/) |
 | `mounts` | Folders of the project, `PATH[:GUEST_PATH][:ro]`, relative to the file |
 | `provision` | Commands run once per new system: on create and `reset` |
@@ -83,6 +83,9 @@ machine:
 
 - It can't share your logins (`share`) or give it your secrets (`secrets`). Pass `--share` or
   `--secret` yourself if you want them.
+- It can't put the environment on your tailnet or forward its ports to this Mac: it can say
+  `network = "ssh"` and `ports = "off"`, and you add `--network tailnet` or `--ports auto`.
+  Your saved defaults (`regent config`) still apply where the file says nothing.
 - It can only mount folders inside its own folder: no `..`, no `~`, no symlinks out.
 
 Its commands do run inside the environment, so read a project's `regent.toml` before you

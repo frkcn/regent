@@ -68,11 +68,15 @@ func (e *StepError) Unwrap() error { return e.Err }
 // LogPath is where an environment's project commands write their output.
 func LogPath(name string) string { return filepath.Join(store.Dir(name), "project.log") }
 
-// runSteps runs e's provision (when provision is set), boot and ready commands.
-func runSteps(ctx context.Context, d Deps, e *store.Env, provision bool, rep progress.Reporter) error {
+// runSteps runs e's provision (when provision is set), boot and ready (when ready is set)
+// commands.
+func runSteps(ctx context.Context, d Deps, e *store.Env, provision, ready bool, rep progress.Reporter) error {
 	s := stepsOf(e)
 	if !provision {
 		s.Provision = nil
+	}
+	if !ready {
+		s.Ready = ""
 	}
 	if s.empty() {
 		return nil
@@ -187,11 +191,11 @@ func tail(s string, n int) string {
 // withSteps runs e's steps after a connect that returned res and err: when only the
 // tailnet failed, the environment works over ssh, so they run then too. A step's error
 // comes before the tailnet's.
-func withSteps(ctx context.Context, op string, d Deps, e *store.Env, provision bool, rep progress.Reporter, res *Result, err error) (*Result, error) {
+func withSteps(ctx context.Context, op string, d Deps, e *store.Env, provision, ready bool, rep progress.Reporter, res *Result, err error) (*Result, error) {
 	if err != nil && KindOf(err) != Enroll {
 		return res, err
 	}
-	if serr := runSteps(ctx, d, e, provision, rep); serr != nil {
+	if serr := runSteps(ctx, d, e, provision, ready, rep); serr != nil {
 		var se *StepError
 		if errors.As(serr, &se) {
 			return res, &Error{Op: op, Env: e.Name, Kind: Project, Err: se}
