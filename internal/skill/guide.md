@@ -32,7 +32,7 @@ The installed binary is the authority: `regent --help` and `regent COMMAND --hel
 ## See what exists
 
 ```bash
-regent ls --json      # name, state (running/stopped), profile, ip, agents, tailnet_url, cpus, memory, desktop, protected
+regent ls --json      # name, state (running/stopped), profile, ip, agents, tailnet_url, cpus, memory, desktop, protected, auto_ports, ports
 ```
 
 ## Create
@@ -48,6 +48,8 @@ regent create NAME --profile linux --agents none --network ssh --share none --id
 - `--agents`: coding agents to install inside (`claude-code`, `codex`, ... see `regent agents ls`), or `none`.
 - `--share`: the user's logins and settings to share with it (`regent share ls`), or `none`.
 - `--network ssh` (this Mac only) or `tailnet` (also from the user's other devices).
+- `--ports auto` (Linux): servers in it show up at http://localhost:PORT on this Mac by themselves.
+- `--protect`: `rm`, `reset --wipe` and `snapshot restore` refuse it.
 - `--cpus 4 --memory 8G`, `--egress guarded` (internet only through regent's allowlist proxy),
   `--mount ~/code/app:/home/regent/app` (share a host folder; add `:ro` for read-only).
 
@@ -78,6 +80,10 @@ macOS; both have passwordless sudo. Non-interactive ssh commands don't read logi
 for tools installed by regent (node, npm globals, screen-relay) use `bash -lc '...'`.
 
 ## Ports
+
+If `regent ls --json` shows `"auto_ports": true`, servers you start in the environment are
+already at http://localhost:PORT on this Mac within a few seconds; its `ports` lists them.
+Otherwise forward by hand, or turn it on with `regent ports NAME auto` (Linux).
 
 ```bash
 regent forward NAME 3000            # http://localhost:3000 on this Mac until stopped; run it in the background

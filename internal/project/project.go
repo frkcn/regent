@@ -41,6 +41,7 @@ type File struct {
 	IdleStop string
 	Egress   string   // guarded or open
 	Allow    []string // hosts a guarded environment may reach besides the defaults
+	Ports    string   // auto or off
 	// Mounts are PATH[:GUEST_PATH][:ro] with PATH made absolute; each is inside Dir.
 	Mounts []string
 
@@ -62,6 +63,7 @@ type raw struct {
 	IdleStop     string    `toml:"idle_stop"`
 	Egress       string    `toml:"egress"`
 	Allow        []string  `toml:"allow"`
+	Ports        string    `toml:"ports"`
 	Mounts       []string  `toml:"mounts"`
 	Provision    []string  `toml:"provision"`
 	Boot         []string  `toml:"boot"`
@@ -133,7 +135,7 @@ func Parse(text, dir string) (*File, error) {
 	f := &File{
 		Dir: dir, Name: r.Name, Profile: r.Profile, Agents: r.Agents, Desktop: r.Desktop,
 		CPUs: r.CPUs, Memory: r.Memory, Network: r.Network, IdleStop: r.IdleStop,
-		Egress: r.Egress, Allow: r.Allow,
+		Egress: r.Egress, Allow: r.Allow, Ports: r.Ports,
 		Provision: nonEmpty(r.Provision), Boot: nonEmpty(r.Boot), Ready: strings.TrimSpace(r.Ready),
 		ReadyTimeout: DefaultReadyTimeout,
 	}
@@ -172,6 +174,7 @@ func (f *File) check() error {
 	for _, err := range []error{
 		oneOf("network", f.Network, "tailnet", "ssh"),
 		oneOf("egress", f.Egress, "guarded", "open"),
+		oneOf("ports", f.Ports, "auto", "off"),
 	} {
 		if err != nil {
 			return err

@@ -16,6 +16,7 @@ agents = ["claude-code"]
 cpus = 4
 memory = "8G"
 network = "ssh"
+ports = "auto"                     # servers in it appear at http://localhost:PORT
 mounts = [".:/home/regent/app"]    # this folder, at ~/app inside
 
 # Once per new system: on create and on reset.
@@ -44,6 +45,7 @@ regent create api --file ../api/regent.toml --cpus 8   # flags win over the file
 | --- | --- |
 | `name` | The environment `regent up` makes. Default: the folder's name |
 | `profile`, `agents`, `desktop`, `cpus`, `memory`, `network`, `idle_stop` | As the [create flags](/docs/guides/linux/#options). `agents = []` means none |
+| `ports` | `auto` forwards its ports to this Mac as they open. See [Forward ports automatically](/docs/guides/network/#forward-ports-automatically) |
 | `egress`, `allow` | `egress = "guarded"` and extra allowed hosts. See [Guarded egress](/docs/guides/egress/) |
 | `mounts` | Folders of the project, `PATH[:GUEST_PATH][:ro]`, relative to the file |
 | `provision` | Commands run once per new system: on create and `reset` |

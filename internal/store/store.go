@@ -44,6 +44,7 @@ type Env struct {
 	ProxyPort   int      `json:"proxy_port,omitempty"`   // the proxy's loopback port for it
 	IdleStop    string   `json:"idle_stop,omitempty"`    // stop after this long idle (Go duration); empty: never
 	Protected   bool     `json:"protected,omitempty"`    // rm, reset --wipe and snapshot restore refuse it
+	Ports       string   `json:"ports,omitempty"`        // "auto": its listening ports are forwarded to this Mac
 	// Project is the regent.toml it was made from; Provision, Boot, Ready and ReadyTimeout
 	// are that file's commands, kept so reset and start run them without it.
 	Project      string   `json:"project,omitempty"`

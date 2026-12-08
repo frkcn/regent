@@ -35,6 +35,7 @@ func (a *app) createCmd() *cobra.Command {
 		guard       guardFlags
 		idleStop    string
 		file        string
+		ports       string
 	)
 	cmd := &cobra.Command{
 		Use:     "create NAME",
@@ -69,7 +70,11 @@ func (a *app) createCmd() *cobra.Command {
 			if guard.egress == "" && o.Profile == "linux" {
 				guard.egress = c.egress
 			}
-			if prof, _ := profiles.Get(o.Profile); prof.Backend == "tart" {
+			prof, _ := profiles.Get(o.Profile)
+			if o.Ports, err = portsFor(ports, cmd.Flags().Changed("ports"), prof.Backend); err != nil {
+				return err
+			}
+			if prof.Backend == "tart" {
 				if err := ensureMac(cmd.Context(), prof); err != nil {
 					return err
 				}
@@ -130,6 +135,11 @@ func (a *app) createCmd() *cobra.Command {
 			if err := setIdle(o.Name, idle, given); err != nil {
 				fmt.Fprintf(os.Stderr, "%s idle stop: %v\n", ui.Stderr.Paint(ui.Warning, ui.Stderr.G(ui.GWarning)), err)
 			}
+			if o.Ports != "" {
+				if err := ensurePortsService(); err != nil {
+					fmt.Fprintf(os.Stderr, "%s port forwarding: %v\n", ui.Stderr.Paint(ui.Warning, ui.Stderr.G(ui.GWarning)), err)
+				}
+			}
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
 			if stepErr != nil {
@@ -162,6 +172,7 @@ func (a *app) createCmd() *cobra.Command {
 	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate (up to 5 minutes) instead of finishing it in the background")
 	f.BoolVar(&o.Refresh, "refresh", false, "build a fresh image without the build cache: the latest system packages and agents")
 	f.StringVar(&agents, "agents", "", "agents to install: IDs separated by commas, \"detected\" (those on this Mac) or \"none\"; default: your saved default, else ask (see regent agents ls)")
+	f.StringVar(&ports, "ports", "", "auto: forward the ports servers open in it to this Mac's localhost as they open; off; default: your saved default (regent config set ports)")
 	f.StringVarP(&file, "file", "f", "", "create what a project file (regent.toml) describes; flags given here win over it")
 	f.BoolVar(&o.Protected, "protect", false, "protect it: rm, reset --wipe and snapshot restore refuse it until a person runs regent unprotect")
 	return cmd
@@ -476,6 +487,9 @@ func (a *app) rmCmd() *cobra.Command {
 			if out.Env.IdleStop != "" {
 				_ = ensureIdleService() // the idle watcher goes with the last environment using it
 			}
+			if out.Env.Ports != "" {
+				_ = ensurePortsService() // and the port watcher
+			}
 			if out.Env.Tailscale && !out.DeviceDeleted {
 				// Without the API, signing out expires the node key but leaves the device listed.
 				msg := fmt.Sprintf("The tailnet device %s is still listed", out.Env.ContainerName())
@@ -679,6 +693,9 @@ func (a *app) printResult(r *env.Result, took time.Duration) {
 		fmt.Printf("  %s  %s\n", t.Dim("herdr  "), "a saved machine: "+e.Name)
 	}
 	fmt.Printf("  %s  regent ssh %s  %s\n", t.Dim("Shell  "), e.Name, t.Dim("(or ssh "+e.ContainerName()+")"))
+	if e.Ports == "auto" {
+		fmt.Printf("  %s  %s %s\n", t.Dim("Ports  "), "servers in it show up at http://localhost:PORT", t.Dim("(regent ports "+e.Name+")"))
+	}
 	if len(e.Share) > 0 {
 		fmt.Printf("  %s  %s\n", t.Dim("Shared "), shareNames(e.Share))
 		var todo []string

@@ -40,6 +40,7 @@ func applyProject(cmd *cobra.Command, f *project.File, o *env.CreateOptions) err
 		{"network", f.Network},
 		{"idle-stop", f.IdleStop},
 		{"egress", f.Egress},
+		{"ports", f.Ports},
 		{"allow", strings.Join(f.Allow, ",")},
 	}
 	if f.CPUs > 0 {

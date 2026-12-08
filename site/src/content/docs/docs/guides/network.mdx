@@ -1,6 +1,6 @@
 ---
 title: Reach an environment
-description: ssh from this Mac, your tailnet from your other devices, and forwarded ports.
+description: ssh from this Mac, your tailnet from your other devices, and forwarded ports, by hand or automatically.
 sidebar:
   order: 4
 ---
@@ -46,3 +46,33 @@ regent forward dev 8080 --open       # and open it in the browser
 
 The forward runs until Ctrl-C. It goes through Rex when it's installed (and shows there),
 otherwise over ssh.
+
+## Forward ports automatically
+
+```sh
+regent ports dev auto            # or: regent create dev --ports auto
+regent ports dev                 # what's forwarded now
+regent config set ports auto     # for every new environment
+```
+
+With `ports auto`, a server that starts listening in the environment is at
+`http://localhost:PORT` on this Mac within a couple of seconds, and the forward goes away when
+the server stops. Nobody has to run `regent forward`, which helps most when an agent starts a
+dev server. This is how Lima's port forwarding works too.
+
+- Ports from 1024 up. sshd and the desktop's own ports (8080, 9222) are left out.
+- Only this Mac's `127.0.0.1`, never your network.
+- A port this Mac already uses isn't taken. `regent ports NAME` lists it as in use, and it's
+  forwarded once it's free. Use `regent forward NAME PORT:OTHER_PORT` to reach it on another
+  port meanwhile.
+- Servers that listen only on the environment's localhost (Vite, for example) work too.
+- Linux environments only. For macOS, use `regent forward`.
+
+A background service (`dev.regent.ports`, a launchd agent) does the forwarding over one ssh
+connection per running environment. It never wakes a stopped one. It runs while any environment
+has `ports auto` and is removed with the last one. Its log is
+`~/.local/state/regent/_ports/ports.log`, and `regent ls --json` lists each environment's
+forwarded ports under `ports`.
+
+Forwarded connections don't count as use for [idle stop](/docs/guides/idle-stop/): an environment
+used only from a browser on this Mac still stops when it's idle.

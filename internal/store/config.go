@@ -66,6 +66,8 @@ type Create struct {
 	Share *[]string `toml:"share,omitempty"`
 	// IdleStop stops new environments after this long idle (e.g. 30m); empty: never.
 	IdleStop string `toml:"idle_stop,omitempty"`
+	// Ports "auto" forwards new environments' listening ports to this Mac; empty: off.
+	Ports string `toml:"ports,omitempty"`
 	// Git "off" means regent leaves git to each environment: no shared identity, and
 	// regent create doesn't ask for one.
 	Git string `toml:"git,omitempty"`

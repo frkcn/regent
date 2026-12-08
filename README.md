@@ -52,6 +52,8 @@ adds Tart for macOS machines. [Rex](https://www.superlogical.com/rex) and herdr 
   `regent protect` keeps the machines you care about from being deleted, by you or an agent.
 - **Only the hosts you allow.** `--egress guarded` keeps a machine's internet to an allowlist, and API
   keys out of its reach.
+- **Ports just appear.** With `--ports auto`, a dev server started in a machine is at `localhost:PORT` on
+  your Mac.
 - **Sleeps when idle.** `regent idle dev 30m`. The next ssh, from you or an agent, wakes it.
 - **One file per project.** A `regent.toml` describes the machine and the commands that set it up;
   `regent up` makes it.

@@ -274,6 +274,7 @@ func (a *app) configCmd() *cobra.Command {
 				{t.Bold("git"), git},
 				{t.Bold("rex-app"), rexApp},
 				{t.Bold("idle-stop"), orOff(cfg.Create.IdleStop)},
+				{t.Bold("ports"), orOff(cfg.Create.Ports)},
 				{t.Bold("tailnet"), creds},
 			})
 			fmt.Println(t.Dim("\n" + store.ConfigPath()))
@@ -281,8 +282,8 @@ func (a *app) configCmd() *cobra.Command {
 		},
 	}
 	cmd.AddCommand(&cobra.Command{
-		Use:   "set network|agents|share|git|rex-app|idle-stop VALUE",
-		Short: "Set a default: network tailnet|ssh, agents ID,ID|detected|none, share ITEM,ITEM|none, git 'Name <email>'|off, rex-app copy|off, idle-stop 30m|off",
+		Use:   "set network|agents|share|git|rex-app|idle-stop|ports VALUE",
+		Short: "Set a default: network tailnet|ssh, agents ID,ID|detected|none, share ITEM,ITEM|none, git 'Name <email>'|off, rex-app copy|off, idle-stop 30m|off, ports auto|off",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := store.LoadConfig()
@@ -343,8 +344,12 @@ func (a *app) configCmd() *cobra.Command {
 				if cfg.Create.IdleStop, err = parseIdle(args[1]); err != nil {
 					return err
 				}
+			case "ports":
+				if cfg.Create.Ports, err = parsePorts(args[1]); err != nil {
+					return err
+				}
 			default:
-				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network, agents, share, git, rex-app or idle-stop (tailnet credentials: regent tailnet setup)"}
+				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network, agents, share, git, rex-app, idle-stop or ports (tailnet credentials: regent tailnet setup)"}
 			}
 			if err := cfg.Save(); err != nil {
 				return err
@@ -354,7 +359,7 @@ func (a *app) configCmd() *cobra.Command {
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
-		Use:   "unset network|agents|share|git|rex-app|idle-stop",
+		Use:   "unset network|agents|share|git|rex-app|idle-stop|ports",
 		Short: "Forget a default, so regent create asks again",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -378,8 +383,10 @@ func (a *app) configCmd() *cobra.Command {
 				cfg.Rex.AppHosts = "" // copy, the default
 			case "idle-stop":
 				cfg.Create.IdleStop = ""
+			case "ports":
+				cfg.Create.Ports = ""
 			default:
-				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network, agents, share, git, rex-app or idle-stop"}
+				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network, agents, share, git, rex-app, idle-stop or ports"}
 			}
 			if err := cfg.Save(); err != nil {
 				return err
@@ -390,6 +397,8 @@ func (a *app) configCmd() *cobra.Command {
 				what = "back to copy"
 			case "idle-stop":
 				what = "new environments don't stop when idle"
+			case "ports":
+				what = "new environments don't forward their ports"
 			}
 			fmt.Printf("%s %s unset; %s\n", ui.Stdout.Paint(ui.Success, ui.Stdout.G(ui.GDone)), args[0], what)
 			return nil

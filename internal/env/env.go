@@ -16,6 +16,7 @@ import (
 
 	"github.com/frkcn/regent/internal/guest"
 	"github.com/frkcn/regent/internal/image"
+	"github.com/frkcn/regent/internal/portfwd"
 	"github.com/frkcn/regent/internal/progress"
 	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
@@ -151,6 +152,8 @@ type CreateOptions struct {
 	// Steps are the project's commands, and Project the regent.toml they came from.
 	Steps   Steps
 	Project string
+	// Ports "auto" forwards its listening ports to this Mac (internal/portfwd).
+	Ports string
 }
 
 // Result is a reachable environment.
@@ -255,7 +258,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		Agents: o.Agents, Share: o.Share, Tailscale: o.Tailscale, Created: time.Now().UTC(),
 		HomeVolume: HomeVolume(o.Name), Desktop: o.Desktop, User: prof.User, NodeID: randomID(),
 		Egress: o.Egress, Allow: o.Allow, Secrets: o.Secrets, Protected: o.Protected,
-		Project: o.Project,
+		Project: o.Project, Ports: o.Ports,
 	}
 	setSteps(e, o.Steps)
 	if e.Egress && (prof.Backend != "container" || d.Guard == nil) {
@@ -1280,6 +1283,10 @@ type Row struct {
 	Protected bool `json:"protected"`
 	// Project is the regent.toml it was made from.
 	Project string `json:"project,omitempty"`
+	// AutoPorts: its listening ports are forwarded to this Mac as they open; Ports are the
+	// ones forwarded now (http://localhost:PORT).
+	AutoPorts bool  `json:"auto_ports"`
+	Ports     []int `json:"ports,omitempty"`
 }
 
 // List returns every environment regent knows, with live state.
@@ -1303,6 +1310,13 @@ func List(ctx context.Context, d Deps) ([]Row, error) {
 		}
 	}
 	wg.Wait()
+	for i, e := range envs {
+		if rows[i].State == "running" && e.Ports == "auto" {
+			if st, ok := portfwd.Load(e.Name); ok {
+				rows[i].Ports = st.Forwarded
+			}
+		}
+	}
 	// "missing" is only true if the backend answered: a machine looks missing too when its
 	// backend can't be reached (container's services stopped, a sandbox), and then it's
 	// unknown.
@@ -1344,7 +1358,7 @@ func saved() ([]Row, []*store.Env, error) {
 	for i, e := range envs {
 		r := Row{Name: e.Name, Profile: e.Profile, Agents: e.Agents, Tailscale: e.Tailscale,
 			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Desktop: e.Desktop, Created: e.Created, DesktopPort: e.DesktopPort,
-			Protected: e.Protected, Project: e.Project}
+			Protected: e.Protected, Project: e.Project, AutoPorts: e.Ports == "auto"}
 		if r.Agents == nil {
 			r.Agents = []string{}
 		}
