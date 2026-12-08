@@ -49,7 +49,7 @@ func TestWanted(t *testing.T) {
 		Listener{netip.MustParseAddr("0.0.0.0"), 8080},
 	)
 	got := Wanted(ls, func(p int) bool { return p == 8080 })
-	want := map[int]string{3000: "127.0.0.1", 4000: "192.168.64.4", 5173: "localhost", 8000: "127.0.0.1", 9000: "127.0.0.1"}
+	want := map[int]string{3000: "127.0.0.1", 4000: "192.168.64.4", 5173: "::1", 8000: "127.0.0.1", 9000: "127.0.0.1"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Wanted = %v, want %v", got, want)
 	}
@@ -167,6 +167,23 @@ func TestSpec(t *testing.T) {
 	} {
 		if got := spec(3000, tt.target); got != tt.want {
 			t.Errorf("spec(%q) = %q, want %q", tt.target, got, tt.want)
+		}
+	}
+}
+
+// The ssh commands connect to the address the watcher saw (the Host entry may lag behind),
+// and listing works without IPv6, where there's no /proc/net/tcp6.
+func TestSSHCommands(t *testing.T) {
+	sc := &run.Script{Rules: []run.Rule{{Prefix: "ssh", Out: "  sl  local_address rem_address   st\n   0: 00000000:0BB8 00000000:0000 0A\n"}}}
+	s := SSH{R: sc, Alias: "regent-dev", Socket: "/s", IP: "192.168.64.9"}
+	ls, err := s.Listeners(context.Background())
+	if err != nil || len(ls) != 1 || ls[0].Port != 3000 {
+		t.Fatalf("Listeners = %v, %v", ls, err)
+	}
+	line := sc.Lines()[0]
+	for _, want := range []string{"HostName=192.168.64.9", "ProxyCommand=none", "cat /proc/net/tcp && { cat /proc/net/tcp6 2>/dev/null || true; }"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("%q lacks %q", line, want)
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -104,6 +105,9 @@ func (s *portSession) stop() {
 // portsTick is how often the watcher looks for new listeners.
 const portsTick = 2 * time.Second
 
+// portsCallTimeout bounds each look at one environment.
+const portsCallTimeout = 10 * time.Second
+
 // servePorts forwards the listening ports of every running environment with ports auto
 // to this Mac, over one ssh control connection each, until ctx ends.
 func (a *app) servePorts(ctx context.Context) error {
@@ -126,7 +130,9 @@ func (a *app) servePorts(ctx context.Context) error {
 			if e.Ports != "auto" || e.Backend == "tart" {
 				continue
 			}
-			info, ok, _ := a.backendFor(e).Inspect(ctx, e.ContainerName())
+			ictx, cancel := context.WithTimeout(ctx, portsCallTimeout)
+			info, ok, _ := a.backendFor(e).Inspect(ictx, e.ContainerName())
+			cancel()
 			if !ok || info.State != "running" || info.IP == "" {
 				continue
 			}
@@ -136,6 +142,9 @@ func (a *app) servePorts(ctx context.Context) error {
 				lg.Printf("%s: reconnecting", e.Name)
 				s.stop()
 				s = nil
+				// Until it's connected again, nothing is forwarded.
+				delete(sessions, e.Name)
+				portfwd.Clear(e.Name)
 			}
 			if s == nil {
 				if s = startSession(ctx, e, info.IP); s == nil {
@@ -145,7 +154,10 @@ func (a *app) servePorts(ctx context.Context) error {
 				sessions[e.Name] = s
 			}
 			name := e.Name
-			st, err := s.fw.Sync(ctx, s.ssh, skipPorts(e), func(f string, args ...any) { lg.Printf(name+": "+f, args...) })
+			// Bounded, so one environment that stalls doesn't hold up the others.
+			sctx, cancel := context.WithTimeout(ctx, portsCallTimeout)
+			st, err := s.fw.Sync(sctx, s.ssh, skipPorts(e), func(f string, args ...any) { lg.Printf(name+": "+f, args...) })
+			cancel()
 			if err != nil {
 				lg.Printf("%s: %s", e.Name, firstLine(err.Error()))
 				continue
@@ -182,7 +194,7 @@ func portsSocket(name string) string {
 func startSession(ctx context.Context, e *store.Env, ip string) *portSession {
 	sctx, cancel := context.WithCancel(ctx)
 	s := &portSession{
-		ssh:    portfwd.SSH{R: sys, Alias: e.ContainerName(), Socket: portsSocket(e.Name)},
+		ssh:    portfwd.SSH{R: sys, Alias: e.ContainerName(), Socket: portsSocket(e.Name), IP: ip},
 		ip:     ip,
 		cancel: cancel,
 		done:   make(chan struct{}),
@@ -192,13 +204,22 @@ func startSession(ctx context.Context, e *store.Env, ip string) *portSession {
 		_ = s.ssh.Master(sctx)
 	}()
 	for i := 0; i < 50; i++ {
-		if s.ssh.Ready(sctx) {
+		rctx, rcancel := context.WithTimeout(sctx, 2*time.Second)
+		ready := s.ssh.Ready(rctx)
+		rcancel()
+		if ready {
 			return s
 		}
 		if !s.alive() {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+		if ctx.Err() != nil {
+			break
+		}
 	}
 	s.stop()
 	return nil
@@ -221,8 +242,10 @@ func (a *app) portsCmd() *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := store.Load(args[0])
-			if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
 				return &env.Error{Op: "ports", Env: args[0], Kind: env.NotFound}
+			} else if err != nil {
+				return err
 			}
 			t := ui.Stdout
 			if len(args) == 2 {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -45,8 +46,10 @@ func (a *app) unprotectCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
 			e, err := store.Load(name)
-			if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
 				return &env.Error{Op: "unprotect", Env: name, Kind: env.NotFound}
+			} else if err != nil {
+				return err
 			}
 			if !e.Protected {
 				fmt.Printf("%s isn't protected\n", name)

@@ -81,8 +81,8 @@ func Target(a netip.Addr) string {
 	switch {
 	case a.IsUnspecified() && a.Is4():
 		return "127.0.0.1"
-	case a.IsUnspecified(), a == netip.IPv6Loopback():
-		return "localhost"
+	case a.IsUnspecified():
+		return "localhost" // either stack: let the guest's resolver pick
 	}
 	return a.String()
 }
@@ -103,7 +103,7 @@ func Wanted(ls []Listener, skip func(port int) bool) map[int]string {
 		// A port open on both stacks, or on loopback and a wildcard: one forward. Loopback
 		// works for any of them except a socket bound to one other address.
 		if old, ok := want[l.Port]; ok && old != t {
-			if old == "127.0.0.1" || old == "localhost" {
+			if old == "127.0.0.1" || old == "::1" || old == "localhost" {
 				continue
 			}
 		}
@@ -231,12 +231,19 @@ type SSH struct {
 	R      run.Runner
 	Alias  string // the environment's ssh host (regent-NAME)
 	Socket string // the control socket
+	// IP, when set, is the address to connect to, which the ssh Host entry may not have
+	// caught up with yet (the machine was started some other way).
+	IP string
 }
 
 // base is the options every command uses: the control socket, and never regent's
 // ssh-proxy, which would wake a stopped environment.
 func (s SSH) base(extra ...string) []string {
-	return append([]string{"-S", s.Socket, "-o", "BatchMode=yes", "-o", "ProxyCommand=none"}, extra...)
+	args := []string{"-S", s.Socket, "-o", "BatchMode=yes", "-o", "ProxyCommand=none"}
+	if s.IP != "" {
+		args = append(args, "-o", "HostName="+s.IP)
+	}
+	return append(args, extra...)
 }
 
 // Master runs the control connection until ctx ends or it drops.
@@ -255,9 +262,10 @@ func (s SSH) Ready(ctx context.Context) bool {
 
 // Listeners implements Session.
 func (s SSH) Listeners(ctx context.Context) ([]Listener, error) {
-	out, err := s.R.Output(ctx, run.Command("ssh", s.base(s.Alias, "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null")...))
-	if err != nil && out == "" {
-		return nil, err
+	// Without IPv6 there's no tcp6: that's not a failure.
+	out, err := s.R.Output(ctx, run.Command("ssh", s.base(s.Alias, "cat /proc/net/tcp && { cat /proc/net/tcp6 2>/dev/null || true; }")...))
+	if err != nil {
+		return nil, sshError(err)
 	}
 	return ParseProcNet(out), nil
 }
