@@ -144,6 +144,7 @@ func (a *app) createCmd() *cobra.Command {
 	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate (up to 5 minutes) instead of finishing it in the background")
 	f.BoolVar(&o.Refresh, "refresh", false, "build a fresh image without the build cache: the latest system packages and agents")
 	f.StringVar(&agents, "agents", "", "agents to install: IDs separated by commas, \"detected\" (those on this Mac) or \"none\"; default: your saved default, else ask (see regent agents ls)")
+	f.BoolVar(&o.Protected, "protect", false, "protect it: rm, reset --wipe and snapshot restore refuse it until a person runs regent unprotect")
 	return cmd
 }
 
@@ -277,6 +278,11 @@ func (a *app) resetCmd() *cobra.Command {
 				}
 				o.Share = &ids
 			}
+			if o.Wipe {
+				if err := refuseProtected("reset", name); err != nil {
+					return err
+				}
+			}
 			if o.Wipe && !yes {
 				if _, err := store.Load(name); err != nil {
 					return &env.Error{Op: "reset", Env: name, Kind: env.NotFound}
@@ -407,6 +413,9 @@ func (a *app) rmCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			if err := refuseProtected("rm", name); err != nil {
+				return err
+			}
 			if !yes {
 				if _, err := store.Load(name); err != nil {
 					return &env.Error{Op: "rm", Env: name, Kind: env.NotFound}

@@ -52,6 +52,10 @@ func explain(err error) error {
 		return &ui.Problem{What: fmt.Sprintf("%s was made before persistent homes", name),
 			Why: "Its home lives inside the machine, so a reset would delete it. Copy out what you need first.",
 			Fix: fmt.Sprintf("regent reset %s --wipe   (it gets a persistent home from then on)", name)}
+	case env.Protected:
+		return &ui.Problem{What: name + " is protected",
+			Why: "A protected environment can't be removed, wiped or restored to a snapshot.",
+			Fix: "if it really should go, a person runs: regent unprotect " + name}
 	case env.Gone:
 		// Not rm: that would delete the home a reset keeps (after a reset that failed half
 		// way, the home is all there is).

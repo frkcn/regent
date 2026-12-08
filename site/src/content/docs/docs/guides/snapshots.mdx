@@ -1,6 +1,6 @@
 ---
-title: Snapshots and forks
-description: Save an environment before a risky change, put it back, or copy it to try something else.
+title: Snapshots, forks and protection
+description: Save an environment before a risky change, put it back, copy it to try something else, or protect it from deletion.
 sidebar:
   order: 8
 ---
@@ -28,3 +28,19 @@ regent fork dev experiment --from before-upgrade
 ```
 
 Give two agents a fork each and compare what they did.
+
+## Protect
+
+Protect an environment you want to keep, so nothing deletes it by mistake: `regent rm`,
+`regent reset --wipe` and `regent snapshot restore` refuse it, even with `--yes`. Everything
+else works as usual, including a plain `reset`, which keeps the home.
+
+```sh
+regent protect dev
+regent create dev --protect     # protected from the start
+regent unprotect dev            # asks you to type the name
+```
+
+`unprotect` has no flag to skip its question and fails without a terminal, so an agent can't
+turn protection off. `regent ls` marks protected environments, and `ls --json` has
+`"protected": true`.

@@ -88,6 +88,7 @@ const (
 	Enroll            // tailnet enrollment failed; the environment runs, reachable over ssh
 	Gone              // regent knows the environment, but its machine is gone
 	NoHome            // made before persistent homes: a reset would lose the home
+	Protected         // protected: what would delete its home or system state refuses
 )
 
 // Error is an operation that failed.
@@ -144,6 +145,8 @@ type CreateOptions struct {
 	// environment is registered with ssh only and Result.HTTPSPending is set; call
 	// AwaitHTTPS (in the background) to add the tailnet endpoint once it's ready.
 	WaitHTTPS bool
+	// Protected makes rm, reset --wipe and snapshot restore refuse it (SetProtected).
+	Protected bool
 }
 
 // Result is a reachable environment.
@@ -247,7 +250,7 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		CPUs: o.CPUs, Memory: o.Memory, DNS: o.DNS, Mounts: o.Mounts, Volumes: o.Volumes,
 		Agents: o.Agents, Share: o.Share, Tailscale: o.Tailscale, Created: time.Now().UTC(),
 		HomeVolume: HomeVolume(o.Name), Desktop: o.Desktop, User: prof.User, NodeID: randomID(),
-		Egress: o.Egress, Allow: o.Allow, Secrets: o.Secrets,
+		Egress: o.Egress, Allow: o.Allow, Secrets: o.Secrets, Protected: o.Protected,
 	}
 	if e.Egress && (prof.Backend != "container" || d.Guard == nil) {
 		return fail(Invalid, fmt.Errorf("guarded egress is for Linux environments, with regent's proxy set up"))
@@ -470,6 +473,10 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	e, err := load("reset", name)
 	if err != nil {
 		return nil, err
+	}
+	// A plain reset keeps the home; a wipe or a snapshot's home would replace it.
+	if e.Protected && (o.Wipe || o.Image != "" || o.HomeFrom != "") {
+		return fail(Protected, nil)
 	}
 	d = d.forEnv(e)
 	if !d.VM.Ready(ctx) {
@@ -1043,6 +1050,28 @@ func Stop(ctx context.Context, d Deps, name string, rep progress.Reporter) error
 	return nil
 }
 
+// SetProtected turns an environment's protection on or off. A protected environment can't
+// be removed, wiped or restored to a snapshot until it's turned off again.
+func SetProtected(ctx context.Context, name string, on bool) error {
+	release, err := lockExisting(ctx, name)
+	if err != nil {
+		return &Error{Op: "protect", Env: name, Err: err}
+	}
+	defer release()
+	e, err := load("protect", name)
+	if err != nil {
+		return err
+	}
+	if e.Protected == on {
+		return nil
+	}
+	e.Protected = on
+	if err := e.Save(); err != nil {
+		return &Error{Op: "protect", Env: name, Err: err}
+	}
+	return nil
+}
+
 // Removed reports what Remove did.
 type Removed struct {
 	Env           *store.Env
@@ -1122,6 +1151,9 @@ func Remove(ctx context.Context, d Deps, name string, keepHome bool, rep progres
 	e, err := load("rm", name)
 	if err != nil {
 		return nil, err
+	}
+	if e.Protected {
+		return nil, &Error{Op: "rm", Env: name, Kind: Protected}
 	}
 	d = d.forEnv(e)
 	out := &Removed{Env: e}
@@ -1227,6 +1259,8 @@ type Row struct {
 	// Outdated: its image isn't the one this regent builds for its setup (an older regent
 	// built it); regent reset moves it to the new one.
 	Outdated bool `json:"outdated"`
+	// Protected: rm, reset --wipe and snapshot restore refuse it.
+	Protected bool `json:"protected"`
 }
 
 // List returns every environment regent knows, with live state.
@@ -1290,7 +1324,8 @@ func saved() ([]Row, []*store.Env, error) {
 	rows := make([]Row, len(envs))
 	for i, e := range envs {
 		r := Row{Name: e.Name, Profile: e.Profile, Agents: e.Agents, Tailscale: e.Tailscale,
-			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Desktop: e.Desktop, Created: e.Created, DesktopPort: e.DesktopPort}
+			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Desktop: e.Desktop, Created: e.Created, DesktopPort: e.DesktopPort,
+			Protected: e.Protected}
 		if r.Agents == nil {
 			r.Agents = []string{}
 		}

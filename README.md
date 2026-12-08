@@ -49,6 +49,7 @@ adds Tart for macOS machines. [Rex](https://www.superlogical.com/rex) and herdr 
   things in them, and see and click their screens (`regent screen`).
 - **See the screen.** `--desktop` adds a Linux desktop, and `regent desktop NAME` opens it in your browser.
 - **Undo anything.** `regent snapshot create` before the risky part, `regent fork` to try two ideas at once.
+  `regent protect` keeps the machines you care about from being deleted, by you or an agent.
 - **Only the hosts you allow.** `--egress guarded` keeps a machine's internet to an allowlist, and API
   keys out of its reach.
 - **Sleeps when idle.** `regent idle dev 30m`. The next ssh, from you or an agent, wakes it.

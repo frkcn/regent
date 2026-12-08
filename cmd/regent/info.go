@@ -73,7 +73,11 @@ func (a *app) lsCmd() *cobra.Command {
 						ag += t.Dim(" +desktop")
 					}
 				}
-				table = append(table, []string{t.Bold(r.Name), ui.StateText(t, r.State), ip, ag, ts, fmt.Sprint(r.CPUs), r.Memory})
+				name := t.Bold(r.Name)
+				if r.Protected {
+					name += t.Dim(" protected")
+				}
+				table = append(table, []string{name, ui.StateText(t, r.State), ip, ag, ts, fmt.Sprint(r.CPUs), r.Memory})
 			}
 			ui.Table(os.Stdout, t, []string{"NAME", "STATE", "IP", "AGENTS", "TAILNET", "CPU", "MEM"}, table)
 			var old []string

@@ -43,6 +43,7 @@ type Env struct {
 	Secrets      []string `json:"secrets,omitempty"`       // secrets the proxy injects for it
 	ProxyPort    int      `json:"proxy_port,omitempty"`    // the proxy's loopback port for it
 	IdleStop     string   `json:"idle_stop,omitempty"`     // stop after this long idle (Go duration); empty: never
+	Protected    bool     `json:"protected,omitempty"`     // rm, reset --wipe and snapshot restore refuse it
 	VNCPassword  string   `json:"vnc_password,omitempty"`  // unused since Screen Relay (kept for old records)
 	DesktopToken string   `json:"desktop_token,omitempty"` // macOS: Screen Relay's access token
 	// DesktopPort is the local port regent desktop forwards to: the same one every time, so

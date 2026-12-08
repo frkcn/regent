@@ -18,6 +18,9 @@ The installed binary is the authority: `regent --help` and `regent COMMAND --hel
 - Read state from `regent ls --json`; don't guess names, states or addresses.
 - Delete what you create when the task is done (`regent rm NAME --yes`), unless the user
   wants to keep it. Never delete an environment you didn't create unless asked.
+- A protected environment (`"protected": true` in `ls --json`) refuses `rm`, `reset --wipe` and
+  `snapshot restore`. That's the user's choice: don't work around it, and don't ask to unprotect
+  it unless the user wants it gone. Only they can run `regent unprotect`.
 - Long commands (create, reset) print progress on stderr; add `-q` for one line. The first
   create with a new combination of profile, agents and desktop builds an image: give it a
   10-minute timeout. Later ones take seconds.
@@ -29,7 +32,7 @@ The installed binary is the authority: `regent --help` and `regent COMMAND --hel
 ## See what exists
 
 ```bash
-regent ls --json      # name, state (running/stopped), profile, ip, agents, tailnet_url, cpus, memory, desktop
+regent ls --json      # name, state (running/stopped), profile, ip, agents, tailnet_url, cpus, memory, desktop, protected
 ```
 
 ## Create
@@ -105,6 +108,7 @@ regent reset NAME --wipe --yes    # also a fresh home (macOS always needs this: 
                                   # inside the machine)
 regent snapshot create NAME LABEL # also: snapshot ls NAME, snapshot restore NAME LABEL --yes
 regent fork NAME NEW              # a copy of NAME as it is now; --from LABEL: as in a snapshot
+regent protect NAME               # rm, reset --wipe and snapshot restore refuse it from now on
 regent rm NAME --yes --keep-image # deletes the machine and its home; keeping the image makes
                                   # the next create of the same kind take seconds (regent prune
                                   # deletes images nothing uses)

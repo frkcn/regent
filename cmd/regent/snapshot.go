@@ -91,6 +91,9 @@ func (a *app) snapshotCmd() *cobra.Command {
 		Short: "Put an environment back to a snapshot: its system and home (changes since are lost)",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := refuseProtected("restore", args[0]); err != nil {
+				return err
+			}
 			if !yes {
 				if err := confirmRestore(args[0], args[1]); err != nil {
 					return err

@@ -100,9 +100,11 @@ func addCompletions(root *cobra.Command) {
 	stopped := func(e *store.Env) bool { return liveState(e) != "running" }
 	desktop := func(e *store.Env) bool { return e.Desktop }
 	guarded := func(e *store.Env) bool { return e.Egress }
+	protected := func(e *store.Env) bool { return e.Protected }
+	unprotected := func(e *store.Env) bool { return !e.Protected }
 
 	envArg := map[string]func(*store.Env) bool{
-		"ssh": all, "rm": all, "reset": all, "forward": all, "fork": all,
+		"ssh": all, "rm": unprotected, "reset": all, "protect": unprotected, "unprotect": protected, "forward": all, "fork": all,
 		"start": stopped, "stop": running, "desktop": desktop, "open": desktop,
 		"snapshot create": all, "snapshot ls": all, "egress ls": guarded, "egress log": guarded,
 	}
