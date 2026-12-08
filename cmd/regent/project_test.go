@@ -7,6 +7,7 @@ import (
 
 	"github.com/frkcn/regent/internal/env"
 	"github.com/frkcn/regent/internal/project"
+	"github.com/frkcn/regent/internal/store"
 )
 
 func TestApplyProjectFlagsWin(t *testing.T) {
@@ -84,5 +85,37 @@ func TestApplyProjectIgnoresWideningDefaults(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestUpExisting(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, project.FileName)
+	other := filepath.Join(dir, "other.toml")
+	link := filepath.Join(dir, "link.toml")
+	for _, p := range []string{path, other} {
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name    string
+		project string
+		named   bool
+		refused bool
+	}{
+		{"made from this file", path, false, false},
+		{"this file by another path", link, false, false},
+		{"made from another file", other, false, true},
+		{"made without a file", "", false, true},
+		{"named by the user", other, true, false},
+	} {
+		err := upExisting(&store.Env{Name: "api", Project: tt.project}, path, tt.named)
+		if (err != nil) != tt.refused {
+			t.Errorf("%s: err = %v, refused want %v", tt.name, err, tt.refused)
+		}
 	}
 }

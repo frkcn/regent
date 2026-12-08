@@ -111,6 +111,40 @@ func projectSteps(e *store.Env) (*env.Steps, error) {
 	return &s, nil
 }
 
+// upExisting decides whether regent up may start e, an environment with the name it
+// wants, for the project file at path: when e was made from that file, or the user named
+// it. A name that only came from the file doesn't get an environment the file didn't make.
+func upExisting(e *store.Env, path string, named bool) error {
+	if sameFile(e.Project, path) {
+		return nil
+	}
+	from := "without a project file"
+	if e.Project != "" {
+		from = "from " + e.Project
+	}
+	if !named {
+		return &ui.Problem{What: "An environment named " + e.Name + " already exists",
+			Why: "it was made " + from + ", not from " + path,
+			Fix: "regent up NEW-NAME to make this project's environment, or regent up " + e.Name + " to start that one"}
+	}
+	ui.Callout(ui.Warning, e.Name+" was made "+from, "starting it as it is")
+	return nil
+}
+
+// sameFile reports whether a and b are the same file, however each was reached (a
+// symlink, /tmp for /private/tmp, another case on APFS).
+func sameFile(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	fa, err1 := os.Stat(a)
+	fb, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(fa, fb)
+}
+
 func (a *app) upCmd() *cobra.Command {
 	var path string
 	passed := []string{"share", "network", "ports", "egress", "protect"}
@@ -141,18 +175,8 @@ func (a *app) upCmd() *cobra.Command {
 				name = args[0]
 			}
 			if e, err := store.Load(name); err == nil {
-				if e.Project != f.Path {
-					from := "without a project file"
-					if e.Project != "" {
-						from = "from " + e.Project
-					}
-					if len(args) == 0 {
-						// The name came from the file: don't hand it an environment it didn't make.
-						return &ui.Problem{What: "An environment named " + name + " already exists",
-							Why: "it was made " + from + ", not from " + f.Path,
-							Fix: "regent up NEW-NAME to make this project's environment, or regent up " + name + " to start that one"}
-					}
-					ui.Callout(ui.Warning, name+" was made "+from, "starting it as it is")
+				if err := upExisting(e, f.Path, len(args) == 1); err != nil {
+					return err
 				}
 				if liveState(e) == "running" {
 					t := ui.Stdout

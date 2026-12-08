@@ -35,6 +35,10 @@ ports      off
 `regent config unset KEY` works for every key above. It forgets the default, so `create` asks
 again (`git` forgets the identity too); `rex-app` goes back to `copy`.
 
+`network`, `share` and `ports` don't apply to an environment made from a
+[`regent.toml`](/docs/guides/project/#what-a-project-file-cant-do): it gets ssh only, nothing
+shared and no forwarded ports unless you pass the flags to `regent up` or `regent create`.
+
 ## Files
 
 | Path | What it holds |

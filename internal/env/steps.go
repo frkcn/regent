@@ -149,6 +149,10 @@ func runSteps(ctx context.Context, d Deps, e *store.Env, provision, ready bool, 
 			case <-rctx.Done():
 			case <-time.After(every):
 			}
+			if ctx.Err() != nil {
+				st.Fail("")
+				return ctx.Err()
+			}
 		}
 		if rctx.Err() != nil {
 			// The last try that ran says why.
