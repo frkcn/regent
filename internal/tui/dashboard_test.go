@@ -331,3 +331,14 @@ func TestSavedListShowsAtOnce(t *testing.T) {
 		t.Errorf("the states don't fill in:\n%s", v)
 	}
 }
+
+func TestProtectedRefusesDeleteAtOnce(t *testing.T) {
+	m := newDash(env.Row{Name: "keep", State: "running", Protected: true})
+	if !strings.Contains(m.View(), "keep (protected)") {
+		t.Errorf("protection not shown:\n%s", m.View())
+	}
+	m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
+	if m.mode == modeDelete || m.statusOK || !strings.Contains(m.status, "regent unprotect keep") {
+		t.Errorf("mode %v, status %q: want a refusal before asking for the name", m.mode, m.status)
+	}
+}

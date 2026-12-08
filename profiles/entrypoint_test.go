@@ -34,7 +34,8 @@ func TestLinuxHomeSeedLeavesMountsAlone(t *testing.T) {
 		filepath.Join(skel, ".config", "x"):     "",
 		filepath.Join(home, "app", "hello.txt"): "",
 		// chown records what it's asked to change; there's no regent user here.
-		filepath.Join(bin, "chown"): "#!/bin/sh\nfor a; do echo \"$a\"; done >> " + filepath.Join(dir, "chowned") + "\n",
+		// A read-only mount over .config: chown fails there, and the boot must go on.
+		filepath.Join(bin, "chown"): "#!/bin/sh\nfor a; do echo \"$a\"; done >> " + filepath.Join(dir, "chowned") + "\ncase \"$*\" in *.config) exit 1;; esac\n",
 	} {
 		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 			t.Fatal(err)

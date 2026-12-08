@@ -474,7 +474,9 @@ func (m dashModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "n":
 			m.mode, m.input, m.status = modeNew, "", ""
 		case "d":
-			if m.selected() != nil {
+			if r := m.selected(); r != nil && r.Protected {
+				m.status, m.statusOK = r.Name+" is protected: regent unprotect "+r.Name+" in a terminal first", false
+			} else if r != nil {
 				m.mode, m.input, m.status = modeDelete, "", ""
 			}
 		case "r":
@@ -925,6 +927,9 @@ func (m dashModel) table(w int) []string {
 	names, states, agents, tailnets, cpus, mems := make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 	for i, r := range m.rows {
 		names[i] = r.Name
+		if r.Protected {
+			names[i] += " (protected)"
+		}
 		switch {
 		case m.busy[r.Name] != "":
 			states[i] = "● " + m.busy[r.Name] + "…"
