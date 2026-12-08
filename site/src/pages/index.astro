@@ -223,6 +223,41 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
             <h3>Sleeps when idle</h3>
             <p>Unused machines stop. The next ssh, from you or an agent, wakes them.</p>
           </article>
+
+          <article class="card">
+            <div class="vis">
+              <pre class="toml"><span class="k">profile</span> = "linux"
+<span class="k">cpus</span> = 4
+<span class="k">mounts</span> = [".:/home/regent/app"]
+<span class="k">provision</span> = ["cd app &amp;&amp; npm ci"]</pre>
+            </div>
+            <h3>One file per project</h3>
+            <p>A <code>regent.toml</code> in the repo describes the machine. <code>regent up</code> makes it.</p>
+          </article>
+
+          <article class="card">
+            <div class="vis">
+              <ul class="egress">
+                <li style="--i:0"><b class="ok">→</b> localhost:5173 <em class="on">vite</em></li>
+                <li style="--i:1"><b class="ok">→</b> localhost:8000 <em class="on">api</em></li>
+                <li style="--i:2"><b class="ok">→</b> localhost:6006 <em class="on">storybook</em></li>
+              </ul>
+            </div>
+            <h3>Ports just appear</h3>
+            <p>A server started in the machine is on your Mac's localhost in seconds. No tunnels.</p>
+          </article>
+
+          <article class="card">
+            <div class="vis">
+              <ul class="egress">
+                <li style="--i:0"><b class="p">$</b> regent protect prod</li>
+                <li style="--i:1"><b class="p">$</b> regent rm prod --yes</li>
+                <li style="--i:2" class="no"><b>✗</b> prod is protected <em>refused</em></li>
+              </ul>
+            </div>
+            <h3>Safe from slips</h3>
+            <p>Protect a machine you care about. Delete and wipe refuse it until you say otherwise.</p>
+          </article>
         </div>
       </section>
 
@@ -385,6 +420,12 @@ const plates = Array.from({ length: 9 }, (_, i) => ({ x: i * 15, h: 96 - i * 9, 
   .egress em { margin-left: auto; font-style: normal; color: #e05a5a; font-size: 0.68rem; }
   /* Each request lights up in turn, as the proxy sees it. */
   @keyframes row { 0% { background: color-mix(in oklch, var(--nb-background) 80%, var(--rg-accent)); transform: translateX(4px); } 20%, 100% { background: var(--nb-background); transform: none; } }
+
+  .egress em.on { color: var(--nb-muted-foreground); }
+
+  /* Project file */
+  .toml { margin: 0; width: 100%; max-width: 19rem; padding: 0.7rem 0.8rem; border: 1px solid var(--nb-border); background: var(--nb-background); font-family: var(--nb-font-mono); font-size: 0.66rem; line-height: 1.15rem; white-space: pre; overflow: hidden; }
+  .toml .k { color: var(--rg-accent); }
 
   /* Idle cycle */
   .cycle { position: relative; width: 12rem; height: 2.6rem; }
