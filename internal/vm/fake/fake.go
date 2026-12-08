@@ -121,7 +121,7 @@ func (b *Backend) Inspect(_ context.Context, name string) (vm.Info, bool, error)
 	return info, true, nil
 }
 
-func (b *Backend) Exec(_ context.Context, name, user string, stdin io.Reader, argv ...string) (string, error) {
+func (b *Backend) Exec(ctx context.Context, name, user string, stdin io.Reader, argv ...string) (string, error) {
 	if err := b.fail("exec"); err != nil {
 		return "", err
 	}
@@ -139,7 +139,22 @@ func (b *Backend) Exec(_ context.Context, name, user string, stdin io.Reader, ar
 	if b.ExecFunc == nil {
 		return "", nil
 	}
-	return b.ExecFunc(name, user, in, argv)
+	// As a real exec, it ends when ctx does, even if ExecFunc never returns.
+	type result struct {
+		out string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := b.ExecFunc(name, user, in, argv)
+		done <- result{out, err}
+	}()
+	select {
+	case r := <-done:
+		return r.out, r.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 }
 
 // Line joins argv for matching in ExecFunc.

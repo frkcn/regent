@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -124,40 +125,74 @@ func runSteps(ctx context.Context, d Deps, e *store.Env, provision, ready bool, 
 	fmt.Fprintf(logf, "\n== %s ready: %s (up to %s)\n", time.Now().Format(time.RFC3339), s.Ready, timeout)
 	// Every 2s, or more often for a short timeout.
 	every := min(2*time.Second, max(timeout/10, 10*time.Millisecond))
-	deadline := time.Now().Add(timeout)
+	// A check that hangs is stopped at the deadline too; ctx stays the caller's, so an
+	// interrupt isn't reported as a check that didn't pass.
+	rctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var out string
 	for try := 1; ; try++ {
-		out, err := shOutput(ctx, g, s.Ready)
-		if err == nil {
+		got, gerr := shOutput(rctx, g, s.Ready)
+		if gerr == nil {
 			st.Done("")
 			return nil
 		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			st.Fail("")
+			return ctx.Err()
+		}
+		if out, err = got, gerr; errors.Is(gerr, context.DeadlineExceeded) {
+			err = fmt.Errorf("still running after %s", timeout)
+		}
+		if rctx.Err() == nil {
+			st.Detail(fmt.Sprintf("waiting (try %d)", try))
+			select {
+			case <-rctx.Done():
+			case <-time.After(every):
+			}
+		}
+		if rctx.Err() != nil {
+			// The last try that ran says why.
 			logf.WriteString(out)
 			fmt.Fprintf(logf, "\n(%v)\n", err)
 			st.Fail("")
 			return &StepError{Stage: "ready", Command: s.Ready, Output: tail(out, 15) + "\n(" + err.Error() + ")", Log: LogPath(e.Name),
 				Err: fmt.Errorf("not passing after %s: %w", timeout, err)}
 		}
-		st.Detail(fmt.Sprintf("waiting (try %d)", try))
-		select {
-		case <-ctx.Done():
-		case <-time.After(every):
-		}
 	}
 }
 
-// shOutput runs a project command and returns its output (stdout and stderr) whether it
-// passes or not, and on failure only how it ended ("exit status 2"), not the exec line.
+// exitMark ends a project command's output with its exit status.
+var exitMark = regexp.MustCompile(`\n?regent-exit:(\d+)\s*$`)
+
+// shOutput runs a project command and returns all its output (stdout and stderr) whether
+// it passes or not, and on failure only how it ended ("exit status 2"), not the exec line.
+// The script always exits 0 and prints the command's status last: a backend's exec keeps
+// only the end of a failing command's output.
 func shOutput(ctx context.Context, g guest.Guest, cmd string) (string, error) {
-	out, err := g.Sh(ctx, "cd && exec 2>&1\n"+cmd)
-	var re *run.Error
-	if errors.As(err, &re) {
-		if out == "" {
-			out = re.Stderr
+	out, err := g.Sh(ctx, "cd && exec 2>&1\n(\n"+cmd+"\n)\nprintf '\\nregent-exit:%d\\n' $?")
+	if err != nil {
+		// The command didn't finish: exec failed, or it was stopped.
+		var re *run.Error
+		if errors.As(err, &re) {
+			if out == "" {
+				out = re.Stderr
+			}
+			err = re.Err
 		}
-		err = re.Err
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return exitMark.ReplaceAllString(out, ""), err
 	}
-	return out, err
+	m := exitMark.FindStringSubmatch(out)
+	if m == nil {
+		return out, nil
+	}
+	out = strings.TrimRight(out[:len(out)-len(m[0])], "\n")
+	if m[1] != "0" {
+		return out, fmt.Errorf("exit status %s", m[1])
+	}
+	return out, nil
 }
 
 // stepLabel is a command as a progress step: its first line, shortened.

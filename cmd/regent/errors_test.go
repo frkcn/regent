@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -31,6 +32,27 @@ func TestGoneAdvice(t *testing.T) {
 		}
 		if name == "dev" && strings.Contains(p.Fix, "rm") {
 			t.Errorf("dev: fix suggests rm, which deletes the kept home: %q", p.Fix)
+		}
+	}
+}
+
+// A macOS environment keeps its home inside the machine, so a plain reset can't follow the
+// fix: the hint says --wipe there.
+func TestStepProblemResetHint(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, tt := range []struct {
+		name, home, want string
+	}{
+		{"lx", "regent-lx-home", "regent reset lx (the home is kept)"},
+		{"mac", "", "regent reset mac --wipe"},
+	} {
+		e := &store.Env{Name: tt.name, Profile: "linux", HomeVolume: tt.home}
+		if err := e.Save(); err != nil {
+			t.Fatal(err)
+		}
+		p := stepProblem(tt.name, &env.StepError{Stage: "boot", Command: "x", Err: errors.New("exit status 1")})
+		if !strings.Contains(p.Fix, tt.want) {
+			t.Errorf("%s: fix %q, want %q", tt.name, p.Fix, tt.want)
 		}
 	}
 }

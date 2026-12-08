@@ -81,6 +81,10 @@ func explain(err error) error {
 func stepProblem(name string, se *env.StepError) *ui.Problem {
 	what := fmt.Sprintf("The %s command %q failed in %s", se.Stage, firstLine(se.Command), name)
 	fix := fmt.Sprintf("fix regent.toml, then regent reset %s (the home is kept)", name)
+	if e, err := store.Load(name); err == nil && e.HomeVolume == "" {
+		// macOS keeps the home inside the machine: only a reset that starts it over works.
+		fix = fmt.Sprintf("fix regent.toml, then regent reset %s --wipe (this starts the home over too)", name)
+	}
 	switch se.Stage {
 	case "ready":
 		what = fmt.Sprintf("%s didn't pass its ready check %q", name, firstLine(se.Command))

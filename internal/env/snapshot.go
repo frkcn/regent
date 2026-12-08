@@ -260,7 +260,7 @@ func RestoreSnapshot(ctx context.Context, d Deps, name, snap string, rep progres
 // Fork creates environment newName from snapshot snap of src (taken now when snap is "").
 func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.Reporter) (*Result, error) {
 	var s *Snapshot
-	var err error
+	var err, srcErr error
 	// The new name is checked before a snapshot is taken for it.
 	if err := store.ValidName(newName); err != nil {
 		return nil, &Error{Op: "fork", Env: newName, Kind: Invalid, Err: err}
@@ -275,7 +275,16 @@ func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.R
 		if store.ValidName(snap) != nil {
 			snap = "fork-" + time.Now().UTC().Format("20060102-150405")
 		}
-		if s, err = TakeSnapshot(ctx, d, src, snap, rep); err != nil {
+		s, err = TakeSnapshot(ctx, d, src, snap, rep)
+		switch {
+		case err != nil && s != nil && KindOf(err) == Project:
+			// Saved, and src runs again but a project command failed in it: fork it, then
+			// say so.
+			srcErr = err
+		case err != nil && s != nil:
+			_ = DeleteSnapshot(context.WithoutCancel(ctx), d, src, snap)
+			return nil, err
+		case err != nil:
 			return nil, err
 		}
 	} else if s, err = LoadSnapshot(src, snap); err != nil {
@@ -290,9 +299,13 @@ func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.R
 		FromImage: s.Image, HomeFrom: s.HomeFile,
 		Steps: stepsOf(&o), Project: o.Project, Ports: o.Ports,
 	}, rep)
-	if err != nil && auto {
-		// The snapshot was only for this fork.
+	if err != nil && auto && KindOf(err) != Project {
+		// The snapshot was only for this fork. (A fork whose own project command failed is
+		// kept, as create keeps it, and so is its snapshot.)
 		_ = DeleteSnapshot(context.WithoutCancel(ctx), d, src, snap)
+	}
+	if err == nil {
+		err = srcErr
 	}
 	return res, err
 }

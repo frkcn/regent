@@ -38,13 +38,15 @@ func (a *app) snapshotCmd() *cobra.Command {
 			p, rep := a.progress()
 			s, err := env.TakeSnapshot(cmd.Context(), a.deps(), args[0], snap, rep)
 			p.Stop()
-			if err != nil {
+			if err != nil && (env.KindOf(err) != env.Project || s == nil) {
 				return err
 			}
+			// On a Project error the snapshot is saved and a project command failed as the
+			// environment started again: report the snapshot, then the failure.
 			t := ui.Stdout
 			fmt.Printf("%s Snapshot %s of %s  %s\n", t.Paint(ui.Success, t.G(ui.GDone)), t.Bold(s.Name), s.Env,
 				t.Dim("restore: regent snapshot restore "+s.Env+" "+s.Name+" · fork: regent fork "+s.Env+" NEW --from "+s.Name))
-			return nil
+			return err
 		},
 	}
 	ls := &cobra.Command{
@@ -114,12 +116,13 @@ func (a *app) snapshotCmd() *cobra.Command {
 			}
 			res, err := env.RestoreSnapshot(cmd.Context(), d, args[0], args[1], rep)
 			p.Stop()
-			if err != nil {
+			if err != nil && (env.KindOf(err) != env.Project || res == nil) {
 				return err
 			}
+			// A failing project command leaves it running: report that, then the failure.
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
-			return nil
+			return err
 		},
 	}
 	restore.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask")
@@ -156,13 +159,20 @@ func (a *app) forkCmd() *cobra.Command {
 				_ = syncPolicy(cfg)
 			}
 			p.Stop()
-			if err != nil {
+			if err != nil && (env.KindOf(err) != env.Project || res == nil) {
 				return err
+			}
+			// A failing project command (in the fork, or in SOURCE as it started again) leaves
+			// the fork made and running: set it up and report it, then the failure.
+			if res.Env.Ports != "" {
+				if perr := ensurePortsService(); perr != nil {
+					fmt.Fprintf(os.Stderr, "%s port forwarding: %v\n", ui.Stderr.Paint(ui.Warning, ui.Stderr.G(ui.GWarning)), perr)
+				}
 			}
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
 			a.rexAppAdd(res)
-			return nil
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&from, "from", "", "a snapshot of SOURCE (see regent snapshot ls); default: take one now")
