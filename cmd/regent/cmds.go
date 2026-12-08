@@ -34,6 +34,7 @@ func (a *app) createCmd() *cobra.Command {
 		shareFlag   string
 		guard       guardFlags
 		idleStop    string
+		file        string
 	)
 	cmd := &cobra.Command{
 		Use:     "create NAME",
@@ -41,6 +42,15 @@ func (a *app) createCmd() *cobra.Command {
 		Example: "  regent create dev\n  regent create api --agents claude,codex --mount ~/code/api:ro",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if file != "" {
+				f, err := loadProject(file)
+				if err != nil {
+					return err
+				}
+				if err := applyProject(cmd, f, &o); err != nil {
+					return err
+				}
+			}
 			if _, err := profiles.Get(o.Profile); err != nil {
 				return &ui.Problem{What: err.Error()}
 			}
@@ -105,11 +115,14 @@ func (a *app) createCmd() *cobra.Command {
 				}
 			}
 			p.Stop()
-			if err != nil {
+			if err != nil && env.KindOf(err) != env.Project {
 				status("error", "Creating "+o.Name+" failed: "+failure(err))
 				notice("Creating "+o.Name+" failed", failure(err), "")
 				return err
 			}
+			// A project command that failed leaves the environment running: it's set up and
+			// reported like any other, then the failure is explained.
+			stepErr := err
 			idle, given := idleStop, cmd.Flags().Changed("idle-stop")
 			if c.idleAsked {
 				idle, given = c.idle, true
@@ -119,6 +132,11 @@ func (a *app) createCmd() *cobra.Command {
 			}
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
+			if stepErr != nil {
+				status("error", o.Name+" runs, but "+failure(stepErr))
+				notice(o.Name+" runs, but a project command failed", failure(stepErr), o.Name)
+				return stepErr
+			}
 			if a.rexAppAdd(res) {
 				status("done", o.Name+" is ready · address copied: in Rex.app, Add Remote Host… and paste (⌘V)")
 				notice(o.Name+" is ready", "Address copied: in Rex.app choose Add Remote Host… and paste it (⌘V)", o.Name)
@@ -144,6 +162,7 @@ func (a *app) createCmd() *cobra.Command {
 	f.BoolVar(&o.WaitHTTPS, "wait", false, "wait for the tailnet HTTPS certificate (up to 5 minutes) instead of finishing it in the background")
 	f.BoolVar(&o.Refresh, "refresh", false, "build a fresh image without the build cache: the latest system packages and agents")
 	f.StringVar(&agents, "agents", "", "agents to install: IDs separated by commas, \"detected\" (those on this Mac) or \"none\"; default: your saved default, else ask (see regent agents ls)")
+	f.StringVarP(&file, "file", "f", "", "create what a project file (regent.toml) describes; flags given here win over it")
 	f.BoolVar(&o.Protected, "protect", false, "protect it: rm, reset --wipe and snapshot restore refuse it until a person runs regent unprotect")
 	return cmd
 }
@@ -263,6 +282,12 @@ func (a *app) resetCmd() *cobra.Command {
 			}
 			if cmd.Flags().Changed("desktop") {
 				o.Desktop = &desktop
+			}
+			if e, err := store.Load(name); err == nil {
+				// A changed regent.toml takes effect on reset, like a new image.
+				if o.Steps, err = projectSteps(e); err != nil {
+					return err
+				}
 			}
 			gcfg, err := store.LoadConfig()
 			if err != nil {

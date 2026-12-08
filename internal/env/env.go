@@ -89,6 +89,7 @@ const (
 	Gone              // regent knows the environment, but its machine is gone
 	NoHome            // made before persistent homes: a reset would lose the home
 	Protected         // protected: what would delete its home or system state refuses
+	Project           // a project command (provision, boot, ready) failed; the environment runs
 )
 
 // Error is an operation that failed.
@@ -147,6 +148,9 @@ type CreateOptions struct {
 	WaitHTTPS bool
 	// Protected makes rm, reset --wipe and snapshot restore refuse it (SetProtected).
 	Protected bool
+	// Steps are the project's commands, and Project the regent.toml they came from.
+	Steps   Steps
+	Project string
 }
 
 // Result is a reachable environment.
@@ -251,7 +255,9 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		Agents: o.Agents, Share: o.Share, Tailscale: o.Tailscale, Created: time.Now().UTC(),
 		HomeVolume: HomeVolume(o.Name), Desktop: o.Desktop, User: prof.User, NodeID: randomID(),
 		Egress: o.Egress, Allow: o.Allow, Secrets: o.Secrets, Protected: o.Protected,
+		Project: o.Project,
 	}
+	setSteps(e, o.Steps)
 	if e.Egress && (prof.Backend != "container" || d.Guard == nil) {
 		return fail(Invalid, fmt.Errorf("guarded egress is for Linux environments, with regent's proxy set up"))
 	}
@@ -308,10 +314,12 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	if err != nil {
 		if KindOf(err) != Enroll { // only the tailnet failed: the environment works over ssh
 			rollback(ctx, d, e, madeHome)
+			return res, wrap("create", o.Name, err)
 		}
-		return res, wrap("create", o.Name, err)
+		err = wrap("create", o.Name, err)
 	}
-	return res, nil
+	// A fork's system already ran the provision commands.
+	return withSteps(ctx, "create", d, e, o.FromImage == "", rep, res, err)
 }
 
 // rollback undoes a failed create: the machine, its registrations and metadata, and the
@@ -456,6 +464,8 @@ type ResetOptions struct {
 	WaitHTTPS bool
 	// Refresh builds a new image without the build cache (image.Name).
 	Refresh bool
+	// Steps, when set, replaces the project's commands (regent.toml read again).
+	Steps *Steps
 }
 
 // Reset recreates an environment's machine from a fresh image: the system goes back to
@@ -506,6 +516,9 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	}
 	if e.Backend == "tart" && e.DesktopToken == "" {
 		e.DesktopToken = randomID() + randomID() + randomID() + randomID()
+	}
+	if o.Steps != nil {
+		setSteps(e, *o.Steps)
 	}
 	prof, err := profiles.Get(e.Profile)
 	if err != nil {
@@ -619,9 +632,10 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	}
 	res, err := connect(ctx, d, e, keyBytes, key, httpsWait(o.WaitHTTPS), ph, rep, true)
 	if err != nil {
-		return res, wrap("reset", name, err)
+		err = wrap("reset", name, err)
 	}
-	return res, nil
+	// A snapshot's system already ran the provision commands.
+	return withSteps(ctx, "reset", d, e, o.Image == "", rep, res, err)
 }
 
 // deleteUnusedImage deletes image when no environment or snapshot uses it and no create
@@ -702,9 +716,12 @@ func start(ctx context.Context, d Deps, name string, waitHTTPS bool, rep progres
 	}
 	res, err := connect(ctx, d, e, nil, key, httpsWait(waitHTTPS), ph, rep, false)
 	if err != nil {
-		return res, wrap("start", name, err)
+		err = wrap("start", name, err)
 	}
-	return res, nil
+	if info.State == "running" {
+		return res, err // already booted: its boot commands ran then
+	}
+	return withSteps(ctx, "start", d, e, false, rep, res, err)
 }
 
 func httpsWait(wait bool) time.Duration {
@@ -1261,6 +1278,8 @@ type Row struct {
 	Outdated bool `json:"outdated"`
 	// Protected: rm, reset --wipe and snapshot restore refuse it.
 	Protected bool `json:"protected"`
+	// Project is the regent.toml it was made from.
+	Project string `json:"project,omitempty"`
 }
 
 // List returns every environment regent knows, with live state.
@@ -1325,7 +1344,7 @@ func saved() ([]Row, []*store.Env, error) {
 	for i, e := range envs {
 		r := Row{Name: e.Name, Profile: e.Profile, Agents: e.Agents, Tailscale: e.Tailscale,
 			TailnetURL: e.TailnetURL, CPUs: e.CPUs, Memory: e.Memory, Image: e.Image, Mounts: e.Mounts, Desktop: e.Desktop, Created: e.Created, DesktopPort: e.DesktopPort,
-			Protected: e.Protected}
+			Protected: e.Protected, Project: e.Project}
 		if r.Agents == nil {
 			r.Agents = []string{}
 		}

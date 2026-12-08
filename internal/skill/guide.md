@@ -53,6 +53,12 @@ regent create NAME --profile linux --agents none --network ssh --share none --id
 
 NAME: lowercase letters, digits and dashes. The ssh host is `regent-NAME`.
 
+When the project has a `regent.toml`, use it instead of flags: `regent up` (in the repo; or
+`regent up NAME`) creates or starts its environment, runs its `provision` commands (create,
+reset), its `boot` commands (every start) and waits for its `ready` check. If one fails, the
+environment stays up: read the error, look inside with `regent ssh`, fix `regent.toml`, then
+`regent reset NAME`. `regent create NAME --file PATH` works too; flags win over the file.
+
 ## Run commands and move files
 
 ```bash

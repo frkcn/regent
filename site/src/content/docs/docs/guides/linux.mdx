@@ -26,6 +26,8 @@ regent create api --agents claude-code,codex --cpus 4 --memory 8G
 | `--dns` | DNS server for the environment and image builds. Default: `1.1.1.1` |
 | `--wait` | With `--network tailnet`, wait for the HTTPS certificate (up to 5 minutes) instead of finishing it in the background |
 | `--idle-stop` | Stop it after this long unused. See [Idle stop](/docs/guides/idle-stop/) |
+| `--file` | Take the rest from a project's `regent.toml`. See [Project environments](/docs/guides/project/) |
+| `--protect` | `rm`, `reset --wipe` and `snapshot restore` refuse it. See [Protect](/docs/guides/snapshots/#protect) |
 
 ## Agents
 

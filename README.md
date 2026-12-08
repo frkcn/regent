@@ -53,6 +53,8 @@ adds Tart for macOS machines. [Rex](https://www.superlogical.com/rex) and herdr 
 - **Only the hosts you allow.** `--egress guarded` keeps a machine's internet to an allowlist, and API
   keys out of its reach.
 - **Sleeps when idle.** `regent idle dev 30m`. The next ssh, from you or an agent, wakes it.
+- **One file per project.** A `regent.toml` describes the machine and the commands that set it up;
+  `regent up` makes it.
 - **Every machine, live.** `regent dashboard`: open a shell, start, stop, reset or delete from one screen.
 - **Isolated by default.** No host folders mounted, no ssh agent forwarded, one ssh key per machine.
 - **Log in once.** Machines can share agent logins and the GitHub CLI login (`--share`).

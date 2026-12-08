@@ -52,6 +52,11 @@ func explain(err error) error {
 		return &ui.Problem{What: fmt.Sprintf("%s was made before persistent homes", name),
 			Why: "Its home lives inside the machine, so a reset would delete it. Copy out what you need first.",
 			Fix: fmt.Sprintf("regent reset %s --wipe   (it gets a persistent home from then on)", name)}
+	case env.Project:
+		var se *env.StepError
+		if errors.As(e.Err, &se) {
+			return stepProblem(name, se)
+		}
 	case env.Protected:
 		return &ui.Problem{What: name + " is protected",
 			Why: "A protected environment can't be removed, wiped or restored to a snapshot.",
@@ -69,6 +74,22 @@ func explain(err error) error {
 			Fix: fmt.Sprintf("regent reset %s --wipe   (starts it again), or regent rm %s --yes", name, name)}
 	}
 	return &ui.Problem{What: capitalize(e.Op) + " " + name + " failed", Why: errText(e.Err)}
+}
+
+// stepProblem explains a project command that failed: the environment runs, so the fix
+// is in regent.toml or in the environment itself.
+func stepProblem(name string, se *env.StepError) *ui.Problem {
+	what := fmt.Sprintf("The %s command %q failed in %s", se.Stage, firstLine(se.Command), name)
+	fix := fmt.Sprintf("fix regent.toml, then regent reset %s (the home is kept)", name)
+	switch se.Stage {
+	case "ready":
+		what = fmt.Sprintf("%s didn't pass its ready check %q", name, firstLine(se.Command))
+	case "boot":
+		fix = fmt.Sprintf("fix regent.toml, then regent stop %s && regent start %s", name, name)
+	}
+	return &ui.Problem{What: what,
+		Why: se.Output + "\n\n" + name + " is running, so you can look inside: regent ssh " + name + "\nFull output: " + se.Log,
+		Fix: fix}
 }
 
 func noAuthKeyProblem() *ui.Problem {

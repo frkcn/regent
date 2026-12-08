@@ -288,6 +288,7 @@ func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.R
 		Tailscale: o.Tailscale, Desktop: o.Desktop,
 		Egress: o.Egress, Allow: o.Allow, Secrets: o.Secrets,
 		FromImage: s.Image, HomeFrom: s.HomeFile,
+		Steps: stepsOf(&o), Project: o.Project,
 	}, rep)
 	if err != nil && auto {
 		// The snapshot was only for this fork.

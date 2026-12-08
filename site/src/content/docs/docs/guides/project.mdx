@@ -1,0 +1,87 @@
+---
+title: Project environments
+description: Describe a project's environment in regent.toml, then regent up.
+sidebar:
+  order: 1.5
+---
+
+Put a `regent.toml` in a repository and anyone, or any agent, gets the same environment with
+`regent up`: the machine, its mounts, and the commands that set the project up inside it.
+
+```toml
+# regent.toml
+name = "api"                       # default: the folder's name
+profile = "linux"
+agents = ["claude-code"]
+cpus = 4
+memory = "8G"
+network = "ssh"
+mounts = [".:/home/regent/app"]    # this folder, at ~/app inside
+
+# Once per new system: on create and on reset.
+provision = [
+  "sudo apt-get update && sudo apt-get install -y postgresql",
+  "cd ~/app && npm ci",
+]
+# On every start (there's no init system, so services start here).
+boot = ["sudo service postgresql start"]
+# Run until it passes; create and start wait for it.
+ready = "pg_isready -q"
+ready_timeout = "2m"
+```
+
+```sh
+regent up              # create it, or start it if it exists
+regent up api-2        # another one from the same file
+regent create api --file ../api/regent.toml --cpus 8   # flags win over the file
+```
+
+`regent up` looks for `regent.toml` in the current folder, then in each folder above it.
+
+## Keys
+
+| Key | What it does |
+| --- | --- |
+| `name` | The environment `regent up` makes. Default: the folder's name |
+| `profile`, `agents`, `desktop`, `cpus`, `memory`, `network`, `idle_stop` | As the [create flags](/docs/guides/linux/#options). `agents = []` means none |
+| `egress`, `allow` | `egress = "guarded"` and extra allowed hosts. See [Guarded egress](/docs/guides/egress/) |
+| `mounts` | Folders of the project, `PATH[:GUEST_PATH][:ro]`, relative to the file |
+| `provision` | Commands run once per new system: on create and `reset` |
+| `boot` | Commands run on every start, after `provision` |
+| `ready` | A command run every 2 seconds until it passes |
+| `ready_timeout` | How long `ready` may take. Default: `2m` |
+
+Any flag you give `regent create` wins over the file. An unknown key is an error, so a typo
+doesn't go unnoticed.
+
+## How the commands run
+
+Each command runs in the environment as its user (`regent` on Linux, with passwordless sudo),
+in a login shell, from the home folder. Their output goes to
+`~/.local/state/regent/NAME/project.log` on your Mac.
+
+- **Provision** runs on `create` and `reset`. A fork or a snapshot restore doesn't run it again:
+  their system already did.
+- **Boot** runs whenever the environment starts: on create, reset, `regent start`, and when an
+  ssh connection wakes it after an [idle stop](/docs/guides/idle-stop/). It must finish, so
+  start a long-running server in the background (`setsid -f npm run dev >~/dev.log 2>&1`).
+  Starting an environment that's already running doesn't run it again.
+- **Ready** runs after them until it passes or `ready_timeout` ends.
+
+Write them so they can run again: `reset` runs `provision` on a fresh system with the same home.
+
+When one fails, the environment stays running so you can look inside (`regent ssh NAME`).
+Fix `regent.toml` and `regent reset NAME`: reset reads the file's commands again. Your home is
+kept.
+
+## What a project file can't do
+
+A `regent.toml` usually arrives with code someone else wrote, so it only shapes the disposable
+machine:
+
+- It can't share your logins (`share`) or give it your secrets (`secrets`). Pass `--share` or
+  `--secret` yourself if you want them.
+- It can only mount folders inside its own folder: no `..`, no `~`, no symlinks out.
+
+Its commands do run inside the environment, so read a project's `regent.toml` before you
+`regent up` a repository you don't trust, as you would its `Makefile`.
