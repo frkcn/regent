@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/frkcn/regent/internal/env"
+	"github.com/frkcn/regent/internal/guest"
 	"github.com/frkcn/regent/internal/store"
 	"github.com/frkcn/regent/internal/ui"
 )
@@ -32,16 +33,19 @@ func explain(err error) error {
 		return &ui.Problem{What: fmt.Sprintf("A container named %s exists, but regent doesn't know it", alias), Fix: "container delete --force " + alias}
 	case env.BackendDown:
 		return &ui.Problem{What: "Apple container services aren't running", Fix: "container system start"}
-	case env.NeedsAuthKey:
-		if e.Err != nil {
-			return &ui.Problem{What: "Couldn't read the Tailscale auth key", Why: errText(e.Err), Fix: "unlock the password manager and try again, or check with: regent doctor"}
-		}
-		return noAuthKeyProblem()
 	case env.Enroll:
+		var needed *guest.SignInNeeded
+		if errors.As(e.Err, &needed) {
+			return &ui.Problem{
+				What: name + " isn't in your tailnet yet",
+				Why:  "It needs a Tailscale sign-in. Until then it runs and is reachable over ssh.",
+				Fix:  fmt.Sprintf("sign in at %s\nthen: regent start %s", needed.URL, name),
+			}
+		}
 		return &ui.Problem{
-			What: "Tailscale enrollment failed",
+			What: name + " couldn't join your tailnet",
 			Why:  errText(e.Err) + "\nThe environment is running and reachable over ssh.",
-			Fix:  fmt.Sprintf("check the key is valid, reusable and tagged %s, then: regent start %s", strings.Join(env.Tags, ","), name),
+			Fix:  "regent start " + name + "   (tries again)",
 		}
 	case env.NoHome:
 		if s, err := store.Load(name); err == nil && s.Backend == "tart" {
@@ -92,17 +96,6 @@ func stepProblem(name string, se *env.StepError) *ui.Problem {
 	return &ui.Problem{What: what,
 		Why: se.Output + "\n\n" + name + " is running, so you can look inside: regent ssh " + name + "\nFull output: " + se.Log,
 		Fix: fix}
-}
-
-func noAuthKeyProblem() *ui.Problem {
-	return &ui.Problem{
-		What: "No Tailscale auth key is configured",
-		Why:  "Create a reusable auth key tagged tag:regent at https://login.tailscale.com/admin/settings/keys, then store it one of these ways.",
-		Fix: "export REGENT_TS_AUTHKEY_REF='op://Vault/Item/field'   (1Password; set OP_ACCOUNT if you have several)\n" +
-			"export REGENT_TS_AUTHKEY_FILE=/path/to/key\n" +
-			"security add-generic-password -s regent -a tailscale-authkey -w   (macOS Keychain)\n" +
-			"or pass --network ssh for an ssh-only environment",
-	}
 }
 
 func errText(err error) string {

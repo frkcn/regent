@@ -1,4 +1,4 @@
-package tailnet
+package secret
 
 import (
 	"strings"
@@ -7,7 +7,7 @@ import (
 
 func TestKeychainLine(t *testing.T) {
 	for secret, ok := range map[string]bool{
-		"tskey-auth-kAbc-123":         true,
+		"sk-proj-kAbc-123":            true,
 		"sk-ant-api03_AB.c/d+e=f:g~h": true,
 		"a!#$%&'()*+,;<>?@[]^`{|}~b":  true,
 		"has space":                   false,

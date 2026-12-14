@@ -10,11 +10,12 @@ import (
 
 // Config is the user's regent configuration.
 type Config struct {
-	Create    Create    `toml:"create"`
-	Tailscale Tailscale `toml:"tailscale"`
-	Rex       Rex       `toml:"rex"`
-	Egress    Egress    `toml:"egress"`
-	Secrets   []Secret  `toml:"secrets,omitempty"`
+	// OPAccount picks the 1Password account for op:// references, e.g. my.1password.com.
+	OPAccount string   `toml:"op_account,omitempty"`
+	Create    Create   `toml:"create"`
+	Rex       Rex      `toml:"rex"`
+	Egress    Egress   `toml:"egress"`
+	Secrets   []Secret `toml:"secrets,omitempty"`
 }
 
 // Egress holds defaults for guarded environments.
@@ -38,19 +39,6 @@ type Rex struct {
 	// AppHosts: "copy" (default) puts the environment's address on the clipboard after
 	// create, for Rex.app's Add Remote Host; "off" only prints it.
 	AppHosts string `toml:"app_hosts,omitempty"`
-}
-
-// Tailscale holds secret references (op://..., keychain:SERVICE/ACCOUNT, file:..., env:...)
-// for the tailnet credentials. Regent stores references, never the secrets.
-type Tailscale struct {
-	// OAuth client with devices:core and auth_keys write scopes for tag:regent. When set,
-	// regent creates a one-time key per environment and deletes devices on rm.
-	OAuthClientID     string `toml:"oauth_client_id,omitempty"`
-	OAuthClientSecret string `toml:"oauth_client_secret,omitempty"`
-	// AuthKey is a reusable tag:regent auth key, used when no OAuth client is set.
-	AuthKey string `toml:"auth_key,omitempty"`
-	// OPAccount picks the 1Password account for op:// references, e.g. my.1password.com.
-	OPAccount string `toml:"op_account,omitempty"`
 }
 
 // Create holds defaults for regent create.
@@ -78,10 +66,21 @@ func ConfigPath() string { return filepath.Join(ConfigRoot(), "config.toml") }
 
 // LoadConfig reads the config; a missing file is an empty config.
 func LoadConfig() (*Config, error) {
-	var c Config
-	_, err := toml.DecodeFile(ConfigPath(), &c)
+	var file struct {
+		Config
+		// op_account was in [tailscale] while regent kept tailnet credentials there. Saving
+		// the config drops that section.
+		Old struct {
+			OPAccount string `toml:"op_account"`
+		} `toml:"tailscale"`
+	}
+	_, err := toml.DecodeFile(ConfigPath(), &file)
 	if errors.Is(err, os.ErrNotExist) {
 		return &Config{}, nil
+	}
+	c := file.Config
+	if c.OPAccount == "" {
+		c.OPAccount = file.Old.OPAccount
 	}
 	return &c, err
 }
@@ -102,7 +101,7 @@ func (c *Config) Save() error {
 		return err
 	}
 	defer os.Remove(f.Name()) // fails harmlessly once renamed
-	if _, err := f.WriteString("# regent configuration. See: regent agents --help, regent tailnet setup --help\n\n"); err != nil {
+	if _, err := f.WriteString("# regent configuration. See: regent config --help, regent agents --help\n\n"); err != nil {
 		f.Close()
 		return err
 	}

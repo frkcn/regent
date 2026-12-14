@@ -3,7 +3,6 @@ package env
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frkcn/regent/internal/guest"
 	"github.com/frkcn/regent/internal/progress"
 	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
-	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/vm"
 	"github.com/frkcn/regent/internal/vm/fake"
 )
@@ -25,10 +24,11 @@ type rig struct {
 	vm        *fake.Backend
 	rex       *fakeRex
 	ssh       *fakeSSH
-	key       KeySource
-	enrolled  map[string]bool
-	pending   bool // the HTTPS certificate isn't issued yet
-	enrollIn  string
+	enrolled  map[string]bool   // the guest's marker that it joined
+	node      map[string]string // the guest's Tailscale node: "" (off), needs_login or running
+	links     []string          // sign-in links opened
+	away      bool              // nobody signs in at the links
+	pending   bool              // the HTTPS certificate isn't issued yet
 	enrollErr error
 	deps      Deps
 }
@@ -39,23 +39,34 @@ func newRig(t *testing.T) *rig {
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
-	r := &rig{vm: fake.New(), rex: &fakeRex{}, ssh: &fakeSSH{}, enrolled: map[string]bool{}}
+	r := &rig{vm: fake.New(), rex: &fakeRex{}, ssh: &fakeSSH{}, enrolled: map[string]bool{}, node: map[string]string{}}
 	r.vm.ExecFunc = r.exec
 	r.vm.VolumeDir = filepath.Join(dir, "volumes")
 	r.deps = Deps{
 		VM: r.vm, Hosts: []Integration{r.rex}, SSH: r.ssh, CacheDir: filepath.Join(dir, "cache"),
-		FindKey: func(context.Context) (KeySource, bool) { return r.key, r.key != nil },
+	}
+	r.deps.SignIn = func(_ context.Context, url string) {
+		r.links = append(r.links, url)
+		if !r.away {
+			r.node[strings.TrimPrefix(url, signInURL)] = "running"
+		}
 	}
 	return r
 }
+
+// signInURL and a machine name make the fake guest's sign-in link.
+const signInURL = "https://login.tailscale.com/a/"
 
 // exec plays the guest: the Rex server, the enrollment marker and agent versions.
 func (r *rig) exec(name, user, stdin string, argv []string) (string, error) {
 	line := fake.Line(argv)
 	switch {
 	case line == "rex server status --json":
-		if !r.enrolled[name] {
+		switch r.node[name] {
+		case "":
 			return "{}", nil
+		case "needs_login":
+			return `{"tailscale":{"state":"needs_login","auth_url":"` + signInURL + name + `","https":{"state":"pending"}}}`, nil
 		}
 		https := "available"
 		if r.pending {
@@ -68,13 +79,23 @@ func (r *rig) exec(name, user, stdin string, argv []string) (string, error) {
 		}
 		return "", errors.New("exit status 1")
 	case strings.HasPrefix(line, "rex server tailscale on"):
-		r.enrollIn = stdin
+		if strings.Contains(line, "key") || stdin != "" {
+			return "", errors.New("joining takes a sign-in, not a key: " + line)
+		}
 		if r.enrollErr != nil {
 			return "", r.enrollErr
 		}
-		r.enrolled[name] = true
+		if r.node[name] == "" {
+			r.node[name] = "needs_login"
+		}
 		return "{}", nil
-	case strings.HasPrefix(line, "sh -c mkdir"), line == "rex server tailscale logout", strings.HasPrefix(line, "pkill"):
+	case strings.HasPrefix(line, "sh -c mkdir"):
+		r.enrolled[name] = true
+		return "", nil
+	case line == "rex server tailscale logout":
+		r.node[name] = "needs_login"
+		return "", nil
+	case strings.HasPrefix(line, "pkill"):
 		return "", nil
 	case strings.Contains(line, "bash -lc"):
 		var out []string
@@ -148,13 +169,6 @@ func (f *fakeSSH) WaitReady(context.Context, string, time.Duration) error {
 	return nil
 }
 
-type keyText string
-
-func (k keyText) String() string { return "test" }
-func (k keyText) Open(context.Context) (io.ReadCloser, error) {
-	return io.NopCloser(strings.NewReader(string(k))), nil
-}
-
 func opts(name string) CreateOptions {
 	return CreateOptions{Name: name, Profile: "linux", CPUs: 2, Memory: "4G", Agents: []string{}}
 }
@@ -198,7 +212,6 @@ func TestCreateWithoutTailscale(t *testing.T) {
 
 func TestCreateWithTailscale(t *testing.T) {
 	r := newRig(t)
-	r.key = keyText("tskey-auth-secret")
 	o := opts("dev")
 	o.Tailscale = true
 	o.Agents = []string{"claude-code", "codex"}
@@ -210,13 +223,11 @@ func TestCreateWithTailscale(t *testing.T) {
 	if got := r.rex.hosts["dev"]; !reflect.DeepEqual(got, want) {
 		t.Errorf("endpoints = %v, want tailnet first then ssh: %v", got, want)
 	}
-	if r.enrollIn != "tskey-auth-secret" {
-		t.Errorf("auth key must arrive on stdin, got %q", r.enrollIn)
+	if want := []string{signInURL + "regent-dev"}; !reflect.DeepEqual(r.links, want) {
+		t.Errorf("sign-in links opened = %v, want %v", r.links, want)
 	}
-	for _, c := range r.vm.Machines["regent-dev"].Spec.Env {
-		if strings.Contains(c, "tskey") {
-			t.Error("auth key leaked into the machine environment")
-		}
+	if !r.enrolled["regent-dev"] {
+		t.Error("not marked as joined: the next boot would leave Tailscale off")
 	}
 	e, _ := store.Load("dev")
 	if e.TailnetURL != want[0] {
@@ -235,7 +246,6 @@ func TestCreateFailsEarly(t *testing.T) {
 	}{
 		{"invalid name", func(r *rig, o *CreateOptions) { o.Name = "Bad_Name" }, Invalid},
 		{"backend down", func(r *rig, o *CreateOptions) { r.vm.NotReady = true }, BackendDown},
-		{"no auth key", func(r *rig, o *CreateOptions) { o.Tailscale = true }, NeedsAuthKey},
 		{"unknown agent", func(r *rig, o *CreateOptions) { o.Agents = []string{"nope"} }, Invalid},
 		{"unmanaged machine", func(r *rig, o *CreateOptions) {
 			r.vm.Machines["regent-dev"] = &fake.Machine{State: "running"}
@@ -273,8 +283,7 @@ func TestCreateExists(t *testing.T) {
 
 func TestEnrollFailureKeepsSSH(t *testing.T) {
 	r := newRig(t)
-	r.key = keyText("tskey-auth-expired")
-	r.enrollErr = errors.New("invalid key: expired")
+	r.enrollErr = errors.New("tailscale is turned off by policy")
 	o := opts("dev")
 	o.Tailscale = true
 	res, err := Create(context.Background(), r.deps, o, progress.Nop{})
@@ -344,7 +353,6 @@ func TestStartErrors(t *testing.T) {
 
 func TestRemoveCleansUp(t *testing.T) {
 	r := newRig(t)
-	r.key = keyText("k")
 	ctx := context.Background()
 	o := opts("dev")
 	o.Tailscale = true
@@ -355,7 +363,7 @@ func TestRemoveCleansUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !out.LoggedOut {
+	if !out.SignedOut {
 		t.Error("tailnet node not signed out")
 	}
 	if _, ok := r.vm.Machines["regent-dev"]; ok {
@@ -394,23 +402,92 @@ func TestListShowsMissingMachines(t *testing.T) {
 	}
 }
 
-func TestEmptyAuthKeyFailsBeforeAnythingStarts(t *testing.T) {
+// With nobody at the terminal, create doesn't wait for a sign-in: the environment is kept,
+// reachable over ssh, and the error has the link. Once the person signed in, start joins.
+func TestSignInWithoutTerminal(t *testing.T) {
 	r := newRig(t)
-	r.key = keyText("  \n")
+	signIn := r.deps.SignIn
+	r.deps.SignIn = nil
+	ctx := context.Background()
 	o := opts("dev")
 	o.Tailscale = true
-	_, err := Create(context.Background(), r.deps, o, progress.Nop{})
-	if KindOf(err) != NeedsAuthKey || !strings.Contains(err.Error(), "empty") {
-		t.Fatalf("err = %v, want NeedsAuthKey about an empty key", err)
+	_, err := Create(ctx, r.deps, o, progress.Nop{})
+	var needed *guest.SignInNeeded
+	if KindOf(err) != Enroll || !errors.As(err, &needed) || needed.URL != signInURL+"regent-dev" {
+		t.Fatalf("err = %v, want Enroll with the sign-in link", err)
 	}
-	if len(r.vm.Machines) != 0 || len(r.vm.Builds) != 0 {
-		t.Error("built or started something before the key was read")
+	if got := r.rex.hosts["dev"]; !reflect.DeepEqual(got, []string{"ssh://regent-dev"}) {
+		t.Errorf("endpoints = %v, want ssh only", got)
+	}
+	if r.enrolled["regent-dev"] {
+		t.Error("marked as joined before the sign-in")
+	}
+
+	signIn(ctx, needed.URL)
+	if _, err := Start(ctx, r.deps, "dev", false, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://regent-dev.tail1234.ts.net", "ssh://regent-dev"}
+	if got := r.rex.hosts["dev"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("after the sign-in: endpoints = %v, want %v", got, want)
+	}
+}
+
+// Ctrl-C while regent waits for the sign-in keeps the environment.
+func TestSignInInterrupted(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.deps.SignIn = func(context.Context, string) { cancel() }
+	o := opts("dev")
+	o.Tailscale = true
+	if _, err := Create(ctx, r.deps, o, progress.Nop{}); KindOf(err) != Enroll || !errors.Is(err, context.Canceled) || !errors.As(err, new(*guest.SignInNeeded)) {
+		t.Fatalf("err = %v, want Enroll for a cancelled wait, with the link", err)
+	}
+	if _, ok := r.vm.Machines["regent-dev"]; !ok {
+		t.Error("the environment was rolled back")
+	}
+}
+
+// A node whose sign-in expired asks again on start; a connection that wakes the
+// environment neither waits for that nor opens a browser.
+func TestExpiredSignIn(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	o := opts("dev")
+	o.Tailscale = true
+	if _, err := Create(ctx, r.deps, o, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Stop(ctx, r.deps, "dev", progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	r.node["regent-dev"], r.links = "needs_login", nil
+
+	if _, err := Wake(ctx, r.deps, "dev"); KindOf(err) != Enroll {
+		t.Fatalf("wake: err = %v, want Enroll", err)
+	}
+	if len(r.links) != 0 {
+		t.Errorf("wake opened %v", r.links)
+	}
+	if got := r.rex.hosts["dev"]; !reflect.DeepEqual(got, []string{"ssh://regent-dev"}) {
+		t.Errorf("endpoints while signed out = %v, want ssh only", got)
+	}
+
+	rec := &progress.Recorder{}
+	if _, err := Start(ctx, r.deps, "dev", false, rec); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.links) != 1 || !strings.Contains(rec.String(), "done Join tailnet: signed in again") {
+		t.Errorf("start: links %v, events:\n%s", r.links, rec)
+	}
+	if e, _ := store.Load("dev"); e.TailnetURL == "" {
+		t.Error("no tailnet URL after signing in again")
 	}
 }
 
 func TestPendingCertificateRegistersSSHOnly(t *testing.T) {
 	r := newRig(t)
-	r.key = keyText("k")
 	r.pending = true
 	o := opts("dev")
 	o.Tailscale = true
@@ -458,60 +535,8 @@ func TestAwaitHTTPSAfterRemoveDoesNothing(t *testing.T) {
 	}
 }
 
-type fakeDevices struct{ devs []tailnet.Device }
-
-func (f *fakeDevices) Devices(context.Context) ([]tailnet.Device, error) { return f.devs, nil }
-func (f *fakeDevices) DeleteDevice(_ context.Context, id string) error {
-	for i, d := range f.devs {
-		if d.ID == id {
-			f.devs = append(f.devs[:i], f.devs[i+1:]...)
-			return nil
-		}
-	}
-	return errors.New("not found")
-}
-
-func TestRemoveDeletesOnlyItsTaggedDevice(t *testing.T) {
-	r := newRig(t)
-	r.key = keyText("k")
-	devs := &fakeDevices{devs: []tailnet.Device{
-		{ID: "1", Name: "regent-dev.tail1234.ts.net", Hostname: "regent-dev", Tags: []string{"tag:regent"}},
-		{ID: "2", Name: "regent-dev-1.tail1234.ts.net", Hostname: "regent-dev", Tags: []string{"tag:regent"}}, // an older leftover
-		{ID: "3", Name: "mac.tail1234.ts.net", Hostname: "regent-dev"},                                        // untagged: never touched
-	}}
-	r.deps.Devices = devs
-	o := opts("dev")
-	o.Tailscale = true
-	ctx := context.Background()
-	if _, err := Create(ctx, r.deps, o, progress.Nop{}); err != nil {
-		t.Fatal(err)
-	}
-	if e, _ := store.Load("dev"); e.TailnetName != "regent-dev.tail1234.ts.net" {
-		t.Fatalf("TailnetName = %q", e.TailnetName)
-	}
-
-	orph, err := Orphans(ctx, r.deps)
-	if err != nil || len(orph) != 1 || orph[0].ID != "2" {
-		t.Fatalf("orphans = %+v, %v; want only the -1 leftover", orph, err)
-	}
-
-	out, err := Remove(ctx, r.deps, "dev", false, progress.Nop{})
-	if err != nil || !out.DeviceDeleted {
-		t.Fatalf("remove: %+v, %v", out, err)
-	}
-	var left []string
-	for _, d := range devs.devs {
-		left = append(left, d.ID)
-	}
-	if !reflect.DeepEqual(left, []string{"2", "3"}) {
-		t.Errorf("devices left = %v, want [2 3]: only the environment's own device goes", left)
-	}
-}
-
 func TestHomeSurvivesResetAndWipe(t *testing.T) {
 	r := newRig(t)
-	r.key = keyText("k")
-	r.deps.Devices = &fakeDevices{devs: []tailnet.Device{{ID: "1", Name: "regent-dev.tail1234.ts.net", Hostname: "regent-dev", Tags: []string{"tag:regent"}}}}
 	ctx := context.Background()
 	o := opts("dev")
 	o.Tailscale = true
@@ -525,8 +550,8 @@ func TestHomeSurvivesResetAndWipe(t *testing.T) {
 		t.Errorf("volumes = %v", got)
 	}
 
-	// Reset keeps the home (and so the tailnet identity: no new key, no re-enroll).
-	r.key = nil
+	// Reset keeps the home (and so the tailnet identity: no new sign-in).
+	r.links = nil
 	agents := []string{"claude-code"}
 	rec := &progress.Recorder{}
 	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{Agents: &agents}, rec); err != nil {
@@ -541,25 +566,29 @@ func TestHomeSurvivesResetAndWipe(t *testing.T) {
 	if e, _ := store.Load("dev"); !reflect.DeepEqual(e.Agents, agents) || e.TailnetName == "" {
 		t.Errorf("after reset: agents %v, tailnet %q", e.Agents, e.TailnetName)
 	}
-	if !strings.Contains(rec.String(), "done Join tailnet: already joined") {
-		t.Errorf("reset re-enrolled instead of keeping the identity:\n%s", rec)
+	if len(r.links) != 0 || !strings.Contains(rec.String(), "done Join tailnet: already joined") {
+		t.Errorf("reset joined again instead of keeping the identity:\n%s", rec)
 	}
 
-	// Wipe needs a key again, deletes the device and starts a fresh home.
-	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{Wipe: true}, progress.Nop{}); KindOf(err) != NeedsAuthKey {
-		t.Fatalf("wipe without a key: err = %v", err)
+	// Wipe signs the old node out and starts a fresh home, which needs a new sign-in.
+	r.vm.ExecFunc = func(name, user, stdin string, argv []string) (string, error) {
+		if fake.Line(argv) == "rex server tailscale logout" {
+			r.enrolled, r.node = map[string]bool{}, map[string]string{} // the home goes next
+			return "", nil
+		}
+		return r.exec(name, user, stdin, argv)
 	}
-	r.key = keyText("k2")
-	r.enrolled = map[string]bool{} // a wiped home has no enrollment marker
-	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{Wipe: true}, progress.Nop{}); err != nil {
+	rec = &progress.Recorder{}
+	if _, err := Reset(ctx, r.deps, "dev", ResetOptions{Wipe: true}, rec); err != nil {
 		t.Fatal(err)
 	}
-	if r.enrollIn != "k2" {
-		t.Error("wiped environment didn't join the tailnet again")
+	if !strings.Contains(rec.String(), "done Sign out of the tailnet") {
+		t.Errorf("wipe left the old node signed in:\n%s", rec)
 	}
-	if devs, _ := r.deps.Devices.Devices(ctx); len(devs) != 0 {
-		t.Errorf("old device not deleted: %+v", devs)
+	if len(r.links) != 1 {
+		t.Errorf("sign-in links after a wipe = %v, want one", r.links)
 	}
+	r.vm.ExecFunc = r.exec
 
 	// rm --keep-home leaves the volume for a later create.
 	if _, err := Remove(ctx, r.deps, "dev", true, progress.Nop{}); err != nil {
@@ -899,6 +928,27 @@ func TestBackendDownKeepsEnvironment(t *testing.T) {
 
 // A fork to a taken or invalid name fails before a snapshot is taken; a fork that fails
 // later deletes the snapshot it took.
+// A source that isn't signed in to Tailscale can be forked: the fork asks for its own
+// sign-in, and is kept without one.
+func TestForkWithoutSignIn(t *testing.T) {
+	r := newRig(t)
+	r.deps.SignIn = nil
+	ctx := context.Background()
+	o := opts("dev")
+	o.Tailscale = true
+	if _, err := Create(ctx, r.deps, o, progress.Nop{}); KindOf(err) != Enroll {
+		t.Fatalf("create: err = %v, want Enroll", err)
+	}
+	res, err := Fork(ctx, r.deps, "dev", "", "dev2", progress.Nop{})
+	var needed *guest.SignInNeeded
+	if res == nil || !errors.As(err, &needed) || needed.URL != signInURL+"regent-dev2" {
+		t.Fatalf("Fork = %v, %v; want the fork and its own sign-in link", res, err)
+	}
+	if _, err := LoadSnapshot("dev", "fork-dev2"); err != nil {
+		t.Errorf("the fork's snapshot is gone: %v", err)
+	}
+}
+
 func TestForkChecksFirst(t *testing.T) {
 	r := newRig(t)
 	for _, n := range []string{"dev", "web"} {

@@ -26,7 +26,8 @@ check:
 	$(GOVULNCHECK) ./...
 
 # Boots real VMs with Apple container: macOS on Apple silicon only. Add
-# REGENT_E2E_TAILSCALE=1 to include tailnet tests (they leave devices to delete).
+# REGENT_E2E_TAILSCALE=1 to finish the Tailscale sign-in too (you sign in at the link it
+# opens; it leaves a device to delete).
 e2e: build
 	$(GO) test -tags e2e -count=1 -timeout 30m ./e2e/...
 

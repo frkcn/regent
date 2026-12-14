@@ -25,13 +25,29 @@ regent create dev --network tailnet
 ```
 
 The environment joins your [Tailscale](https://tailscale.com) tailnet as its own device,
-`regent-NAME`, tagged `tag:regent`, so you can reach it from your other devices. ssh on this
-Mac keeps working as the backup.
+`regent-NAME`, so you can reach it from your other devices. ssh on this Mac keeps working as
+the backup. There's nothing to set up first and no key to create: you sign in to Tailscale.
 
-It needs a tailnet with MagicDNS and HTTPS certificates, and either an OAuth client (one-time
-keys per environment, devices deleted on `rm`) or a reusable auth key. `regent tailnet setup`
-walks through it; credentials are stored as references, never values. See
-[Configuration](/docs/reference/configuration/).
+1. Regent prints a Tailscale sign-in link and opens it in your browser.
+2. You sign in and approve the device.
+3. Regent, which waits up to five minutes, finishes the setup.
+
+You sign in once per environment. Stopping, starting and `regent reset` keep the sign-in. A fork
+and `reset --wipe` make a new device, which needs its own.
+
+Without a terminal (a script or an agent), or if you don't sign in in time, the environment is
+still created and works over ssh. The command then fails with the sign-in link: sign in there,
+then run `regent start NAME`.
+
+- Your tailnet needs MagicDNS and HTTPS certificates turned on.
+- The environment is your device, as if you had signed in on a new laptop, and its Rex server
+  lets in only you. Programs in it don't reach your tailnet through it, but the device's
+  Tailscale identity is stored in its home, where code running in it can read it. For code you don't trust, use
+  `--network ssh`.
+- Tailscale sign-ins expire (after 180 days by default). `regent start NAME` then asks you to
+  sign in again; ssh works meanwhile.
+- `regent rm` signs a running environment out, but the device stays in your list until you delete
+  it in the [Tailscale admin console](https://login.tailscale.com/admin/machines).
 
 `--network ssh` keeps an environment on this Mac only. Set your default with
 `regent config set network ssh`.

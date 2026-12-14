@@ -20,8 +20,8 @@ import (
 	"github.com/frkcn/regent/internal/egress"
 	"github.com/frkcn/regent/internal/env"
 	"github.com/frkcn/regent/internal/run"
+	"github.com/frkcn/regent/internal/secret"
 	"github.com/frkcn/regent/internal/store"
-	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/ui"
 )
 
@@ -295,7 +295,7 @@ func serveProxy(ctx context.Context) error {
 		PolicyPath: egress.PolicyPath(store.StateRoot()),
 		CA:         ca,
 		Log:        log.New(logf, "", log.LstdFlags),
-		Resolve:    tailnet.ReadSecret,
+		Resolve:    resolveSecret,
 	}
 	type running struct {
 		port   int
@@ -366,10 +366,19 @@ func tunnel(ctx context.Context, name string, port int) {
 	}
 }
 
+// resolveSecret reads a secret reference, from the 1Password account in config.toml.
+func resolveSecret(ctx context.Context, ref string) ([]byte, error) {
+	cfg, err := store.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	return secret.Read(ctx, ref, cfg.OPAccount)
+}
+
 // refFlag checks that a flag holding a secret names a reference rather than the secret,
 // which would otherwise be saved in config.toml and printed by regent config.
 func refFlag(flag, value string) error {
-	if err := tailnet.CheckRef(value); err != nil {
+	if err := secret.CheckRef(value); err != nil {
 		return &ui.Problem{What: flag + " takes a secret reference, not the secret",
 			Why: "Regent saves it in " + store.ConfigPath() + " and shows it in regent config.",
 			Fix: flag + " 'op://Vault/Item/field' (or keychain:SERVICE/ACCOUNT, file:PATH, env:NAME)"}
@@ -418,7 +427,7 @@ func (a *app) secretCmd() *cobra.Command {
 					return cancelled(err)
 				}
 				// On stdin, never as an argument: ps would show the key to any process.
-				r, err := tailnet.SaveKeychain(cmd.Context(), "regent-secret", name, []byte(v))
+				r, err := secret.SaveKeychain(cmd.Context(), "regent-secret", name, []byte(v))
 				if err != nil {
 					return &ui.Problem{What: "Couldn't save it in the Keychain", Why: err.Error()}
 				}
@@ -468,7 +477,7 @@ func (a *app) secretCmd() *cobra.Command {
 			t := ui.Stdout
 			var rows [][]string
 			for _, s := range cfg.Secrets {
-				rows = append(rows, []string{t.Bold(s.Name), s.Env, strings.Join(s.Hosts, ","), t.Dim(tailnet.Redact(s.Ref))})
+				rows = append(rows, []string{t.Bold(s.Name), s.Env, strings.Join(s.Hosts, ","), t.Dim(secret.Redact(s.Ref))})
 			}
 			ui.Table(os.Stdout, t, []string{"NAME", "VARIABLE", "HOSTS", "VALUE FROM"}, rows)
 			return nil

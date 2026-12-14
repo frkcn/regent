@@ -100,8 +100,7 @@ func (a *app) rexCmd() *cobra.Command {
 type rexChoices struct {
 	Profiles []rexOption `json:"profiles"`
 	Network  struct {
-		Default   string `json:"default"`
-		Connected bool   `json:"connected"`
+		Default string `json:"default"`
 	} `json:"network"`
 	Agents struct {
 		Default *[]string   `json:"default"`
@@ -159,7 +158,6 @@ func (a *app) rexChoicesCmd() *cobra.Command {
 			c.Memory.Options, c.Memory.Default, c.Memory.Host = memoryChoices(), "8G", hostMemoryGB()
 			c.Idle.Ask, c.Idle.Options = cfg.Create.IdleStop == "", idleChoices
 			c.Network.Default = cfg.Create.Network
-			c.Network.Connected = a.tailnetConfigured(ctx)
 			c.Agents.Default = cfg.Create.Agents
 			for _, f := range profiles.Agents() {
 				o := rexOption{ID: f.ID, Name: f.Name, Selected: profiles.IsDetected(f)}

@@ -82,7 +82,7 @@ Everything else is at **[regent.c4n.dev/docs](https://regent.c4n.dev/docs/)**:
 ```sh
 make build      # bin/regent
 make check      # gofmt, vet, staticcheck, go test -race, govulncheck: the gate before every commit
-make e2e        # boots real VMs on this Mac (REGENT_E2E_TAILSCALE=1 adds tailnet tests)
+make e2e        # boots real VMs on this Mac (REGENT_E2E_TAILSCALE=1: sign in to Tailscale too)
 make site       # the website and docs (site/), on http://localhost:4321
 REGENT_TRACE=1 bin/regent create dev && bin/regent trace   # where the time went
 ```

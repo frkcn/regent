@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -111,14 +112,35 @@ func TestHomeSurvivesReset(t *testing.T) {
 	}
 }
 
+// TestTailnet checks that create without a terminal leaves a working environment and the
+// sign-in link. With REGENT_E2E_TAILSCALE=1 it opens the link and waits for you to sign in.
 func TestTailnet(t *testing.T) {
-	if os.Getenv("REGENT_E2E_TAILSCALE") == "" {
-		t.Skip("set REGENT_E2E_TAILSCALE=1 (leaves a tailnet device to delete)")
-	}
 	name := "e2e-tailnet"
-	create(t, name)
-	out := mustRegent(t, "ls", "--json")
-	if !strings.Contains(out, ".ts.net") {
-		t.Errorf("no tailnet URL after create: %s", out)
+	t.Cleanup(func() { regent(t, "rm", name, "--yes") })
+	out, err := regent(t, "create", name, "--agents", "none", "--share", "none", "--network", "tailnet")
+	link := regexp.MustCompile(`https://login\.tailscale\.com/\S+`).FindString(out)
+	if err == nil || link == "" {
+		t.Fatalf("create without a sign-in: %v, want a failure with the link\n%s", err, out)
 	}
+	mustRegent(t, "ssh", name, "--", "true")
+	if os.Getenv("REGENT_E2E_TAILSCALE") == "" {
+		return
+	}
+	if err := exec.Command("open", link).Run(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(5 * time.Second) {
+		if out, err = regent(t, "start", name, "--wait"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not signed in: %v\n%s", err, out)
+		}
+	}
+	if out := mustRegent(t, "ls", "--json"); !strings.Contains(out, ".ts.net") {
+		t.Errorf("no tailnet URL after the sign-in: %s", out)
+	}
+	// Stopping and starting keeps the sign-in.
+	mustRegent(t, "stop", name)
+	mustRegent(t, "start", name)
 }

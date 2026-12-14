@@ -13,15 +13,15 @@ func TestRefFlag(t *testing.T) {
 		value string
 		ok    bool
 	}{
-		{"op://Personal/Tailscale/Auth Key", true},
-		{"keychain:regent/tailscale-authkey", true},
+		{"op://Personal/OpenAI/key", true},
+		{"keychain:regent-secret/openai", true},
 		{"file:/Users/me/key", true},
-		{"env:TS_AUTHKEY", true},
-		{"tskey-auth-k123-SECRET", false},
+		{"env:OPENAI_API_KEY", true},
+		{"sk-proj-k123-SECRET", false},
 		{"sk-ant-SECRET", false},
 	}
 	for _, tt := range tests {
-		err := refFlag("--auth-key", tt.value)
+		err := refFlag("--ref", tt.value)
 		if (err == nil) != tt.ok {
 			t.Errorf("refFlag(%q) = %v, want ok=%v", tt.value, err, tt.ok)
 		}

@@ -19,13 +19,11 @@ import (
 
 // createQuestions says which of create's questions are still open.
 type createQuestions struct {
-	name      string
-	connected bool // regent already has tailnet credentials
-	net       bool // how Rex reaches the environment
-	setup     bool // the one-time tailnet setup, when Tailscale is (or may be) chosen
-	agents    bool
-	git       bool // the git identity every environment uses
-	share     bool
+	name   string
+	net    bool // how Rex reaches the environment
+	agents bool
+	git    bool // the git identity every environment uses
+	share  bool
 
 	// The machine (asked every time, unless flags say).
 	kind, desktop, cpus, memory, egress, idle bool
@@ -36,7 +34,7 @@ func (q *createQuestions) machine() bool {
 }
 
 func (q *createQuestions) any() bool {
-	return q.net || q.setup || q.agents || q.git || q.share || q.machine()
+	return q.net || q.agents || q.git || q.share || q.machine()
 }
 
 // defaults reports whether some answers can be kept as defaults.
@@ -59,7 +57,6 @@ type tab struct {
 // tab, there is no tab bar.
 func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestions, cfg *store.Config) error {
 	var tabs []tab
-	tailnetChosen := func() bool { return c.network == netTailnet }
 
 	// Machine: the kind of environment, a desktop for Linux, its size, and how it may use
 	// the internet and when it stops.
@@ -141,28 +138,16 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 		}
 	}
 
-	// Connection, with the one-time tailnet setup under it.
-	var in setupInput
-	where := "1password"
-	if q.net || q.setup {
-		var fields []huh.Field
-		if q.net {
-			c.network = netTailnet
-			desc := "Tailscale lets you open it from any of your devices; ssh works from this Mac only."
-			fields = append(fields, huh.NewSelect[string]().
-				Title("How should you reach "+q.name+"?").
-				Description(desc).
-				Options(
-					huh.NewOption("Tailscale, with ssh as backup (recommended)", netTailnet),
-					huh.NewOption("ssh only: this Mac", netSSH),
-				).Value(&c.network))
-		}
-		if q.setup {
-			for _, f := range setupFields(&in, &where) {
-				fields = append(fields, showWhen(f, tailnetChosen))
-			}
-		}
-		tabs = append(tabs, tab{"Connection", fields})
+	// Connection.
+	if q.net {
+		c.network = netTailnet
+		tabs = append(tabs, tab{"Connection", []huh.Field{huh.NewSelect[string]().
+			Title("How should you reach "+q.name+"?").
+			Description("Tailscale lets you open it from any of your devices: you sign in once, in your browser,\nwhen it's created. ssh works from this Mac only.").
+			Options(
+				huh.NewOption("Tailscale, with ssh as backup (recommended)", netTailnet),
+				huh.NewOption("ssh only: this Mac", netSSH),
+			).Value(&c.network)}})
 	}
 
 	// Agents.
@@ -256,8 +241,8 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 	if q.defaults() || q.machine() {
 		review := []huh.Field{
 			huh.NewNote().Title(q.name+" will be created with").Height(reviewLines(q)+2).
-				DescriptionFunc(func() string { return reviewText(c, q, &in, gitName, email()) },
-					[]any{&c.network, &c.agents, &c.share, &in.method, &gitName, &gitEmail, &gitOther,
+				DescriptionFunc(func() string { return reviewText(c, q, gitName, email()) },
+					[]any{&c.network, &c.agents, &c.share, &gitName, &gitEmail, &gitOther,
 						&c.profile, &c.desktop, &c.cpus, &c.memory, &c.egress, &c.idle}),
 		}
 		if q.defaults() {
@@ -322,21 +307,6 @@ func (a *app) askCreate(ctx context.Context, c *createChoices, q *createQuestion
 		}
 	}
 
-	// The rest of the tailnet setup needs answers from 1Password or the Keychain, so it
-	// follows the screen.
-	if q.setup && c.network == netTailnet {
-		fmt.Fprintf(os.Stderr, "\n%s Connect regent to your tailnet (once).\n\n", ui.Stderr.Paint(ui.Accent, ui.Stderr.G(ui.GArrow)))
-		if err := finishSetup(ctx, &in, where); err != nil {
-			return err
-		}
-		if err := checkSetup(ctx, in); err != nil {
-			return err
-		}
-		if err := saveSetup(in, true); err != nil {
-			return err
-		}
-		fmt.Fprintln(os.Stderr)
-	}
 	return nil
 }
 
@@ -384,9 +354,6 @@ func reviewLines(q *createQuestions) int {
 	if q.machine() {
 		n += 3 // machine, internet, idle
 	}
-	if q.setup {
-		n++ // tailnet (when Tailscale is chosen)
-	}
 	if q.git {
 		n++
 	}
@@ -397,7 +364,7 @@ func reviewLines(q *createQuestions) int {
 }
 
 // reviewText sums up the answers on the Review tab.
-func reviewText(c *createChoices, q *createQuestions, in *setupInput, gitName, gitEmail string) string {
+func reviewText(c *createChoices, q *createQuestions, gitName, gitEmail string) string {
 	var b strings.Builder
 	line := func(label, value string) { fmt.Fprintf(&b, "%-8s %s\n", label, value) }
 	if q.machine() {
@@ -412,13 +379,6 @@ func reviewText(c *createChoices, q *createQuestions, in *setupInput, gitName, g
 		line("idle", idleLabel(c.idle))
 	}
 	line("network", networkLabel(c.network))
-	if q.setup && c.network == netTailnet {
-		how := "OAuth client"
-		if in.method == "authkey" {
-			how = "reusable auth key"
-		}
-		line("tailnet", how+", set up next")
-	}
 	line("agents", profiles.Names(c.agents))
 	if q.git {
 		if gitEmail == noGit {

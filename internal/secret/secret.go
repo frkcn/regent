@@ -1,4 +1,7 @@
-package tailnet
+// Package secret reads values kept outside regent's config, by reference: from 1Password,
+// the macOS Keychain, a file or an environment variable. Regent saves references, never
+// the secrets themselves.
+package secret
 
 import (
 	"bytes"
@@ -10,42 +13,28 @@ import (
 	"strings"
 )
 
-// ReadSecret resolves a secret reference:
+// Read resolves a secret reference:
 //
-//	op://Vault/Item/field        1Password (set OP_ACCOUNT if you have several accounts)
+//	op://Vault/Item/field        1Password (opAccount, unless OP_ACCOUNT is set)
 //	keychain:SERVICE/ACCOUNT     macOS Keychain generic password
 //	file:/path/to/file           a file's contents
 //	env:NAME                     an environment variable
 //
 // Anything else is an error: a literal secret would sit in config.toml and show in
-// regent config. ReadValue reads values that may be literal.
-func ReadSecret(ctx context.Context, ref string) ([]byte, error) {
+// regent secret ls. opAccount picks the 1Password account when the app has several; empty
+// leaves it to 1Password.
+func Read(ctx context.Context, ref, opAccount string) ([]byte, error) {
 	if err := CheckRef(ref); err != nil {
 		return nil, err
 	}
-	return read(ctx, strings.TrimSpace(ref))
-}
-
-// ReadValue reads a value that isn't secret (an OAuth client ID): a secret reference is
-// resolved, anything else is returned as is.
-func ReadValue(ctx context.Context, s string) ([]byte, error) {
-	if !IsRef(strings.TrimSpace(s)) {
-		if b := bytes.TrimSpace([]byte(s)); len(b) > 0 {
-			return b, nil
-		}
-		return nil, errors.New("the value is empty")
-	}
-	return read(ctx, strings.TrimSpace(s))
-}
-
-func read(ctx context.Context, ref string) ([]byte, error) {
+	ref = strings.TrimSpace(ref)
 	var b []byte
 	var err error
 	switch {
 	case strings.HasPrefix(ref, "op://"):
 		args := []string{"read", "--no-newline", ref}
-		if acct := OPAccount; acct != "" && os.Getenv("OP_ACCOUNT") == "" {
-			args = append(args, "--account", acct)
+		if opAccount != "" && os.Getenv("OP_ACCOUNT") == "" {
+			args = append(args, "--account", opAccount)
 		}
 		b, err = output(ctx, "op", args...)
 	case strings.HasPrefix(ref, "keychain:"):
@@ -68,10 +57,6 @@ func read(ctx context.Context, ref string) ([]byte, error) {
 	}
 	return b, nil
 }
-
-// OPAccount is the 1Password account for op:// references when OP_ACCOUNT isn't set
-// (needed when the 1Password app has several accounts).
-var OPAccount string
 
 // IsRef reports whether s is a secret reference rather than a literal value.
 func IsRef(s string) bool {

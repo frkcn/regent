@@ -126,14 +126,14 @@ func (a *app) createCmd() *cobra.Command {
 				}
 			}
 			p.Stop()
-			if err != nil && env.KindOf(err) != env.Project {
+			if err != nil && (!env.Runs(err) || res == nil) {
 				status("error", "Creating "+o.Name+" failed: "+failure(err))
 				notice("Creating "+o.Name+" failed", failure(err), "")
 				return err
 			}
-			// A project command that failed leaves the environment running: it's set up and
-			// reported like any other, then the failure is explained.
-			stepErr := err
+			// A missing Tailscale sign-in or a failed project command leaves the environment
+			// running: it's set up and reported like any other, then that is explained.
+			runErr := err
 			idle, given := idleStop, cmd.Flags().Changed("idle-stop")
 			if c.idleAsked {
 				idle, given = c.idle, true
@@ -148,10 +148,10 @@ func (a *app) createCmd() *cobra.Command {
 			}
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
-			if stepErr != nil {
-				status("error", o.Name+" runs, but "+failure(stepErr))
-				notice(o.Name+" runs, but a project command failed", failure(stepErr), o.Name)
-				return stepErr
+			if runErr != nil {
+				status("error", o.Name+" runs, but "+failure(runErr))
+				notice(o.Name+" runs, but "+whatFailed(runErr), failure(runErr), o.Name)
+				return runErr
 			}
 			if a.rexAppAdd(res) {
 				status("done", o.Name+" is ready · address copied: in Rex.app, Add Remote Host… and paste (⌘V)")
@@ -204,10 +204,10 @@ func (a *app) startCmd() *cobra.Command {
 			p, rep := a.progress()
 			res, err := env.Start(cmd.Context(), a.deps(), args[0], wait, rep)
 			p.Stop()
-			if err != nil && (env.KindOf(err) != env.Project || res == nil) {
+			if err != nil && (!env.Runs(err) || res == nil) {
 				return err
 			}
-			// A failing project command leaves it running: report that, then the failure.
+			// It can run without its tailnet or a project command: report it, then the failure.
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
 			return err
@@ -215,6 +215,14 @@ func (a *app) startCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the tailnet HTTPS certificate (up to 5 minutes)")
 	return cmd
+}
+
+// whatFailed names, for a notice, what an environment that runs is missing (env.Runs).
+func whatFailed(err error) string {
+	if env.KindOf(err) == env.Enroll {
+		return "isn't in your tailnet yet"
+	}
+	return "a project command failed"
 }
 
 // finishInBackground starts "regent tailnet-wait NAME" detached when the tailnet
@@ -359,16 +367,16 @@ func (a *app) resetCmd() *cobra.Command {
 				_ = syncPolicy(cfg)
 			}
 			p.Stop()
-			if err != nil && (env.KindOf(err) != env.Project || res == nil) {
+			if err != nil && (!env.Runs(err) || res == nil) {
 				status("error", "Resetting "+name+" failed: "+failure(err))
 				notice("Resetting "+name+" failed", failure(err), "")
 				return err
 			}
 			a.finishInBackground(res)
 			a.printResult(res, time.Since(began))
-			if err != nil { // a project command failed; the environment runs
+			if err != nil { // the environment runs (env.Runs)
 				status("error", name+" is reset, but "+failure(err))
-				notice(name+" is reset, but a project command failed", failure(err), name)
+				notice(name+" is reset, but "+whatFailed(err), failure(err), name)
 				return err
 			}
 			status("done", name+" is reset: rebuilt from a fresh image")
@@ -502,15 +510,10 @@ func (a *app) rmCmd() *cobra.Command {
 			if out.Env.Ports != "" {
 				_ = ensurePortsService() // and the port watcher
 			}
-			if out.Env.Tailscale && !out.DeviceDeleted {
-				// Without the API, signing out expires the node key but leaves the device listed.
-				msg := fmt.Sprintf("The tailnet device %s is still listed", out.Env.ContainerName())
-				fix := "delete it at https://login.tailscale.com/admin/machines, or set up an OAuth client so regent can (see regent tailnet --help)"
-				if a.tailscaleConfig().OAuthClientID != "" {
-					msg = fmt.Sprintf("Couldn't delete the tailnet device %s", out.Env.ContainerName())
-					fix = "regent tailnet prune, or delete it at https://login.tailscale.com/admin/machines"
-				}
-				ui.Callout(ui.Warning, msg, fix)
+			if out.Env.TailnetName != "" || out.SignedOut {
+				// Signing out leaves the device listed; only the person can delete it.
+				ui.Callout(ui.Warning, fmt.Sprintf("The tailnet device %s is still listed", out.Env.ContainerName()),
+					"delete it at https://login.tailscale.com/admin/machines")
 			}
 			a.rexAppRemoved(out.Env)
 			if useRex() {
@@ -666,7 +669,7 @@ func rexAddress(r *env.Result) (addr, note string) {
 	switch {
 	case e.TailnetURL != "":
 		return e.TailnetURL, ""
-	case e.Tailscale && e.TailnetName != "":
+	case r.HTTPSPending && e.TailnetName != "":
 		return "https://" + e.TailnetName, "works in about a minute, once its certificate is issued"
 	default:
 		return "ssh://" + e.ContainerName(), "this Mac only"

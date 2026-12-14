@@ -11,7 +11,6 @@ import (
 	"github.com/frkcn/regent/internal/env"
 	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
-	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/profiles"
 )
@@ -48,8 +47,8 @@ type createChoices struct {
 
 // chooseForCreate settles the network, agents and shared items for a new environment,
 // in order: flags, saved defaults, then one tabbed question screen in a terminal (which
-// can save the answers as defaults). It also asks, once, for what every environment
-// uses: the tailnet credentials when Tailscale is chosen, and the git identity.
+// can save the answers as defaults). It also asks, once, for the git identity every
+// environment uses.
 func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, o *env.CreateOptions, networkFlag, agentsFlag, shareFlag, egressFlag string) (createChoices, error) {
 	name := o.Name
 	c := createChoices{profile: o.Profile, desktop: o.Desktop, cpus: o.CPUs, memory: o.Memory, egress: egressFlag, idle: "off"}
@@ -57,9 +56,8 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, o *env.Cr
 	if err != nil {
 		return c, err
 	}
-	connected := a.tailnetConfigured(ctx)
 	netNote, agentNote, shareNote := "", "", ""
-	q := createQuestions{name: name, connected: connected}
+	q := createQuestions{name: name}
 
 	// The machine: what the flags don't say, asked in a terminal every time (it's about
 	// this environment, not a default).
@@ -90,17 +88,10 @@ func (a *app) chooseForCreate(ctx context.Context, cmd *cobra.Command, o *env.Cr
 		c.network, netNote = cfg.Create.Network, "your default"
 	case interactive():
 		q.net = true
-	case connected:
-		c.network = netTailnet
 	default:
-		return c, &ui.Problem{What: "Regent doesn't know how Rex should reach " + name,
-			Fix: "--network ssh, or connect your tailnet first: regent tailnet setup"}
+		return c, &ui.Problem{What: "Regent doesn't know how you want to reach " + name,
+			Fix: "--network ssh (this Mac only), or --network tailnet (you sign in to Tailscale in your browser)"}
 	}
-	if !q.net && c.network == netTailnet && !connected && !interactive() {
-		return c, &ui.Problem{What: "Regent isn't connected to your tailnet yet", Fix: "regent tailnet setup\nor --network ssh"}
-	}
-	q.setup = !connected && interactive() && (q.net || c.network == netTailnet)
-
 	// Agents.
 	switch {
 	case cmd.Flags().Changed("agents"):
@@ -200,12 +191,6 @@ func shareNames(ids []string) string {
 	return strings.Join(names, ", ")
 }
 
-// tailnetConfigured reports whether credentials for the tailnet are set up.
-func (a *app) tailnetConfigured(ctx context.Context) bool {
-	_, ok := a.deps().FindKey(ctx)
-	return ok
-}
-
 // choiceLine reports a choice under the header.
 func (a *app) choiceLine(label, value, note string) {
 	t := ui.Stderr
@@ -245,14 +230,6 @@ func (a *app) configCmd() *cobra.Command {
 			if cfg.Create.Agents != nil {
 				agents = profiles.Names(*cfg.Create.Agents)
 			}
-			ts := a.tailscaleConfig()
-			creds := t.Dim("not connected: regent tailnet setup")
-			switch {
-			case ts.OAuthClientID != "":
-				creds = "OAuth client  " + t.Dim(tailnet.Redact(ts.OAuthClientSecret))
-			case ts.AuthKey != "":
-				creds = "auth key  " + t.Dim(tailnet.Redact(ts.AuthKey))
-			}
 			git := t.Dim("not set: regent create asks")
 			if n, e, ok := share.GitIdentity(); ok {
 				git = n + " <" + e + ">"
@@ -275,7 +252,6 @@ func (a *app) configCmd() *cobra.Command {
 				{t.Bold("rex-app"), rexApp},
 				{t.Bold("idle-stop"), orOff(cfg.Create.IdleStop)},
 				{t.Bold("ports"), orOff(cfg.Create.Ports)},
-				{t.Bold("tailnet"), creds},
 			})
 			fmt.Println(t.Dim("\n" + store.ConfigPath()))
 			return nil
@@ -349,7 +325,7 @@ func (a *app) configCmd() *cobra.Command {
 					return err
 				}
 			default:
-				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network, agents, share, git, rex-app, idle-stop or ports (tailnet credentials: regent tailnet setup)"}
+				return &ui.Problem{What: fmt.Sprintf("Unknown setting %q", args[0]), Fix: "network, agents, share, git, rex-app, idle-stop or ports"}
 			}
 			if err := cfg.Save(); err != nil {
 				return err

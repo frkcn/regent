@@ -62,7 +62,7 @@ fi
 if [ -n "${REGENT_NODE_ID:-}" ]; then
   idf="$home/.config/regent/node-id"
   if [ -f "$idf" ] && [ "$(cat "$idf")" != "$REGENT_NODE_ID" ]; then
-    rm -rf "$home/.local/share/tailscale" "$home/.config/regent/tailscale-enrolled"
+    rm -rf "$home/.local/state/rex/tsnet" "$home/.local/share/tailscale" "$home/.config/regent/tailscale-enrolled"
   fi
   install -d -o regent -g regent "$home/.config" "$home/.config/regent" # both: not a root-owned ~/.config
   printf '%s' "$REGENT_NODE_ID" > "$idf"
@@ -102,10 +102,8 @@ rex_loop() {
   while :; do
     flags=""
     if [ -f "$home/.config/regent/tailscale-enrolled" ]; then
-      # Keep the advertised tags identical to enrollment: a change in advertised tags makes
-      # Tailscale force a re-login, which expires the node key.
-      flags="--tailscale --tailscale-hostname ${REGENT_TS_HOSTNAME:-regent-$(hostname)} --tailscale-allow-tailnet-members"
-      for tag in ${REGENT_TS_TAGS:-tag:regent}; do flags="$flags --tailscale-advertise-tag $tag"; done
+      # Only the person who signed the node in to Tailscale can reach it (Rex's default).
+      flags="--tailscale --tailscale-hostname ${REGENT_TS_HOSTNAME:-regent-$(hostname)}"
     fi
     # shellcheck disable=SC2086
     runuser -l regent -c "exec /usr/local/bin/rex server run $flags" || true

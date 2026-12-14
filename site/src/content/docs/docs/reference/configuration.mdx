@@ -43,7 +43,7 @@ shared and no forwarded ports unless you pass the flags to `regent up` or `regen
 
 | Path | What it holds |
 | --- | --- |
-| `~/.config/regent/config.toml` | Defaults and tailnet credentials (as references) |
+| `~/.config/regent/config.toml` | Defaults, and references to the [secrets](/docs/guides/egress/) guarded environments use |
 | `~/.config/regent/ssh/NAME.conf` | The `regent-NAME` ssh entry, one file per environment |
 | `~/.ssh/config` | One `Include ~/.config/regent/ssh/*.conf` line at the top, added once; the file before it is kept as `~/.ssh/config.before-regent` |
 | `~/.local/state/regent/NAME` | Each environment's metadata and ssh key |
@@ -52,21 +52,6 @@ shared and no forwarded ports unless you pass the flags to `regent up` or `regen
 
 Regent respects `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` in place of
 `~/.config`, `~/.local/state` and `~/.local/share`.
-
-## Tailnet credentials
-
-Credentials are references, never values: `op://Vault/Item/field` (1Password),
-`keychain:SERVICE/ACCOUNT`, `file:PATH` or `env:NAME`.
-
-```toml
-[tailscale]
-oauth_client_id     = "op://Personal/Tailscale Regent/Client ID"
-oauth_client_secret = "op://Personal/Tailscale Regent/Client secret"
-auth_key            = "op://Personal/Tailscale Regent/Auth Key"   # fallback
-```
-
-With an OAuth client (scopes `devices:core` and `auth_keys`, write, for `tag:regent`), Regent
-creates a one-time key for each environment and deletes its device on `rm`.
 
 ## Environment variables
 
@@ -77,8 +62,4 @@ creates a one-time key for each environment and deletes its device on `rm`.
 | `REGENT_NO_UPDATE_CHECK=1` | Don't look for a new release (Regent checks once a day, in a terminal; never in CI) |
 | `NO_COLOR` | No colour |
 | `REGENT_TRACE=1` | Record where the time went; read it with `regent trace` |
-| `REGENT_TS_OAUTH_CLIENT_ID` | Overrides `oauth_client_id` in `config.toml`: the ID or a reference to it |
-| `REGENT_TS_OAUTH_CLIENT_SECRET` | Overrides `oauth_client_secret`: a reference to the secret |
-| `REGENT_TS_AUTHKEY_REF` | Overrides `auth_key`: a reference to a reusable `tag:regent` auth key |
-| `REGENT_TS_AUTHKEY_FILE` | A file holding the auth key, used when no `auth_key` is set (after it, Regent tries the Keychain item `regent`/`tailscale-authkey`) |
-| `OP_ACCOUNT` | The 1Password account for `op://` references; when it isn't set, `op_account` in `config.toml` (`regent tailnet setup --op-account`) |
+| `OP_ACCOUNT` | The 1Password account for `op://` references; when it isn't set, `op_account = "my.1password.com"` at the top of `config.toml` |

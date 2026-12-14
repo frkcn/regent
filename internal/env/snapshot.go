@@ -277,9 +277,9 @@ func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.R
 		}
 		s, err = TakeSnapshot(ctx, d, src, snap, rep)
 		switch {
-		case err != nil && s != nil && KindOf(err) == Project:
-			// Saved, and src runs again but a project command failed in it: fork it, then
-			// say so.
+		case err != nil && s != nil && Runs(err):
+			// Saved, and src runs again, but outside the tailnet or with a failed project
+			// command: fork it, then say so.
 			srcErr = err
 		case err != nil && s != nil:
 			_ = DeleteSnapshot(context.WithoutCancel(ctx), d, src, snap)
@@ -299,8 +299,8 @@ func Fork(ctx context.Context, d Deps, src, snap, newName string, rep progress.R
 		FromImage: s.Image, HomeFrom: s.HomeFile,
 		Steps: stepsOf(&o), Project: o.Project, Ports: o.Ports,
 	}, rep)
-	if err != nil && auto && KindOf(err) != Project {
-		// The snapshot was only for this fork. (A fork whose own project command failed is
+	if err != nil && auto && !Runs(err) {
+		// The snapshot was only for this fork. (A fork that runs, whatever else failed, is
 		// kept, as create keeps it, and so is its snapshot.)
 		_ = DeleteSnapshot(context.WithoutCancel(ctx), d, src, snap)
 	}

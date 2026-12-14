@@ -47,7 +47,10 @@ regent create NAME --profile linux --agents none --network ssh --share none --id
   macOS always has one.
 - `--agents`: coding agents to install inside (`claude-code`, `codex`, ... see `regent agents ls`), or `none`.
 - `--share`: the user's logins and settings to share with it (`regent share ls`), or `none`.
-- `--network ssh` (this Mac only) or `tailnet` (also from the user's other devices).
+- `--network ssh` (this Mac only) or `tailnet` (also from the user's other devices). `tailnet`
+  needs the user to sign in to Tailscale: without a terminal, create makes the environment, then
+  fails with a sign-in link. Don't create it again: it runs, and ssh works. Give the user the
+  link, and once they signed in run `regent start NAME`.
 - `--ports auto` (Linux): servers in it show up at http://localhost:PORT on this Mac by themselves.
 - `--protect`: `rm`, `reset --wipe` and `snapshot restore` refuse it.
 - `--cpus 4 --memory 8G`, `--egress guarded` (internet only through regent's allowlist proxy),

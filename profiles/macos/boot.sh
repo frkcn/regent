@@ -1,15 +1,14 @@
 #!/bin/bash
 # regent's boot script for macOS environments: run (as the auto-login user) each time the
 # machine starts, with the environment's settings in its environment, like the Linux
-# entrypoint: REGENT_AUTHORIZED_KEY, REGENT_TS_HOSTNAME, REGENT_TS_TAGS,
-# REGENT_SHARE_ENV and REGENT_SHARE_LINKS.
+# entrypoint: REGENT_AUTHORIZED_KEY, REGENT_TS_HOSTNAME, REGENT_SHARE_ENV and REGENT_SHARE_LINKS.
 set -euo pipefail
 
 # A fork is a copy of another environment's machine: it gets its own tailnet identity.
 if [ -n "${REGENT_NODE_ID:-}" ]; then
   idf="$HOME/.config/regent/node-id"
   if [ -f "$idf" ] && [ "$(cat "$idf")" != "$REGENT_NODE_ID" ]; then
-    rm -rf "$HOME/.local/share/tailscale" "$HOME/.config/regent/tailscale-enrolled" "$HOME/Library/Application Support/rex/tailscale"
+    rm -rf "$HOME/.local/share/tailscale" "$HOME/.config/regent/tailscale-enrolled" "$HOME/Library/Application Support/rex/tsnet" "$HOME/Library/Application Support/rex/tailscale"
   fi
   mkdir -p "$HOME/.config/regent"
   printf '%s' "$REGENT_NODE_ID" > "$idf"
@@ -21,8 +20,8 @@ if [ -n "${REGENT_AUTHORIZED_KEY:-}" ]; then
   chmod 0600 "$HOME/.ssh/authorized_keys"
 fi
 
-# The tailnet name and tags, for the Rex launcher.
-printf 'REGENT_TS_HOSTNAME=%q\nREGENT_TS_TAGS=%q\n' "${REGENT_TS_HOSTNAME:-}" "${REGENT_TS_TAGS:-tag:regent}" |
+# The tailnet name, for the Rex launcher.
+printf 'REGENT_TS_HOSTNAME=%q\n' "${REGENT_TS_HOSTNAME:-}" |
   sudo tee /etc/regent/env >/dev/null
 
 # Shared items: tart mounts them in /Volumes/My Shared Files/<item>.

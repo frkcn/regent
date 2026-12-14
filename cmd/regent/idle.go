@@ -72,10 +72,11 @@ func (a *app) sshProxyCmd() *cobra.Command {
 				if info, _, _ = b.Inspect(ctx, e.ContainerName()); info.State != "running" {
 					fmt.Fprintf(os.Stderr, "regent: waking %s…\n", e.Name)
 					if _, err := env.Wake(ctx, a.deps(), e.Name); err != nil {
-						if env.KindOf(err) != env.Project {
+						if !env.Runs(err) {
 							return err
 						}
-						// The machine runs: connect, and say what failed in it.
+						// The machine runs: connect, and say what failed in it, or that it isn't in the
+						// tailnet (its sign-in expired).
 						fmt.Fprintf(os.Stderr, "regent: %s: %s\n", e.Name, failure(err))
 					}
 					info, _, _ = b.Inspect(ctx, e.ContainerName())

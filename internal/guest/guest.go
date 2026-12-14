@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"time"
 
@@ -55,9 +56,9 @@ func (g Guest) Sh(ctx context.Context, script string) (string, error) {
 
 // Tailscale is the Tailscale part of the guest Rex server's status.
 type Tailscale struct {
-	State   string   `json:"state"`
-	DNSName string   `json:"dns_name"`
-	Tags    []string `json:"tags"`
+	State   string `json:"state"`
+	DNSName string `json:"dns_name"`
+	AuthURL string `json:"auth_url"` // the sign-in link, while the node needs one
 	HTTPS   struct {
 		State string `json:"state"`
 		URL   string `json:"url"`
@@ -110,40 +111,84 @@ func (g Guest) Enrolled(ctx context.Context) bool {
 	return err == nil
 }
 
-// Enroll joins the guest's Rex server to the tailnet with the auth key read from key.
-func (g Guest) Enroll(ctx context.Context, hostname string, tags []string, key io.Reader) error {
-	args := []string{"rex", "server", "tailscale", "on", "--auth-key-file", "-", "--hostname", hostname, "--allow-tailnet-members", "--json"}
-	for _, t := range tags {
-		args = append(args, "--advertise-tag", t)
-	}
-	if _, err := g.exec(ctx, key, args...); err != nil {
-		return err
-	}
+// MarkEnrolled records that the guest has joined, so every later boot starts Rex with
+// --tailscale.
+func (g Guest) MarkEnrolled(ctx context.Context) error {
 	_, err := g.exec(ctx, nil, "sh", "-c", "mkdir -p .config/regent && touch "+enrolledMarker)
 	return err
 }
 
-// WaitOnline waits until the guest's node has finished logging in to the tailnet.
-func (g Guest) WaitOnline(ctx context.Context, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
+// TailscaleOn turns on the Tailscale node of the guest's Rex server. A new node then asks
+// for a sign-in (WaitSignedIn). Only the person who signs in can reach it.
+func (g Guest) TailscaleOn(ctx context.Context, hostname string) error {
+	_, err := g.exec(ctx, nil, "rex", "server", "tailscale", "on", "--hostname", hostname, "--json")
+	return err
+}
+
+// SignInNeeded means a person has to sign in to Tailscale at URL before the guest's node
+// is in the tailnet.
+type SignInNeeded struct{ URL, State string }
+
+func (e *SignInNeeded) Error() string {
+	return fmt.Sprintf("not signed in to Tailscale yet (state %s): %s", e.State, e.URL)
+}
+
+// WaitSignedIn waits until the guest's node is in the tailnet. If it needs a sign-in,
+// show gets the link (and again if the link changes) and the wait goes on for up to
+// signIn; with a nil show, nobody can sign in, so it returns SignInNeeded at once. A node
+// that neither comes up nor asks for a sign-in is an error after settle.
+func (g Guest) WaitSignedIn(ctx context.Context, settle, signIn time.Duration, show func(url string)) (*Tailscale, error) {
+	const askAgain = 5 * time.Second // Rex can need asking before it has a link
+	deadline := time.Now().Add(settle)
+	ask := time.Now().Add(askAgain)
+	link, state := "", "unknown"
 	for {
 		st, err := g.Status(ctx)
-		if err == nil && st != nil && st.State == "running" && st.DNSName != "" {
-			return nil
+		if err == nil && st != nil {
+			state = st.State
+			switch {
+			case st.State == "running" && st.DNSName != "":
+				return st, nil
+			case st.AuthURL != "" && st.AuthURL != link:
+				if !isSignInURL(st.AuthURL) {
+					return nil, errors.New("the guest's sign-in link isn't a Tailscale one")
+				}
+				first := link == ""
+				link = st.AuthURL
+				if show == nil {
+					return nil, &SignInNeeded{URL: link, State: state}
+				}
+				show(link)
+				if first {
+					deadline = time.Now().Add(signIn)
+				}
+			case st.State == "needs_login" && st.AuthURL == "" && time.Now().After(ask):
+				_, _ = g.exec(ctx, nil, "rex", "server", "tailscale", "login", "--json")
+				ask = time.Now().Add(askAgain)
+			}
 		}
 		if time.Now().After(deadline) {
-			state := "unknown"
-			if st != nil {
-				state = st.State
+			if link != "" {
+				return nil, &SignInNeeded{URL: link, State: state}
 			}
-			return fmt.Errorf("tailnet login didn't finish after %s (state %s)", timeout, state)
+			return nil, fmt.Errorf("tailscale didn't come up in the guest after %s (state %s)", settle, state)
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			if link != "" { // still what to do next
+				return nil, errors.Join(ctx.Err(), &SignInNeeded{URL: link, State: state})
+			}
+			return nil, ctx.Err()
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+// isSignInURL reports whether s is a Tailscale sign-in link. The link comes from the
+// guest, where untrusted code may run, and is opened on the Mac: nothing else may pass.
+func isSignInURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Host == "login.tailscale.com" && u.User == nil
 }
 
 // RestartRex restarts the guest's Rex server (the entrypoint relaunches it within two

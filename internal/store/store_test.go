@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -40,11 +41,11 @@ func TestSaveConfigIsPrivate(t *testing.T) {
 				if err := os.MkdirAll(ConfigRoot(), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(ConfigPath(), []byte("[tailscale]\nauth_key = \"env:OLD\"\n"), 0o644); err != nil {
+				if err := os.WriteFile(ConfigPath(), []byte("[tailscale]\nauth_key = \"env:OLD\"\nop_account = \"old.1password.com\"\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
-			c := &Config{Tailscale: Tailscale{AuthKey: "env:NEW"}}
+			c := &Config{OPAccount: "my.1password.com"}
 			if err := c.Save(); err != nil {
 				t.Fatal(err)
 			}
@@ -58,12 +59,44 @@ func TestSaveConfigIsPrivate(t *testing.T) {
 				}
 			}
 			got, err := LoadConfig()
-			if err != nil || got.Tailscale.AuthKey != "env:NEW" {
+			if err != nil || got.OPAccount != "my.1password.com" {
 				t.Errorf("LoadConfig = %+v, %v", got, err)
 			}
 			if left, _ := filepath.Glob(filepath.Join(ConfigRoot(), "*.tmp*")); len(left) != 0 {
 				t.Errorf("temporary files left: %v", left)
 			}
 		})
+	}
+}
+
+// Regent kept tailnet credentials in [tailscale] once, and the 1Password account with
+// them: the account still counts, for op:// secrets, and saving drops the rest.
+func TestConfigDropsOldTailnetCredentials(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := os.MkdirAll(ConfigRoot(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := "[create]\nnetwork = \"tailnet\"\n\n[tailscale]\noauth_client_secret = \"op://V/I/secret\"\nauth_key = \"op://V/I/key\"\nop_account = \"my.1password.com\"\n"
+	if err := os.WriteFile(ConfigPath(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadConfig()
+	if err != nil || c.OPAccount != "my.1password.com" || c.Create.Network != "tailnet" {
+		t.Fatalf("LoadConfig = %+v, %v", c, err)
+	}
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(ConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"[tailscale]", "oauth", "auth_key"} {
+		if strings.Contains(string(data), gone) {
+			t.Errorf("saved config still has %q:\n%s", gone, data)
+		}
+	}
+	if c, err = LoadConfig(); err != nil || c.OPAccount != "my.1password.com" {
+		t.Errorf("after saving: OPAccount = %q, %v", c.OPAccount, err)
 	}
 }

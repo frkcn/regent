@@ -24,7 +24,6 @@ import (
 	"github.com/frkcn/regent/internal/run"
 	"github.com/frkcn/regent/internal/sshconf"
 	"github.com/frkcn/regent/internal/store"
-	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/ui"
 	"github.com/frkcn/regent/internal/vm/applecontainer"
 	"github.com/frkcn/regent/internal/vm/tart"
@@ -63,19 +62,10 @@ func (a *app) deps() env.Deps {
 	if useHerdr() {
 		d.Hosts = append(d.Hosts, herdrhost.Integration{R: r, CacheDir: filepath.Join(cache, "regent")})
 	}
-	ts := a.tailscaleConfig()
-	if ts.OAuthClientID != "" && ts.OAuthClientSecret != "" {
-		api := &tailnet.API{Credentials: tailnet.RefCredentials(ts.OAuthClientID, ts.OAuthClientSecret)}
-		d.Devices = api
-		d.FindKey = func(context.Context) (env.KeySource, bool) {
-			return tailnet.MintedKey{API: api, Tags: env.Tags, Description: "regent"}, true
-		}
-	} else {
-		d.FindKey = func(ctx context.Context) (env.KeySource, bool) {
-			if ts.AuthKey != "" {
-				return tailnet.RefKey(ts.AuthKey), true
-			}
-			return env.FindKey(ctx)
+	if interactive() {
+		d.SignIn = func(ctx context.Context, url string) {
+			// The link is on screen too, for when no browser opens.
+			_, _ = r.Output(ctx, run.Command("open", url))
 		}
 	}
 	return d
@@ -118,29 +108,6 @@ func useIntegration(name string) bool {
 		return false
 	}
 	return run.Has(name)
-}
-
-// tailscaleConfig is the [tailscale] section of config.toml, overridden by
-// REGENT_TS_OAUTH_CLIENT_ID, REGENT_TS_OAUTH_CLIENT_SECRET and REGENT_TS_AUTHKEY_REF.
-func (a *app) tailscaleConfig() store.Tailscale {
-	cfg, err := store.LoadConfig()
-	if err != nil {
-		cfg = &store.Config{}
-	}
-	ts := cfg.Tailscale
-	if ts.OPAccount != "" {
-		tailnet.OPAccount = ts.OPAccount
-	}
-	for env, dst := range map[string]*string{
-		"REGENT_TS_OAUTH_CLIENT_ID":     &ts.OAuthClientID,
-		"REGENT_TS_OAUTH_CLIENT_SECRET": &ts.OAuthClientSecret,
-		"REGENT_TS_AUTHKEY_REF":         &ts.AuthKey,
-	} {
-		if v := os.Getenv(env); v != "" {
-			*dst = v
-		}
-	}
-	return ts
 }
 
 // progress starts the terminal display: every step (design option A) or one live line
@@ -189,7 +156,7 @@ func main() {
 		return nil
 	}
 	root.AddCommand(a.dashboardCmd(), a.versionCmd(), a.rexCmd(), a.skillCmd(), a.screenCmd(), a.idleCmd(), a.portsCmd(), a.sshProxyCmd(), a.pruneCmd(), a.egressCmd(), a.secretCmd(), a.snapshotCmd(), a.forkCmd(), a.setupCmd(), a.desktopCmd(), a.createCmd(), a.upCmd(), a.startCmd(), a.stopCmd(), a.resetCmd(), a.rmCmd(), a.protectCmd(), a.unprotectCmd(), a.forwardCmd(), a.openCmd(), a.lsCmd(), a.sshCmd(),
-		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd(), a.tailnetCmd(), a.configCmd(), a.shareCmd(), a.updateCmd())
+		a.agentsCmd(), a.doctorCmd(), a.traceCmd(), a.tailnetWaitCmd(), a.configCmd(), a.shareCmd(), a.updateCmd())
 	root.InitDefaultCompletionCmd()
 	if c, _, err := root.Find([]string{"completion"}); err == nil && c != root {
 		c.AddCommand(a.completionInstallCmd(root))

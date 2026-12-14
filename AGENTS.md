@@ -22,13 +22,13 @@ make site       # the site on http://localhost:4321 (see site/AGENT.md before ed
   interfaces; knows nothing about terminals or flags, reports through `progress.Reporter`.
 - `internal/vm`: the backend interface, with `applecontainer` (Linux), `tart` (macOS) and `fake`.
 - `internal/run`: the one place external processes start (`run.Runner`). No `exec.Command` elsewhere.
-- `internal/guest`: work inside a running machine (tailnet enrollment, Rex status) over the
+- `internal/guest`: work inside a running machine (Tailscale sign-in, Rex status) over the
   backend's exec, not ssh.
 - `internal/image`: builds images from `profiles/` (Linux Containerfile and entrypoint, macOS
   scripts, agent add-ons in `profiles/linux/features/`).
 - `internal/store`: per-environment metadata, keys and config (`~/.config/regent`).
-- `internal/egress`, `share`, `tailnet`, `sshconf`: guarded egress proxy, shared logins,
-  Tailscale keys, ssh keys and Host entries.
+- `internal/egress`, `secret`, `share`, `sshconf`: guarded egress proxy, references to its
+  secrets, shared logins, ssh keys and Host entries.
 - `internal/rexhost`, `rexlua`, `herdrhost`: listing machines in Rex and herdr.
 - `internal/skill`: the guide agents get from `regent skill show` (`guide.md`). Update it when
   commands or flags change.

@@ -4,12 +4,10 @@
 package env
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"sync"
 	"time"
@@ -20,13 +18,9 @@ import (
 	"github.com/frkcn/regent/internal/progress"
 	"github.com/frkcn/regent/internal/share"
 	"github.com/frkcn/regent/internal/store"
-	"github.com/frkcn/regent/internal/tailnet"
 	"github.com/frkcn/regent/internal/vm"
 	"github.com/frkcn/regent/profiles"
 )
-
-// Tags every environment's tailnet node carries. Lock them down in the tailnet policy.
-var Tags = []string{"tag:regent"}
 
 // Integration is an app on this Mac that keeps a list of machines to open: Rex (its
 // hosts), herdr (its saved SSH machines). Each one is optional; regent uses the ones
@@ -49,18 +43,6 @@ type SSH interface {
 	ForgetHostKey(name string)
 }
 
-// KeySource is where the tailnet auth key comes from.
-type KeySource interface {
-	String() string
-	Open(ctx context.Context) (io.ReadCloser, error)
-}
-
-// Devices is the tailnet's device list, through the Tailscale API (optional).
-type Devices interface {
-	Devices(ctx context.Context) ([]tailnet.Device, error)
-	DeleteDevice(ctx context.Context, id string) error
-}
-
 // Deps are env's collaborators.
 type Deps struct {
 	VM    vm.Backend
@@ -70,27 +52,28 @@ type Deps struct {
 	KeepImages bool
 	Hosts      []Integration // the apps on this Mac that list environments (Rex, herdr)
 	SSH        SSH
-	FindKey    func(ctx context.Context) (KeySource, bool)
-	Devices    Devices // nil without an OAuth client: devices can't be deleted
-	CacheDir   string  // image build contexts and logs
+	// SignIn opens a Tailscale sign-in link for the person at this Mac. Nil means nobody is
+	// there: an environment that needs a sign-in is reported (guest.SignInNeeded), not
+	// waited for.
+	SignIn   func(ctx context.Context, url string)
+	CacheDir string // image build contexts and logs
 }
 
 // Kind classifies errors so callers can explain them.
 type Kind int
 
 const (
-	Other        Kind = iota
-	Invalid           // bad input
-	NotFound          // no such environment
-	Exists            // name taken
-	Unmanaged         // a machine with the name exists but regent doesn't know it
-	BackendDown       // the VM backend's services aren't running
-	NeedsAuthKey      // Tailscale wanted, no auth key configured
-	Enroll            // tailnet enrollment failed; the environment runs, reachable over ssh
-	Gone              // regent knows the environment, but its machine is gone
-	NoHome            // made before persistent homes: a reset would lose the home
-	Protected         // protected: what would delete its home or system state refuses
-	Project           // a project command (provision, boot, ready) failed; the environment runs
+	Other       Kind = iota
+	Invalid          // bad input
+	NotFound         // no such environment
+	Exists           // name taken
+	Unmanaged        // a machine with the name exists but regent doesn't know it
+	BackendDown      // the VM backend's services aren't running
+	Enroll           // not in the tailnet (no sign-in yet, or joining failed); the environment runs, reachable over ssh
+	Gone             // regent knows the environment, but its machine is gone
+	NoHome           // made before persistent homes: a reset would lose the home
+	Protected        // protected: what would delete its home or system state refuses
+	Project          // a project command (provision, boot, ready) failed; the environment runs
 )
 
 // Error is an operation that failed.
@@ -117,6 +100,13 @@ func KindOf(err error) Kind {
 		return e.Kind
 	}
 	return Other
+}
+
+// Runs reports whether err left the environment made, running and reachable over ssh: it
+// isn't in the tailnet (a sign-in is missing, say), or a project command failed.
+func Runs(err error) bool {
+	k := KindOf(err)
+	return k == Enroll || k == Project
 }
 
 // CreateOptions describe a new environment.
@@ -215,24 +205,9 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 	if err := checkMacSlots(ctx, d.VM); err != nil {
 		return fail(Other, err)
 	}
-	var key KeySource
-	if o.Tailscale {
-		var ok bool
-		if key, ok = d.FindKey(ctx); !ok {
-			return fail(NeedsAuthKey, nil)
-		}
-	}
 	features, err := profiles.Resolve(addOns(o.Agents, o.Desktop))
 	if err != nil {
 		return fail(Invalid, err)
-	}
-	var keyBytes []byte
-	if key != nil {
-		// Read the key before anything is built or started: a password manager may wait
-		// for approval, and that prompt shouldn't sit behind a running build.
-		if keyBytes, err = readKey(ctx, key, rep); err != nil {
-			return fail(NeedsAuthKey, err)
-		}
 	}
 	img := o.FromImage
 	if img == "" {
@@ -309,11 +284,11 @@ func Create(ctx context.Context, d Deps, o CreateOptions, rep progress.Reporter)
 		// A fork: forget the source's tailnet identity, even where the snapshot's system
 		// predates the entrypoint doing it.
 		g := guest.Guest{VM: d.VM, Name: e.ContainerName(), User: e.GuestUser()}
-		if _, err := g.Sh(ctx, `rm -rf ~/.local/share/tailscale ~/.config/regent/tailscale-enrolled "$HOME/Library/Application Support/rex/tailscale"`); err == nil {
+		if _, err := g.Sh(ctx, `rm -rf ~/.local/state/rex/tsnet ~/.local/share/tailscale ~/.config/regent/tailscale-enrolled "$HOME/Library/Application Support/rex/tsnet" "$HOME/Library/Application Support/rex/tailscale"`); err == nil {
 			_ = g.RestartRex(ctx)
 		}
 	}
-	res, err := connect(ctx, d, e, keyBytes, key, httpsWait(o.WaitHTTPS), ph, rep, true)
+	res, err := connect(ctx, d, e, httpsWait(o.WaitHTTPS), ph, rep, true)
 	if err != nil {
 		if KindOf(err) != Enroll { // only the tailnet failed: the environment works over ssh
 			rollback(ctx, d, e, madeHome)
@@ -391,7 +366,9 @@ func runMachine(ctx context.Context, d Deps, e *store.Env, ph progress.Phase) er
 	runEnv := map[string]string{
 		"REGENT_AUTHORIZED_KEY": pub,
 		"REGENT_TS_HOSTNAME":    e.ContainerName(),
-		"REGENT_TS_TAGS":        strings.Join(Tags, " "),
+		// Images from before sign-in advertise a tag unless this is set, which a person's
+		// sign-in usually may not claim. A space is set, and no tag. Newer ones ignore it.
+		"REGENT_TS_TAGS": " ",
 	}
 	for k, v := range shareEnv {
 		runEnv[k] = v
@@ -532,18 +509,6 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	if err != nil {
 		return fail(Invalid, err)
 	}
-	// A wiped home loses the tailnet identity: the environment joins again.
-	var key KeySource
-	var keyBytes []byte
-	if o.Wipe && e.Tailscale {
-		var ok bool
-		if key, ok = d.FindKey(ctx); !ok {
-			return fail(NeedsAuthKey, nil)
-		}
-		if keyBytes, err = readKey(ctx, key, rep); err != nil {
-			return fail(NeedsAuthKey, err)
-		}
-	}
 	img := o.Image // restore: the snapshot's system
 	if img == "" {
 		if img, err = image.Name(prof, features, refreshTime(o.Refresh)); err != nil {
@@ -567,9 +532,13 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	}
 
 	ph := rep.Phase("Environment", "Environment ready", false)
+	info, exists, _ := d.VM.Inspect(ctx, e.ContainerName())
+	if o.Wipe && e.Tailscale {
+		signOut(ctx, d, e, exists && info.State == "running", ph.Step("Sign out of the tailnet"))
+	}
 	st := ph.Step("Remove the old machine")
 	st.Start()
-	if _, ok, _ := d.VM.Inspect(ctx, e.ContainerName()); ok {
+	if exists {
 		if err := d.VM.Delete(ctx, e.ContainerName()); err != nil {
 			st.Fail("")
 			return fail(Other, err)
@@ -581,19 +550,6 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	// (PerSourcePenalties) and resets every connection from it for a while.
 	d.SSH.ForgetHostKey(name)
 	if o.Wipe {
-		if e.Tailscale && d.Devices != nil {
-			ds := ph.Step("Delete tailnet device")
-			ds.Start()
-			if dev, err := deviceOf(ctx, d.Devices, e); err == nil && dev != nil {
-				if err := d.Devices.DeleteDevice(ctx, dev.ID); err != nil {
-					ds.Fail(err.Error())
-				} else {
-					ds.Done(dev.Name)
-				}
-			} else {
-				ds.Skip("not in the tailnet")
-			}
-		}
 		e.TailnetName, e.TailnetURL = "", ""
 		if e.HomeVolume != "" && d.VM.VolumeExists(ctx, e.HomeVolume) {
 			ws := ph.Step("Wipe home")
@@ -633,7 +589,7 @@ func Reset(ctx context.Context, d Deps, name string, o ResetOptions, rep progres
 	if oldImage != "" && oldImage != img && !d.KeepImages {
 		deleteUnusedImage(ctx, d, oldImage, ph.Step("Delete the old image "+oldImage))
 	}
-	res, err := connect(ctx, d, e, keyBytes, key, httpsWait(o.WaitHTTPS), ph, rep, true)
+	res, err := connect(ctx, d, e, httpsWait(o.WaitHTTPS), ph, rep, true)
 	if err != nil {
 		err = wrap("reset", name, err)
 	}
@@ -692,6 +648,7 @@ func Wake(ctx context.Context, d Deps, name string) (*Result, error) {
 		return nil, &Error{Op: "start", Env: name, Kind: Other, Err: err}
 	}
 	defer release()
+	d.SignIn = nil // the connection can't wait for a person, and they didn't ask for a browser
 	return start(ctx, d, name, false, false, progress.Nop{})
 }
 
@@ -726,11 +683,7 @@ func start(ctx context.Context, d Deps, name string, waitHTTPS, ready bool, rep 
 		}
 		st.Done("")
 	}
-	var key KeySource
-	if e.Tailscale {
-		key, _ = d.FindKey(ctx) // only needed if the guest never joined
-	}
-	res, err := connect(ctx, d, e, nil, key, httpsWait(waitHTTPS), ph, rep, false)
+	res, err := connect(ctx, d, e, httpsWait(waitHTTPS), ph, rep, false)
 	if err != nil {
 		err = wrap("start", name, err)
 	}
@@ -769,9 +722,7 @@ func wrap(op, name string, err error) error {
 // connect makes a running environment reachable: ssh entry for its current IP, tailnet
 // enrollment if needed, then its entry in each integration (Rex, herdr). The ssh, tailnet
 // and agent steps run concurrently; the integrations come once they're done.
-// keyBytes is the auth key when already read; otherwise key is read only if the guest
-// hasn't joined yet.
-func connect(ctx context.Context, d Deps, e *store.Env, keyBytes []byte, key KeySource, httpsTimeout time.Duration, envPhase progress.Phase, rep progress.Reporter, checkAgents bool) (*Result, error) {
+func connect(ctx context.Context, d Deps, e *store.Env, httpsTimeout time.Duration, envPhase progress.Phase, rep progress.Reporter, checkAgents bool) (*Result, error) {
 	g := guest.Guest{VM: d.VM, Name: e.ContainerName(), User: e.GuestUser()}
 	res := &Result{Env: e}
 
@@ -802,7 +753,7 @@ func connect(ctx context.Context, d Deps, e *store.Env, keyBytes []byte, key Key
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs[1] = joinTailnet(ctx, g, e, keyBytes, key, httpsTimeout, joinStep, httpsStep)
+			errs[1] = joinTailnet(ctx, d, g, e, httpsTimeout, joinStep, httpsStep, rep)
 		}()
 	}
 	if agentStep != nil {
@@ -869,62 +820,86 @@ func connectSSH(ctx context.Context, d Deps, e *store.Env, st progress.Step, rep
 	return nil
 }
 
-func joinTailnet(ctx context.Context, g guest.Guest, e *store.Env, keyBytes []byte, key KeySource, httpsTimeout time.Duration, join, https progress.Step) error {
+// How long joining the tailnet waits: for a node to come up or ask for a sign-in, for one
+// that already joined to do so, and for the person to sign in.
+const (
+	nodeSettle   = 30 * time.Second
+	joinedSettle = 5 * time.Second
+	signInWait   = 5 * time.Minute
+)
+
+// joinTailnet puts e's node in the tailnet, as the device of whoever signs in, and waits
+// for its certificate. A node that joined before asks for a new sign-in once its old one
+// expired or was revoked.
+func joinTailnet(ctx context.Context, d Deps, g guest.Guest, e *store.Env, httpsTimeout time.Duration, join, https progress.Step, rep progress.Reporter) error {
+	enrollErr := func(err error) error {
+		join.Fail("")
+		return &Error{Op: "join tailnet", Env: e.Name, Kind: Enroll, Err: err}
+	}
 	join.Start()
 	join.Detail("waiting for Rex in the guest")
 	if err := g.WaitRex(ctx, 30*time.Second); err != nil {
 		join.Fail("")
 		return err
 	}
+	asked := false
+	var show func(string)
+	if d.SignIn != nil {
+		show = func(url string) {
+			asked = true
+			rep.Logf("Sign in to Tailscale to add %s to your tailnet:\n  %s", e.Name, url)
+			join.Detail("waiting for you to sign in, in your browser")
+			d.SignIn(ctx, url)
+		}
+	}
+	var needed *guest.SignInNeeded
 	if g.Enrolled(ctx) {
-		join.Done("already joined")
-		if st, err := g.Status(ctx); err == nil && st != nil && st.DNSName != "" && e.TailnetName != st.DNSName {
+		st, err := g.WaitSignedIn(ctx, joinedSettle, signInWait, show)
+		if errors.As(err, &needed) {
+			if e.TailnetURL != "" { // it doesn't answer there until the sign-in
+				e.TailnetURL = ""
+				_ = e.Save()
+			}
+			return enrollErr(err)
+		}
+		// Any other error is a node still coming up: the certificate step waits for it.
+		if err == nil && e.TailnetName != st.DNSName {
 			e.TailnetName = st.DNSName
 			_ = e.Save()
 		}
+		if asked && err == nil {
+			join.Done("signed in again")
+		} else {
+			join.Done("already joined")
+		}
 	} else {
-		if keyBytes == nil {
-			if key == nil {
-				join.Fail("no auth key")
-				return &Error{Op: "join tailnet", Env: e.Name, Kind: NeedsAuthKey}
-			}
-			join.Detail("reading the auth key from " + key.String() + "; approve it there if asked")
-			var err error
-			if keyBytes, err = readAll(ctx, key); err != nil {
-				join.Fail("")
-				return &Error{Op: "join tailnet", Env: e.Name, Kind: NeedsAuthKey, Err: err}
-			}
+		join.Detail("asking for a sign-in link")
+		if err := g.TailscaleOn(ctx, e.ContainerName()); err != nil {
+			return enrollErr(err)
 		}
-		join.Detail("enrolling")
-		if err := g.Enroll(ctx, e.ContainerName(), Tags, bytes.NewReader(keyBytes)); err != nil {
-			join.Fail("")
-			return &Error{Op: "join tailnet", Env: e.Name, Kind: Enroll, Err: err}
-		}
-		// Restart only once the node is logged in, or the restarted server starts over
+		// Restart only once the node is signed in, or the restarted server starts over
 		// without an identity.
-		join.Detail("waiting for the tailnet login")
-		if err := g.WaitOnline(ctx, 60*time.Second); err != nil {
-			join.Fail("")
-			return &Error{Op: "join tailnet", Env: e.Name, Kind: Enroll, Err: err}
+		st, err := g.WaitSignedIn(ctx, nodeSettle, signInWait, show)
+		if err != nil {
+			return enrollErr(err)
 		}
-		if st, err := g.Status(ctx); err == nil && st != nil && st.DNSName != "" {
-			e.TailnetName = st.DNSName
-			if err := e.Save(); err != nil {
-				join.Fail("")
-				return err
-			}
+		e.TailnetName = st.DNSName
+		if err := e.Save(); err != nil {
+			join.Fail("")
+			return err
 		}
 		join.Detail("restarting Rex in the guest")
+		if err := g.MarkEnrolled(ctx); err != nil {
+			return enrollErr(err)
+		}
 		if err := g.RestartRex(ctx); err != nil {
-			join.Fail("")
-			return &Error{Op: "join tailnet", Env: e.Name, Kind: Enroll, Err: err}
+			return enrollErr(err)
 		}
 		time.Sleep(500 * time.Millisecond) // let the old server exit before probing
 		if err := g.WaitRex(ctx, 30*time.Second); err != nil {
-			join.Fail("")
-			return &Error{Op: "join tailnet", Env: e.Name, Kind: Enroll, Err: err}
+			return enrollErr(err)
 		}
-		join.Done(strings.Join(Tags, ","))
+		join.Done("signed in")
 	}
 	https.Start()
 	st, err := g.WaitHTTPS(ctx, httpsTimeout, https.Detail)
@@ -944,39 +919,6 @@ func joinTailnet(ctx context.Context, g guest.Guest, e *store.Env, keyBytes []by
 
 // errHTTPSPending is joinTailnet's way of saying "joined, certificate still coming".
 var errHTTPSPending = errors.New("tailnet HTTPS certificate pending")
-
-// readKey reads the auth key as a visible step.
-func readKey(ctx context.Context, key KeySource, rep progress.Reporter) ([]byte, error) {
-	st := rep.Step("Read Tailscale auth key")
-	st.Start()
-	st.Detail("from " + key.String() + "; approve it there if asked")
-	b, err := readAll(ctx, key)
-	if err != nil {
-		st.Fail("")
-		return nil, err
-	}
-	st.Done(key.String())
-	return b, nil
-}
-
-func readAll(ctx context.Context, key KeySource) ([]byte, error) {
-	r, err := key.Open(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("auth key from %s: %w", key, err)
-	}
-	b, err := io.ReadAll(r)
-	if cerr := r.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return nil, fmt.Errorf("auth key from %s: %w", key, err)
-	}
-	b = bytes.TrimSpace(b)
-	if len(b) == 0 {
-		return nil, fmt.Errorf("the auth key from %s is empty (was the password manager locked, or the prompt dismissed?)", key)
-	}
-	return b, nil
-}
 
 func checkVersions(ctx context.Context, g guest.Guest, e *store.Env, st progress.Step) []AgentVersion {
 	st.Start()
@@ -1107,70 +1049,33 @@ func SetProtected(ctx context.Context, name string, on bool) error {
 
 // Removed reports what Remove did.
 type Removed struct {
-	Env           *store.Env
-	LoggedOut     bool // signed out without an OAuth client (the device stays listed)
-	DeviceDeleted bool // removed from the tailnet through the API
+	Env *store.Env
+	// SignedOut: its tailnet node signed out. Its device stays listed in the tailnet until
+	// the person deletes it.
+	SignedOut bool
 }
 
-// deviceOf finds an environment's tailnet device: by its recorded name, else by host
-// name. Only devices carrying regent's tag qualify, so nothing else can ever match.
-func deviceOf(ctx context.Context, api Devices, e *store.Env) (*tailnet.Device, error) {
-	devs, err := api.Devices(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, dv := range devs {
-		if !hasAll(dv, Tags) {
-			continue
-		}
-		if (e.TailnetName != "" && dv.Name == e.TailnetName) || (e.TailnetName == "" && dv.Hostname == e.ContainerName()) {
-			return &dv, nil
-		}
-	}
-	return nil, nil
-}
-
-func hasAll(d tailnet.Device, tags []string) bool {
-	for _, t := range tags {
-		if !d.HasTag(t) {
+// signOut signs e's node out of the tailnet before its machine or home goes, reporting on
+// st, and says whether it did. A stopped machine can't sign out.
+func signOut(ctx context.Context, d Deps, e *store.Env, running bool, st progress.Step) bool {
+	st.Start()
+	g := guest.Guest{VM: d.VM, Name: e.ContainerName(), User: e.GuestUser()}
+	switch {
+	case !running:
+		st.Skip("not running")
+	default:
+		if ts, err := g.Status(ctx); err == nil && (ts == nil || ts.State == "needs_login") {
+			st.Skip("not in the tailnet")
 			return false
 		}
-	}
-	return true
-}
-
-// Orphans returns tailnet devices with regent's tag that belong to no environment regent
-// knows: leftovers of environments removed without the API, or of failed creates.
-func Orphans(ctx context.Context, d Deps) ([]tailnet.Device, error) {
-	if d.Devices == nil {
-		return nil, errors.New("no Tailscale OAuth client configured")
-	}
-	envs, err := store.List()
-	if err != nil {
-		return nil, err
-	}
-	names, hosts := map[string]bool{}, map[string]bool{}
-	for _, e := range envs {
-		// A recreated environment's old device keeps the host name but gets a -1 name, so
-		// match by host name only while the device name isn't known yet.
-		if e.TailnetName != "" {
-			names[e.TailnetName] = true
-		} else {
-			hosts[e.ContainerName()] = true
+		if err := g.Logout(ctx); err != nil {
+			st.Fail(oneLine(err.Error()))
+			return false
 		}
+		st.Done("")
+		return true
 	}
-	devs, err := d.Devices.Devices(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var out []tailnet.Device
-	for _, dv := range devs {
-		if !hasAll(dv, Tags) || names[dv.Name] || hosts[dv.Hostname] {
-			continue
-		}
-		out = append(out, dv)
-	}
-	return out, nil
+	return false
 }
 
 // Remove deletes an environment's machine, home volume (unless keepHome), Rex host, ssh
@@ -1199,34 +1104,8 @@ func Remove(ctx context.Context, d Deps, name string, keepHome bool, rep progres
 	if err != nil {
 		return nil, &Error{Op: "rm", Env: name, Err: err}
 	}
-	if e.Tailscale && d.Devices != nil {
-		st := rep.Step("Delete tailnet device")
-		st.Start()
-		dev, err := deviceOf(ctx, d.Devices, e)
-		switch {
-		case err != nil:
-			st.Fail(err.Error())
-		case dev == nil:
-			st.Skip("not in the tailnet")
-			out.DeviceDeleted = true
-		default:
-			if err := d.Devices.DeleteDevice(ctx, dev.ID); err != nil {
-				st.Fail(err.Error())
-			} else {
-				out.DeviceDeleted = true
-				st.Done(dev.Name)
-			}
-		}
-	} else if e.Tailscale {
-		st := rep.Step("Sign out of the tailnet")
-		st.Start()
-		g := guest.Guest{VM: d.VM, Name: e.ContainerName(), User: e.GuestUser()}
-		if exists && info.State == "running" && g.Logout(ctx) == nil {
-			out.LoggedOut = true
-			st.Done("")
-		} else {
-			st.Skip("not running")
-		}
+	if e.Tailscale {
+		out.SignedOut = signOut(ctx, d, e, exists && info.State == "running", rep.Step("Sign out of the tailnet"))
 	}
 	st := rep.Step("Delete " + e.ContainerName())
 	st.Start()
@@ -1388,15 +1267,6 @@ func saved() ([]Row, []*store.Env, error) {
 func oneLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return s
-}
-
-// FindKey adapts tailnet.Find to Deps.FindKey.
-func FindKey(ctx context.Context) (KeySource, bool) {
-	s, ok := tailnet.Find(ctx)
-	if !ok {
-		return nil, false
-	}
-	return s, true
 }
 
 // addOns is the image's add-ons: the agents, plus the desktop when chosen.
