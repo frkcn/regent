@@ -61,8 +61,10 @@ func TestParseStatus(t *testing.T) {
 	if err != nil || st == nil || st.DNSName != "regent-dev.tail1234.ts.net" || st.HTTPS.State != "available" {
 		t.Errorf("ParseStatus = %+v, %v", st, err)
 	}
-	if st, err := ParseStatus(`{"endpoint":"unix:///x"}`); err != nil || st != nil {
-		t.Errorf("Tailscale off: got %+v, %v; want nil", st, err)
+	for _, off := range []string{`{"endpoint":"unix:///x"}`, `{"tailscale":{"state":"disabled","allow_tailnet_members":false}}`} {
+		if st, err := ParseStatus(off); err != nil || st != nil {
+			t.Errorf("Tailscale off (%s): got %+v, %v; want nil", off, st, err)
+		}
 	}
 }
 

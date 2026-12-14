@@ -855,7 +855,15 @@ func joinTailnet(ctx context.Context, d Deps, g guest.Guest, e *store.Env, https
 	}
 	var needed *guest.SignInNeeded
 	if g.Enrolled(ctx) {
-		st, err := g.WaitSignedIn(ctx, joinedSettle, signInWait, show)
+		settle := joinedSettle
+		if ts, err := g.Status(ctx); err == nil && ts == nil {
+			// Signed out inside the environment, which turns Tailscale off until Rex restarts.
+			if err := g.TailscaleOn(ctx, e.ContainerName()); err != nil {
+				return enrollErr(err)
+			}
+			settle = nodeSettle
+		}
+		st, err := g.WaitSignedIn(ctx, settle, signInWait, show)
 		if errors.As(err, &needed) {
 			if e.TailnetURL != "" { // it doesn't answer there until the sign-in
 				e.TailnetURL = ""

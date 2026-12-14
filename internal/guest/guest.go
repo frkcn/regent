@@ -73,6 +73,9 @@ func ParseStatus(out string) (*Tailscale, error) {
 	if err := json.Unmarshal([]byte(out), &st); err != nil {
 		return nil, fmt.Errorf("parse rex server status: %w", err)
 	}
+	if st.Tailscale != nil && st.Tailscale.State == "disabled" {
+		return nil, nil
+	}
 	return st.Tailscale, nil
 }
 
@@ -138,7 +141,7 @@ func (e *SignInNeeded) Error() string {
 // signIn; with a nil show, nobody can sign in, so it returns SignInNeeded at once. A node
 // that neither comes up nor asks for a sign-in is an error after settle.
 func (g Guest) WaitSignedIn(ctx context.Context, settle, signIn time.Duration, show func(url string)) (*Tailscale, error) {
-	const askAgain = 5 * time.Second // Rex can need asking before it has a link
+	const askAgain = 3 * time.Second // Rex can need asking before it has a link
 	deadline := time.Now().Add(settle)
 	ask := time.Now().Add(askAgain)
 	link, state := "", "unknown"

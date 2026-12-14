@@ -64,7 +64,7 @@ func (r *rig) exec(name, user, stdin string, argv []string) (string, error) {
 	case line == "rex server status --json":
 		switch r.node[name] {
 		case "":
-			return "{}", nil
+			return `{"tailscale":{"state":"disabled","allow_tailnet_members":false}}`, nil
 		case "needs_login":
 			return `{"tailscale":{"state":"needs_login","auth_url":"` + signInURL + name + `","https":{"state":"pending"}}}`, nil
 		}
@@ -934,6 +934,26 @@ func TestBackendDownKeepsEnvironment(t *testing.T) {
 
 // A fork to a taken or invalid name fails before a snapshot is taken; a fork that fails
 // later deletes the snapshot it took.
+// Signing out inside a running environment turns Tailscale off there, though it's still
+// marked as joined: start turns it on again and asks for the sign-in.
+func TestStartAfterSigningOutInside(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	o := opts("dev")
+	o.Tailscale = true
+	if _, err := Create(ctx, r.deps, o, progress.Nop{}); err != nil {
+		t.Fatal(err)
+	}
+	r.node["regent-dev"], r.links = "", nil
+	rec := &progress.Recorder{}
+	if _, err := Start(ctx, r.deps, "dev", false, rec); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.links) != 1 || !strings.Contains(rec.String(), "done Join tailnet: signed in again") {
+		t.Errorf("links %v, events:\n%s", r.links, rec)
+	}
+}
+
 // A source that isn't signed in to Tailscale can be forked: the fork asks for its own
 // sign-in, and is kept without one.
 func TestForkWithoutSignIn(t *testing.T) {
