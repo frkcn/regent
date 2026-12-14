@@ -779,7 +779,8 @@ func connect(ctx context.Context, d Deps, e *store.Env, httpsTimeout time.Durati
 	for i, h := range d.Hosts {
 		st := hostSteps[i]
 		st.Start()
-		hctx, cancel := context.WithTimeout(ctx, time.Minute)
+		// Even after Ctrl-C, which is how to put off the sign-in: the environment is kept.
+		hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		err := h.Add(hctx, e, res.Endpoints)
 		cancel()
 		if err != nil {

@@ -117,7 +117,10 @@ type fakeRex struct {
 
 func (f *fakeRex) Noun() string { return "Rex host" }
 
-func (f *fakeRex) Add(_ context.Context, e *store.Env, eps []string) error {
+func (f *fakeRex) Add(ctx context.Context, e *store.Env, eps []string) error {
+	if err := ctx.Err(); err != nil {
+		return err // as the real ones, which run a command
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.hosts == nil {
@@ -446,6 +449,9 @@ func TestSignInInterrupted(t *testing.T) {
 	}
 	if _, ok := r.vm.Machines["regent-dev"]; !ok {
 		t.Error("the environment was rolled back")
+	}
+	if got := r.rex.hosts["dev"]; !reflect.DeepEqual(got, []string{"ssh://regent-dev"}) {
+		t.Errorf("endpoints = %v, want ssh: the environment is kept, so Rex lists it", got)
 	}
 }
 
