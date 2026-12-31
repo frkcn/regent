@@ -165,6 +165,11 @@ func (b Backend) Build(ctx context.Context, s vm.BuildSpec, line func(string)) e
 	if err := b.waitAgent(ctx, tmp, 5*time.Minute); err != nil {
 		return err
 	}
+	if s.DNS != "" {
+		if err := b.setDNS(ctx, tmp, s.DNS); err != nil {
+			return err
+		}
+	}
 	// The build context goes in as a tar, then provision.sh and each add-on run in order.
 	var tarball bytes.Buffer
 	tc := exec.CommandContext(ctx, "tar", "-C", s.Dir, "-cf", "-", ".")
@@ -245,6 +250,9 @@ func (b Backend) stream(ctx context.Context, name string, line func(string), arg
 type runSpec struct {
 	Env  map[string]string `json:"env"`
 	Dirs []string          `json:"dirs"` // tart run --dir values
+	// DNS is the guest's DNS server, "" for DHCP's; nil (machines from before regent kept
+	// it) leaves the guest's setting alone.
+	DNS *string `json:"dns,omitempty"`
 }
 
 func (b Backend) specPath(name string) string { return filepath.Join(b.StateDir, name+".json") }
@@ -266,7 +274,7 @@ func (b Backend) Run(ctx context.Context, s vm.RunSpec) error {
 			return err
 		}
 	}
-	spec := runSpec{Env: s.Env, Dirs: Dirs(s.Volumes)}
+	spec := runSpec{Env: s.Env, Dirs: Dirs(s.Volumes), DNS: &s.DNS}
 	if err := os.MkdirAll(b.StateDir, 0o700); err != nil {
 		return err
 	}
@@ -308,6 +316,11 @@ func (b Backend) Start(ctx context.Context, name string) error {
 	}
 	if err := b.waitAgent(ctx, name, 3*time.Minute); err != nil {
 		return err
+	}
+	if spec.DNS != nil {
+		if err := b.setDNS(ctx, name, *spec.DNS); err != nil {
+			return err
+		}
 	}
 	stdin, argv := bootCommand(spec.Env, "/usr/local/libexec/regent-boot")
 	_, err := b.Exec(ctx, name, "", bytes.NewReader(stdin), argv...)
@@ -468,6 +481,31 @@ func (b Backend) Exec(ctx context.Context, name, user string, stdin io.Reader, a
 		return out.String(), fmt.Errorf("%s: %w: %s", strings.Join(argv, " "), err, strings.TrimSpace(errb.String()))
 	}
 	return out.String(), nil
+}
+
+// setDNSScript points every network service of the guest at the DNS server $1 ("empty":
+// back to DHCP's). The first line networksetup lists is a note, and * marks a disabled one.
+const setDNSScript = `networksetup -listallnetworkservices | {
+  read -r _; n=0
+  while IFS= read -r s || [ -n "$s" ]; do
+    sudo networksetup -setdnsservers "${s#\*}" "$1" </dev/null >&2 || exit 1
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] || { echo "the guest has no network service" >&2; exit 1; }
+}`
+
+// setDNS makes a running machine use the DNS server dns; "" is the one DHCP gives it: the
+// Mac's address on the VM network, which doesn't always answer: when something on the Mac
+// holds port 53, for one. macOS keeps the setting, also in clones of the machine.
+func (b Backend) setDNS(ctx context.Context, name, dns string) error {
+	if dns == "" {
+		dns = "empty" // networksetup's word for none
+	}
+	// On stdin, so an error (a mistyped address) shows the command and not the script.
+	if _, err := b.Exec(ctx, name, "", strings.NewReader(setDNSScript), "/bin/sh", "-s", dns); err != nil {
+		return fmt.Errorf("set the guest's DNS server: %w", err)
+	}
+	return nil
 }
 
 func megabytes(s string) int {
